@@ -8,7 +8,24 @@ From the project folder:
 powershell -ExecutionPolicy Bypass -File scripts/release.ps1
 ```
 
-This builds the NSIS installer, the MSI and a portable ZIP, and puts them in a new folder under `target\releases`. Add `-NsisOnly` to skip the MSI.
+This builds the NSIS installer, the MSI, the custom setup window and a portable ZIP, and puts them in a new folder under `target\releases`. Add `-NsisOnly` to skip the MSI.
+
+| File | What it's for |
+|---|---|
+| `Patchouli_<version>_x64-installer.exe` | The one to give people: our own setup window (see below) |
+| `Patchouli_<version>_x64-setup.exe` | The plain NSIS installer. The updater downloads this one, so always attach it to releases |
+| `Patchouli_<version>_x64_en-US.msi` | For people or tools that need an MSI |
+| `Patchouli_<version>_x64-portable.zip` | No install; unzip and run |
+
+## The setup window
+
+`setup/` is a small Tauri app with its own page (`setup/ui/`). It embeds the NSIS installer and runs it silently (`/S /D=<folder>`), showing its own welcome, options, progress and finish screens. It follows the Windows light or dark setting. Because NSIS still does the work, the uninstall entry, shortcuts and updates behave exactly as with the plain installer.
+
+- Progress is the bytes the NSIS process has written, against the size of `patchouli.exe` plus `resources/`, which the release script measures and builds in. (Watching the install folder doesn't work: NSIS gives installed files their build-time timestamps.)
+- Silent NSIS always makes a desktop shortcut; the setup window deletes it afterwards if "Desktop shortcut" was unticked. On updates that box starts in whatever state the shortcut is in.
+- To work on the page, serve `setup/ui` with any static server, for example `npx vite setup/ui --port 1430`. Outside Tauri it fakes the backend; add `?state=update`, `newer`, `running`, `fail` or `dev` to the URL to see the other states.
+- `cargo build -p patchouli-setup` without the release script gives a development build with no installer inside; it opens, but Install only shows a notice.
+- The setup window itself needs WebView2, like the app. Windows 11 and up-to-date Windows 10 have it; on a machine without it, use the plain NSIS installer, which installs WebView2 first.
 
 Set the AniList and MyAnimeList client IDs before you run it, or people won't be able to log in (see [Setup](setup.md#logging-in)).
 

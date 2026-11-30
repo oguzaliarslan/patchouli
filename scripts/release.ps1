@@ -62,6 +62,25 @@ try {
         }
     }
 
+    # The custom setup window (setup/) embeds the NSIS installer built above and
+    # runs it silently. The NSIS installer stays in the release for the updater.
+    $nsis = Get-ChildItem -LiteralPath $output.FullName -Filter "Patchouli_${version}_*-setup.exe" -File | Select-Object -First 1
+    $payloadBytes = (Get-Item -LiteralPath (Join-Path $release 'patchouli.exe')).Length +
+        (Get-ChildItem -LiteralPath 'src-tauri/resources' -Recurse -File | Measure-Object -Property Length -Sum).Sum
+    $env:PATCHOULI_NSIS_SETUP = $nsis.FullName
+    $env:PATCHOULI_PAYLOAD_BYTES = [string][int64]$payloadBytes
+    & cargo build -p patchouli-setup --release --target x86_64-pc-windows-msvc
+    if ($LASTEXITCODE -ne 0) { throw "Setup window build failed ($LASTEXITCODE)." }
+    $installer = Join-Path $output.FullName "Patchouli_${version}_x64-installer.exe"
+    Copy-Item -LiteralPath (Join-Path $release 'patchouli-setup.exe') -Destination $installer
+    if ($certificate) {
+        $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+            Sort-Object FullName | Select-Object -Last 1
+        if (-not $signtool) { throw 'signtool.exe not found. Install the Windows SDK to sign the setup window.' }
+        & $signtool.FullName sign /sha1 $certificate /fd sha256 /tr http://timestamp.digicert.com /td sha256 $installer
+        if ($LASTEXITCODE -ne 0) { throw "Signing the setup window failed ($LASTEXITCODE)." }
+    }
+
     $portable = New-Item -ItemType Directory (Join-Path $output.FullName 'portable')
     Copy-Item -LiteralPath (Join-Path $release 'patchouli.exe') -Destination $portable.FullName
     Copy-Item -LiteralPath 'src-tauri/resources' -Destination $portable.FullName -Recurse
@@ -87,5 +106,6 @@ try {
 finally {
     $env:TRACKER_GITHUB_REPO = $previousRepo
     $env:CARGO_TARGET_DIR = $previousTarget
+    Remove-Item Env:PATCHOULI_NSIS_SETUP, Env:PATCHOULI_PAYLOAD_BYTES -ErrorAction SilentlyContinue
     Pop-Location
 }

@@ -5,6 +5,7 @@ Draws a 32x32 grid procedurally, then writes:
   - docs/brand/leaf-256.png          (8x scale, crisp pixels)
   - docs/brand/leaf-32.png           (1x)
   - docs/brand/leaf-1024.png         (32x, source for `npx tauri icon`)
+  - setup/ui/leaf.png                (1x, for the setup window)
 
 Stdlib only. Run from the repo root:  python scripts/gen_leaf.py
 """
@@ -141,4 +142,5 @@ def write_png(path, scale):
 write_png(root / "docs/brand/leaf-256.png", 8)
 write_png(root / "docs/brand/leaf-32.png", 1)
 write_png(root / "docs/brand/leaf-1024.png", 32)  # source for `tauri icon`
+write_png(root / "setup/ui/leaf.png", 1)
 print("\n".join(rows))

@@ -1,0 +1,22 @@
+[package]
+name = "patchouli-setup"
+description = "Patchouli's custom installer window (wraps the NSIS installer)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+serde_json.workspace = true
+
+[dependencies]
+# custom-protocol: serve the embedded ui/ folder instead of a dev server, so a
+# plain `cargo build` produces a finished setup exe.
+tauri = { version = "2", features = ["custom-protocol"] }
+tauri-plugin-dialog = "2"
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+winreg = "0.55"
+windows.workspace = true

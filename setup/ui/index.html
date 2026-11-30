@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Patchouli Setup</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div class="leaves" id="leaves" aria-hidden="true"></div>
+    <div class="titlebar" data-tauri-drag-region>
+      <button class="chrome" id="minimize" aria-label="Minimize">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8" /></svg>
+      </button>
+      <button class="chrome" id="close" aria-label="Close">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" /></svg>
+      </button>
+    </div>
+
+    <main class="card" id="card">
+      <img class="logo" src="leaf.png" width="64" height="64" alt="" />
+
+      <section id="welcome">
+        <h1 id="product">Patchouli</h1>
+        <p class="sub" id="tagline">A quiet tracker for the anime you watch</p>
+        <p class="note" id="note" hidden></p>
+        <div class="actions">
+          <button class="primary" id="install">Install</button>
+        </div>
+        <button class="link" id="toggle-options" aria-expanded="false" aria-controls="options">Options</button>
+        <div class="options" id="options" hidden>
+          <label class="field-label" for="dir">Install folder</label>
+          <div class="folder">
+            <input id="dir" spellcheck="false" />
+            <button class="secondary small" id="browse">Browse</button>
+          </div>
+          <label class="check"><input type="checkbox" id="desktop" checked /> Desktop shortcut</label>
+        </div>
+      </section>
+
+      <section id="running" hidden>
+        <h2>Close Patchouli first</h2>
+        <p class="sub">It's open right now, so its files can't be replaced. Quit it from the tray icon, then try again.</p>
+        <div class="actions">
+          <button class="primary" id="retry-running">Try again</button>
+          <button class="secondary" id="back-running">Back</button>
+        </div>
+      </section>
+
+      <section id="progress" hidden>
+        <h2 id="progress-title">Installing</h2>
+        <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="bar">
+          <div class="fill" id="fill"></div>
+        </div>
+        <p class="sub meta"><span id="file">Getting ready…</span><span id="percent">0%</span></p>
+      </section>
+
+      <section id="done" hidden>
+        <h2 id="done-title">Patchouli is ready</h2>
+        <p class="sub" id="done-sub">Find it in your Start menu any time.</p>
+        <div class="actions">
+          <button class="primary" id="open">Open Patchouli</button>
+          <button class="secondary" id="finish">Close</button>
+        </div>
+      </section>
+
+      <section id="error" hidden>
+        <h2>Setup couldn't finish</h2>
+        <p class="sub" id="error-message"></p>
+        <div class="actions">
+          <button class="primary" id="retry">Try again</button>
+          <button class="secondary" id="error-close">Close</button>
+        </div>
+      </section>
+    </main>
+
+    <p class="footer" id="version"></p>
+    <script src="app.js"></script>
+  </body>
+</html>

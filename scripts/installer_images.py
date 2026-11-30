@@ -15,18 +15,20 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
-ICON = ROOT / "src-tauri" / "icons" / "icon.png"
+# The 32x32 pixel-art leaf; scaled by whole numbers so the pixels stay square.
+ICON = ROOT / "docs" / "brand" / "leaf-32.png"
 OUT = ROOT / "src-tauri" / "installer"
 FONTS = Path("C:/Windows/Fonts")
 SCALE = 3
 
-# From the app icon.
-NIGHT_TOP = (24, 16, 52)
-NIGHT_MID = (42, 28, 86)
-NIGHT_LOW = (70, 48, 140)
-VIOLET = (124, 86, 246)
-GOLD = (245, 215, 126)
-LAVENDER = (196, 184, 238)
+# From the leaf icon (scripts/gen_leaf.py): a dusky forest instead of a night sky.
+# The old names are kept so the drawing code reads the same.
+NIGHT_TOP = (12, 30, 20)
+NIGHT_MID = (22, 52, 33)
+NIGHT_LOW = (38, 88, 50)
+VIOLET = (63, 154, 72)      # glow: leaf green
+GOLD = (217, 164, 65)       # sparkles and rule: brass
+LAVENDER = (190, 226, 178)  # specks and tagline: pale leaf
 WHITE = (255, 255, 255)
 
 
@@ -84,9 +86,9 @@ def night(width: int, height: int, seed: int, keep_clear=None) -> Image.Image:
 
 
 def icon(size: int, shadow: bool = True) -> Image.Image:
-    """The app icon at `size` (unscaled px), with a soft drop shadow."""
+    """The leaf at `size` (unscaled px, a multiple of 32), with a soft drop shadow."""
     s = size * SCALE
-    art = Image.open(ICON).convert("RGBA").resize((s, s), Image.LANCZOS)
+    art = Image.open(ICON).convert("RGBA").resize((s, s), Image.NEAREST)
     if not shadow:
         return art
     pad = s // 5
@@ -110,7 +112,8 @@ def text_centered(draw, cx, y, text, fnt, fill):
 
 
 def finish(image: Image.Image, width: int, height: int, name: str) -> None:
-    out = image.convert("RGB").resize((width, height), Image.LANCZOS)
+    # BOX keeps the leaf's pixel blocks square when going from 3x to 1x.
+    out = image.convert("RGB").resize((width, height), Image.BOX)
     OUT.mkdir(parents=True, exist_ok=True)
     out.save(OUT / name, format="BMP")
     print(f"{name}: {out.size[0]}x{out.size[1]}")
@@ -136,7 +139,7 @@ def art_panel(width: int, height: int, seed: int, icon_size: int, title_size: in
 
 
 def sidebar():
-    finish(art_panel(164, 314, seed=7, icon_size=84, title_size=19), 164, 314, "sidebar.bmp")
+    finish(art_panel(164, 314, seed=7, icon_size=96, title_size=19), 164, 314, "sidebar.bmp")
 
 
 def header():
@@ -150,10 +153,10 @@ def header():
         for y in range(h):
             fpx[x, y] = a
     image = Image.composite(Image.new("RGB", (w, h), LAVENDER), image, fade)
-    paste_centered(image, icon(40, shadow=False), w - 30 * SCALE, h / 2)
+    paste_centered(image, icon(32, shadow=False), w - 30 * SCALE, h / 2)
     draw = ImageDraw.Draw(image)
     f = font("segoeuib.ttf", 13)
-    draw.text((w - 56 * SCALE - draw.textlength("Patchouli", font=f), h / 2 - 9 * SCALE), "Patchouli", font=f, fill=(58, 39, 112))
+    draw.text((w - 56 * SCALE - draw.textlength("Patchouli", font=f), h / 2 - 9 * SCALE), "Patchouli", font=f, fill=(22, 50, 31))
     finish(image, 150, 57, "header.bmp")
 
 
@@ -170,7 +173,7 @@ def banner():
         for y in range(h):
             mpx[x, y] = a
     image = Image.composite(strip, image, mask)
-    paste_centered(image, icon(40, shadow=False), w - 32 * SCALE, h / 2)
+    paste_centered(image, icon(32, shadow=False), w - 32 * SCALE, h / 2)
     finish(image, 493, 58, "banner.bmp")
 
 
@@ -178,7 +181,7 @@ def dialog():
     # Welcome and finish dialogs: art on the left, text on the white right.
     w, h = 493 * SCALE, 312 * SCALE
     image = Image.new("RGB", (w, h), WHITE)
-    panel = art_panel(164, 312, seed=5, icon_size=84, title_size=19)
+    panel = art_panel(164, 312, seed=5, icon_size=96, title_size=19)
     image.paste(panel, (0, 0))
     draw = ImageDraw.Draw(image)
     draw.line((panel.width, 0, panel.width, h), fill=LAVENDER, width=SCALE)
