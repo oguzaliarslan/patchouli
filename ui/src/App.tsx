@@ -3,6 +3,7 @@ import { AnimeDialog } from "./components/AnimeDialog";
 import { CommandPalette } from "./components/CommandPalette";
 import { ContextMenu, type MenuState } from "./components/ContextMenu";
 import { Icon, type IconName } from "./components/Icon";
+import { Mascot } from "./components/Mascot";
 import { AppContext, type AppActions, type Page } from "./lib/context";
 import { usePref } from "./lib/prefs";
 import {
@@ -117,7 +118,7 @@ export default function App() {
           <div className="brand-row">
             <div className="brand">
               <span className="brand-mark" aria-hidden="true">
-                P
+                <Mascot size={32} />
               </span>
               Patchouli
             </div>

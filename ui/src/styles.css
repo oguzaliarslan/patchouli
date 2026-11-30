@@ -443,13 +443,12 @@ code {
 .brand-mark {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  background: var(--accent-strong);
-  color: var(--accent-text);
-  font-size: 13px;
-  font-weight: 800;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  /* Fixed washi tile so the ink outline reads in both themes. */
+  background: #ece6d8;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.06);
 }
 
 .theme-toggle {
