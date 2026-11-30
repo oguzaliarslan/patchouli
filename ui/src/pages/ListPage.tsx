@@ -1,14 +1,15 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
-import { api, errorMessage, type ListItem, type ListStatus } from "../api";
+import { api, errorMessage, type ListEntry, type ListItem, type ListStatus } from "../api";
 import { Icon } from "../components/Icon";
+import { ScoreSelect } from "../components/inputs";
 import { Poster } from "../components/Poster";
 import { Progress } from "../components/Progress";
 import { airingBadge, followsAiring, nextAiring, useNow } from "../lib/airing";
 import { availability, useAvailable } from "../lib/available";
 import { useApp, type AppActions } from "../lib/context";
-import { withEpisodeWatched } from "../lib/entries";
+import { withEpisodeWatched, withStatus } from "../lib/entries";
 import {
   LIST_STATUSES,
   listStatus,
@@ -111,6 +112,7 @@ export function ListPage() {
 
   const [status, setStatus] = usePref<ListStatus | "all">("list.status", "Watching");
   const [view, setView] = usePref<"table" | "cards">("list.view", "table");
+  const [showInspector, setShowInspector] = usePref<boolean>("list.inspector", true);
   const [sort, setSort] = usePref<Sort>("list.sort", { column: "title", descending: false });
   const [secondary, setSecondary] = usePref<Sort | null>("list.sort2", null);
   const [text, setText] = useState("");
@@ -294,6 +296,16 @@ export function ListPage() {
           >
             Export
           </button>
+          {view === "table" && (
+            <button
+              className="inspector-toggle"
+              aria-pressed={showInspector}
+              onClick={() => setShowInspector(!showInspector)}
+              title="Toggle quick inspector panel"
+            >
+              Inspector
+            </button>
+          )}
           <div className="segmented" role="group" aria-label="View">
             <button aria-pressed={view === "table"} title="Table" onClick={() => setView("table")}>
               <Icon name="rows" />
@@ -381,23 +393,44 @@ export function ListPage() {
       ) : rows.length === 0 ? (
         <p className="empty">No anime match these filters.</p>
       ) : view === "table" ? (
-        <ListTable
-          rows={rows}
-          sort={sort}
-          secondary={secondary}
-          selected={selected}
-          focus={focus}
-          language={language}
-          scoreFormat={scoreFormat}
-          onHeaderClick={onHeaderClick}
-          onSelect={select}
-          onSelectAll={selectAll}
-          onClearSelection={clearSelection}
-          onOpen={(id) => app.openAnime(id)}
-          onClickAction={clickAction}
-          onMenu={menuFor}
-          onStep={step}
-        />
+        <div className="list-split">
+          <ListTable
+            rows={rows}
+            sort={sort}
+            secondary={secondary}
+            selected={selected}
+            focus={focus}
+            language={language}
+            scoreFormat={scoreFormat}
+            onHeaderClick={onHeaderClick}
+            onSelect={select}
+            onSelectAll={selectAll}
+            onClearSelection={clearSelection}
+            onOpen={(id) => app.openAnime(id)}
+            onClickAction={clickAction}
+            onMenu={menuFor}
+            onStep={step}
+          />
+          {showInspector && (
+            <ListInspector
+              item={
+                (focus != null ? rows.find((r) => r.entry.animeId === focus) : undefined) ??
+                rows[0] ??
+                null
+              }
+              language={language}
+              scoreFormat={scoreFormat}
+              onSave={(entry) =>
+                void save
+                  .mutateAsync(entry)
+                  .then(() => app.notify("Saved."))
+                  .catch((e) => app.notify(errorMessage(e)))
+              }
+              saving={save.isPending}
+              onOpen={(id) => app.openAnime(id)}
+            />
+          )}
+        </div>
       ) : (
         <ListCards
           rows={rows}
@@ -696,5 +729,161 @@ function ListCards({
         ))}
       </div>
     </div>
+  );
+}
+
+function ListInspector({
+  item,
+  language,
+  scoreFormat,
+  onSave,
+  saving,
+  onOpen,
+}: {
+  item: ListItem | null;
+  language: "romaji" | "english" | "native";
+  scoreFormat: string | null;
+  onSave: (entry: ListEntry) => void;
+  saving: boolean;
+  onOpen: (id: number) => void;
+}) {
+  const entry = item?.entry ?? null;
+  const [draft, setDraft] = useState<ListEntry | null>(entry);
+  // The entry the draft was started from.
+  const base = useRef<ListEntry | null>(entry);
+  // Compares what the inspector edits; saving also changes fields such as lastUpdated.
+  const same = (a: ListEntry | null, b: ListEntry | null) =>
+    a === b ||
+    (!!a &&
+      !!b &&
+      a.status === b.status &&
+      a.watchedEpisodes === b.watchedEpisodes &&
+      a.score === b.score &&
+      a.notes === b.notes &&
+      a.rewatching === b.rewatching &&
+      a.rewatchedTimes === b.rewatchedTimes &&
+      a.dateStarted === b.dateStarted &&
+      a.dateCompleted === b.dateCompleted);
+
+  useEffect(() => {
+    // Another anime: start over. The same anime changed: follow it when there are no
+    // unsaved edits, or when it now matches them (they were saved); a refetch must not
+    // wipe edits in progress.
+    const other = entry?.animeId !== base.current?.animeId;
+    if (other || same(draft, base.current) || same(draft, entry)) setDraft(entry);
+    base.current = entry;
+  }, [entry]);
+
+  if (!item || !draft) return null;
+
+  const title = itemTitle(item, language);
+  const total = item.anime?.episodeCount ?? 0;
+  const changed = !same(draft, item.entry);
+  const stepDraft = (delta: 1 | -1) =>
+    setDraft(withEpisodeWatched(item.anime, draft, draft.animeId, Math.max(0, draft.watchedEpisodes + delta)));
+
+  return (
+    <aside className="list-inspector" aria-label="Selected anime inspector">
+      <div className="inspector-head">
+        <Poster anime={item.anime} title={title} />
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div className="inspector-title title-clamp" title={title}>
+            {title}
+          </div>
+          <div className="small muted" style={{ marginTop: 4 }}>
+            {item.anime ? `${TYPE_LABELS[item.anime.type]} · ${formatSeason(item.anime.dateStarted)}` : ""}
+          </div>
+          {item.anime && item.anime.genres.length > 0 && (
+            <div className="chips" style={{ margin: "6px 0 0" }}>
+              {item.anime.genres.slice(0, 3).map((g) => (
+                <span key={g} className="badge" style={{ marginLeft: 0 }}>
+                  {g}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="inspector-field">
+        <label htmlFor="insp-status">Status</label>
+        <select
+          id="insp-status"
+          value={draft.status === "NotInList" ? "PlanToWatch" : draft.status}
+          onChange={(e) => setDraft(withStatus(draft, e.target.value as ListEntry["status"], total))}
+        >
+          {LIST_STATUSES.map((s) => (
+            <option key={s} value={s}>
+              {LIST_STATUS_LABELS[s]}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="inspector-row">
+        <div className="inspector-field">
+          <label htmlFor="insp-eps">Episodes</label>
+          <div className="inline" style={{ gap: 4 }}>
+            <button
+              className="step-mini"
+              disabled={draft.watchedEpisodes <= 0 || saving}
+              aria-label="Decrease episode"
+              onClick={() => stepDraft(-1)}
+            >
+              −
+            </button>
+            <input
+              id="insp-eps"
+              className="num"
+              type="number"
+              min={0}
+              max={total > 0 ? total : undefined}
+              value={draft.watchedEpisodes}
+              style={{ width: "100%", textAlign: "center" }}
+              onChange={(e) => {
+                const value = Math.max(0, Number.parseInt(e.target.value, 10) || 0);
+                setDraft({ ...draft, watchedEpisodes: total > 0 ? Math.min(value, total) : value });
+              }}
+            />
+            <button
+              className="step-mini"
+              disabled={(total > 0 && draft.watchedEpisodes >= total) || saving}
+              aria-label="Increase episode"
+              onClick={() => stepDraft(1)}
+            >
+              +
+            </button>
+          </div>
+        </div>
+
+        <div className="inspector-field">
+          <label htmlFor="insp-score">Score</label>
+          <ScoreSelect
+            id="insp-score"
+            value={draft.score}
+            format={scoreFormat}
+            onChange={(score) => setDraft({ ...draft, score })}
+          />
+        </div>
+      </div>
+
+      <div className="inspector-field">
+        <label htmlFor="insp-notes">Notes</label>
+        <textarea
+          id="insp-notes"
+          rows={3}
+          placeholder="Add a note…"
+          value={draft.notes}
+          onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
+        />
+      </div>
+
+      <div className="inspector-actions">
+        <button onClick={() => onOpen(item.entry.animeId)}>Full details</button>
+        <button className="primary" disabled={!changed || saving} onClick={() => onSave(draft)}>
+          Save
+        </button>
+      </div>
+    </aside>
   );
 }

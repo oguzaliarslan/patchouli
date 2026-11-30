@@ -18,6 +18,8 @@ const PATHS = {
   minus: "M5 11h14v2H5z",
   external: "M14 4h6v6h-2V7.4l-7.3 7.3-1.4-1.4L16.6 6H14zM5 6h6v2H6v10h10v-5h2v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z",
   play: "M8 5v14l11-7z",
+  /** A half-filled circle: light and dark. */
+  contrast: "M12 2a10 10 0 1 1 0 20a10 10 0 1 1 0-20zm0 2a8 8 0 1 0 0 16a8 8 0 1 0 0-16zm0 0a8 8 0 0 1 0 16z",
   refresh:
     "M12 5a7 7 0 0 1 6.3 4H15v2h6V5h-2v2.1A9 9 0 1 0 21 12h-2a7 7 0 1 1-7-7z",
   download: "M11 4h2v8.2l3.3-3.3 1.4 1.4L12 16l-5.7-5.7 1.4-1.4 3.3 3.3zM5 18h14v2H5z",
