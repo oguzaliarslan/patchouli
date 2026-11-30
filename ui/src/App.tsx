@@ -6,6 +6,8 @@ import { Icon, type IconName } from "./components/Icon";
 import { AppContext, type AppActions, type Page } from "./lib/context";
 import { usePref } from "./lib/prefs";
 import {
+  keys,
+  queryClient,
   useBackendEvents,
   useCurrentAccount,
   useList,
@@ -13,7 +15,9 @@ import {
   useSettings,
   useTorrents,
   useTracking,
+  useUpdateSettings,
 } from "./lib/queries";
+import { api, errorMessage } from "./api";
 import { useColorScheme } from "./lib/theme";
 import { HistoryPage } from "./pages/HistoryPage";
 import { HomePage } from "./pages/HomePage";
@@ -46,15 +50,9 @@ const NAV: { label: string; items: NavItem[] }[] = [
       { id: "search", label: "Search", icon: "search" },
       { id: "seasons", label: "Seasons", icon: "calendar" },
       { id: "sequels", label: "Sequels", icon: "layers" },
+      { id: "compare", label: "Compare lists", icon: "compare" },
       { id: "library", label: "Library", icon: "folder" },
       { id: "torrents", label: "Torrents", icon: "download" },
-    ],
-  },
-  {
-    label: "Account",
-    items: [
-      { id: "profile", label: "Profile", icon: "person" },
-      { id: "compare", label: "Compare lists", icon: "compare" },
     ],
   },
 ];
@@ -67,14 +65,23 @@ export default function App() {
   const toastTimer = useRef<number | undefined>(undefined);
 
   const { data: settings } = useSettings();
+  const updateSettings = useUpdateSettings();
   useColorScheme(settings?.["app.colorScheme"]);
   const sync = useBackendEvents();
   const { data: list } = useList();
+  const { connected, account } = useCurrentAccount();
   const syncNow = useCallback(() => void sync.syncNow(), [sync]);
   const { data: torrents } = useTorrents();
   const counts: Partial<Record<Page, number>> = {
     list: list?.length,
     torrents: torrents?.items.filter((i) => i.state === "selected").length,
+  };
+
+  const toggleTheme = () => {
+    const current = settings?.["app.colorScheme"] ?? "system";
+    const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+    const isDark = current === "dark" || (current === "system" && prefersDark);
+    updateSettings.mutate((s) => ({ ...s, "app.colorScheme": isDark ? "light" : "dark" }));
   };
 
   const notify = useCallback((message: string) => {
@@ -107,11 +114,21 @@ export default function App() {
     <AppContext.Provider value={actions}>
       <div className="shell">
         <nav className="sidebar" aria-label="Main">
-          <div className="brand">
-            <span className="brand-mark" aria-hidden="true">
-              P
-            </span>
-            Patchouli
+          <div className="brand-row">
+            <div className="brand">
+              <span className="brand-mark" aria-hidden="true">
+                P
+              </span>
+              Patchouli
+            </div>
+            <button
+              className="theme-toggle"
+              title="Toggle light / dark theme"
+              aria-label="Toggle light or dark theme"
+              onClick={toggleTheme}
+            >
+              <Icon name="contrast" size={16} />
+            </button>
           </div>
           {NAV.map((group) => (
             <div key={group.label} className="nav-group" role="group" aria-label={group.label}>
@@ -130,11 +147,35 @@ export default function App() {
             </div>
           ))}
           <div className="sidebar-spacer" />
-          <NavButton
-            item={{ id: "settings", label: "Settings", icon: "settings" }}
-            active={page === "settings"}
-            onClick={() => setPage("settings")}
-          />
+          <div className="sidebar-footer">
+            <button
+              className={page === "profile" ? "account-chip active" : "account-chip"}
+              aria-current={page === "profile" ? "page" : undefined}
+              onClick={() => setPage(account?.username ? "profile" : "settings")}
+              title={account?.username ? "Profile" : "Log in under Settings"}
+            >
+              <span className="account-avatar" aria-hidden="true">
+                {(account?.username ?? "?").charAt(0).toUpperCase()}
+              </span>
+              <span className="account-meta">
+                <span className="title-ellipsis" style={{ fontWeight: 600, fontSize: 13 }}>
+                  {account?.username || "Not logged in"}
+                </span>
+                <span className="small muted title-ellipsis">
+                  {connected ? `${connected.name} · ${list?.length ?? 0} titles` : "Sign in"}
+                </span>
+              </span>
+            </button>
+            <button
+              className={page === "settings" ? "footer-settings active" : "footer-settings"}
+              aria-current={page === "settings" ? "page" : undefined}
+              aria-label="Settings"
+              title="Settings"
+              onClick={() => setPage("settings")}
+            >
+              <Icon name="settings" size={16} />
+            </button>
+          </div>
         </nav>
 
         <main className="content">
@@ -152,7 +193,12 @@ export default function App() {
           {page === "settings" && <SettingsPage />}
         </main>
 
-        <StatusBar sync={sync} onOpenAccounts={() => setPage("settings")} />
+        <StatusBar
+          sync={sync}
+          page={page}
+          onNotify={notify}
+          onOpenAccounts={() => setPage("settings")}
+        />
       </div>
 
       {dialog && (
@@ -174,7 +220,7 @@ export default function App() {
   );
 }
 
-function DetectionStatus() {
+function DetectionStatus({ page, onNotify }: { page: Page; onNotify: (msg: string) => void }) {
   const { data: settings } = useSettings();
   const { data: tracking } = useTracking();
   if (!(settings?.["track.detection.enabled"] ?? true)) {
@@ -194,11 +240,32 @@ function DetectionStatus() {
         : update?.phase === "confirming"
           ? " · waiting for you"
           : "";
+  const canAcceptNow =
+    page !== "home" && (update?.phase === "waitingForClose" || update?.phase === "confirming");
+
+  async function acceptNow() {
+    try {
+      const next = await api.acceptUpdate();
+      queryClient.setQueryData(keys.tracking, (old: typeof tracking) => (old ? { ...old, update: next } : old));
+      onNotify("Updated list.");
+    } catch (e) {
+      onNotify(errorMessage(e));
+    }
+  }
+
   return (
-    <span className="status-playing" title={playing.file ?? playing.title}>
-      ▶ {playing.title || playing.player}
-      {episode}
-      {suffix}
+    <span className="inline" style={{ minWidth: 0, gap: 6 }}>
+      <Icon name="play" size={12} />
+      <span className="status-playing" title={playing.file ?? playing.title}>
+        {playing.title || playing.player}
+        {episode}
+        {suffix}
+      </span>
+      {canAcceptNow && (
+        <button className="status-mini-btn" onClick={() => void acceptNow()}>
+          Update now
+        </button>
+      )}
     </span>
   );
 }
@@ -225,18 +292,30 @@ function NavButton({
 
 function StatusBar({
   sync,
+  page,
+  onNotify,
   onOpenAccounts,
 }: {
   sync: ReturnType<typeof useBackendEvents>;
+  page: Page;
+  onNotify: (msg: string) => void;
   onOpenAccounts: () => void;
 }) {
   const { connected, account } = useCurrentAccount();
   const { data: queue } = useQueue();
   const pending = queue?.length ?? 0;
+  const dotClass = sync.error
+    ? "status-dot danger"
+    : pending > 0
+      ? "status-dot warn"
+      : connected
+        ? "status-dot"
+        : "status-dot muted";
 
   return (
     <footer className="statusbar">
       <span className={sync.busy ? "status-sync busy" : "status-sync"}>
+        <span className={dotClass} aria-hidden="true" />
         <Icon name="sync" size={14} />
         {sync.busy
           ? "Syncing…"
@@ -265,7 +344,7 @@ function StatusBar({
         </span>
       )}
       <span className="statusbar-spacer" />
-      <DetectionStatus />
+      <DetectionStatus page={page} onNotify={onNotify} />
     </footer>
   );
 }

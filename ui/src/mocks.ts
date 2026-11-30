@@ -457,8 +457,13 @@ const PLAYERS = ["MPC-HC", "mpv", "VLC media player", "PotPlayer", "MPC-BE", "Ko
 export function installMocks() {
   (window as { __patchouliMocks?: boolean }).__patchouliMocks = true;
   // `?page=seasons&seasons.groupBy="airing"` opens a page with these view
-  // preferences, for screenshots taken with a fresh browser profile.
-  for (const [key, value] of new URLSearchParams(location.search)) {
+  // preferences, for screenshots taken with a fresh browser profile;
+  // `?theme=light` or `?theme=dark` picks the theme.
+  const params = new URLSearchParams(location.search);
+  const theme = params.get("theme");
+  if (theme === "light" || theme === "dark") settings = { ...settings, "app.colorScheme": theme };
+  params.delete("theme");
+  for (const [key, value] of params) {
     try {
       localStorage.setItem(`tracker.${key}`, key === "page" ? JSON.stringify(value) : value);
     } catch {

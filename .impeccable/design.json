@@ -1,0 +1,530 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-30T15:00:00Z",
+  "title": "Design System: Patchouli",
+  "extensions": {
+    "colorMeta": {
+      "cobalt": {
+        "role": "primary",
+        "displayName": "Cobalt",
+        "canonical": "#2563eb",
+        "tonalRamp": [
+          "#172554",
+          "#1e3a8a",
+          "#1e40af",
+          "#1d4ed8",
+          "#2563eb",
+          "#60a5fa",
+          "#bfdbfe",
+          "#eff6ff"
+        ]
+      },
+      "cobalt-deep": {
+        "role": "primary",
+        "displayName": "Deep Cobalt",
+        "canonical": "#1d4ed8",
+        "tonalRamp": [
+          "#172554",
+          "#1e3a8a",
+          "#1e40af",
+          "#1d4ed8",
+          "#2563eb",
+          "#60a5fa",
+          "#bfdbfe",
+          "#eff6ff"
+        ]
+      },
+      "cobalt-wash": {
+        "role": "primary",
+        "displayName": "Cobalt Wash",
+        "canonical": "rgb(37 99 235 / 0.11)"
+      },
+      "cobalt-edge": {
+        "role": "primary",
+        "displayName": "Cobalt Edge",
+        "canonical": "rgb(37 99 235 / 0.28)"
+      },
+      "cobalt-dark": {
+        "role": "primary",
+        "displayName": "Cobalt (dark theme)",
+        "canonical": "#60a5fa",
+        "tonalRamp": [
+          "#172554",
+          "#1e40af",
+          "#2563eb",
+          "#3b82f6",
+          "#60a5fa",
+          "#93c5fd",
+          "#bfdbfe",
+          "#eff6ff"
+        ]
+      },
+      "cobalt-deep-dark": {
+        "role": "primary",
+        "displayName": "Deep Cobalt (dark theme)",
+        "canonical": "#2563eb",
+        "tonalRamp": [
+          "#172554",
+          "#1e40af",
+          "#2563eb",
+          "#3b82f6",
+          "#60a5fa",
+          "#93c5fd",
+          "#bfdbfe",
+          "#eff6ff"
+        ]
+      },
+      "cobalt-wash-dark": {
+        "role": "primary",
+        "displayName": "Cobalt Wash (dark theme)",
+        "canonical": "rgb(96 165 250 / 0.15)"
+      },
+      "cobalt-edge-dark": {
+        "role": "primary",
+        "displayName": "Cobalt Edge (dark theme)",
+        "canonical": "rgb(96 165 250 / 0.34)"
+      },
+      "on-cobalt": {
+        "role": "neutral",
+        "displayName": "On Cobalt",
+        "canonical": "#ffffff"
+      },
+      "washi-ground": {
+        "role": "neutral",
+        "displayName": "Washi Ground",
+        "canonical": "#f5f4f0",
+        "tonalRamp": [
+          "#1c1b18",
+          "#34322d",
+          "#55524a",
+          "#7a766c",
+          "#a39e92",
+          "#ccc8be",
+          "#e6e3dc",
+          "#f5f4f0"
+        ]
+      },
+      "washi-panel": {
+        "role": "neutral",
+        "displayName": "Washi Panel",
+        "canonical": "#ffffff"
+      },
+      "washi-raised": {
+        "role": "neutral",
+        "displayName": "Washi Raised",
+        "canonical": "#f0eee9"
+      },
+      "washi-sunk": {
+        "role": "neutral",
+        "displayName": "Washi Sunk",
+        "canonical": "#e6e3dc"
+      },
+      "washi-sidebar": {
+        "role": "neutral",
+        "displayName": "Washi Sidebar",
+        "canonical": "#eeece6"
+      },
+      "washi-rule": {
+        "role": "neutral",
+        "displayName": "Washi Rule",
+        "canonical": "#e2dfd8"
+      },
+      "washi-rule-strong": {
+        "role": "neutral",
+        "displayName": "Washi Rule Strong",
+        "canonical": "#ccc8be"
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#161618",
+        "tonalRamp": [
+          "#161618",
+          "#3c3c43",
+          "#55555d",
+          "#5f5f68",
+          "#9898a1",
+          "#c4c4ca",
+          "#e4e4e8",
+          "#f5f5f7"
+        ]
+      },
+      "ink-soft": {
+        "role": "neutral",
+        "displayName": "Ink Soft",
+        "canonical": "#3c3c43"
+      },
+      "ink-muted": {
+        "role": "neutral",
+        "displayName": "Ink Muted",
+        "canonical": "#5f5f68"
+      },
+      "ink-faint": {
+        "role": "neutral",
+        "displayName": "Ink Faint",
+        "canonical": "#9898a1"
+      },
+      "sumi-ground": {
+        "role": "neutral",
+        "displayName": "Sumi Ground",
+        "canonical": "#101012",
+        "tonalRamp": [
+          "#101012",
+          "#17171a",
+          "#1e1e23",
+          "#27272e",
+          "#363640",
+          "#5e5e69",
+          "#8c8c98",
+          "#f3f3f5"
+        ]
+      },
+      "sumi-panel": {
+        "role": "neutral",
+        "displayName": "Sumi Panel",
+        "canonical": "#17171a"
+      },
+      "sumi-raised": {
+        "role": "neutral",
+        "displayName": "Sumi Raised",
+        "canonical": "#1e1e23"
+      },
+      "sumi-sunk": {
+        "role": "neutral",
+        "displayName": "Sumi Sunk",
+        "canonical": "#27272e"
+      },
+      "sumi-sidebar": {
+        "role": "neutral",
+        "displayName": "Sumi Sidebar",
+        "canonical": "#131316"
+      },
+      "sumi-rule": {
+        "role": "neutral",
+        "displayName": "Sumi Rule",
+        "canonical": "#25252c"
+      },
+      "sumi-rule-strong": {
+        "role": "neutral",
+        "displayName": "Sumi Rule Strong",
+        "canonical": "#363640"
+      },
+      "chalk": {
+        "role": "neutral",
+        "displayName": "Chalk",
+        "canonical": "#f3f3f5"
+      },
+      "chalk-soft": {
+        "role": "neutral",
+        "displayName": "Chalk Soft",
+        "canonical": "#c8c8d0"
+      },
+      "chalk-muted": {
+        "role": "neutral",
+        "displayName": "Chalk Muted",
+        "canonical": "#8c8c98"
+      },
+      "chalk-faint": {
+        "role": "neutral",
+        "displayName": "Chalk Faint",
+        "canonical": "#5e5e69"
+      },
+      "signal-red": {
+        "role": "tertiary",
+        "displayName": "Signal Red",
+        "canonical": "#dc2646",
+        "tonalRamp": [
+          "#4c0519",
+          "#881337",
+          "#be123c",
+          "#dc2646",
+          "#f43f5e",
+          "#fb7185",
+          "#fecdd3",
+          "#fff1f2"
+        ]
+      },
+      "signal-red-dark": {
+        "role": "tertiary",
+        "displayName": "Signal Red (dark theme)",
+        "canonical": "#fb7185"
+      },
+      "signal-green": {
+        "role": "tertiary",
+        "displayName": "Signal Green",
+        "canonical": "#047857",
+        "tonalRamp": [
+          "#022c22",
+          "#064e3b",
+          "#065f46",
+          "#047857",
+          "#10b981",
+          "#34d399",
+          "#a7f3d0",
+          "#ecfdf5"
+        ]
+      },
+      "signal-green-dark": {
+        "role": "tertiary",
+        "displayName": "Signal Green (dark theme)",
+        "canonical": "#34d399"
+      },
+      "signal-amber": {
+        "role": "tertiary",
+        "displayName": "Signal Amber",
+        "canonical": "#a15c07",
+        "tonalRamp": [
+          "#451a03",
+          "#78350f",
+          "#92400e",
+          "#a15c07",
+          "#f59e0b",
+          "#fbbf24",
+          "#fde68a",
+          "#fffbeb"
+        ]
+      },
+      "signal-amber-dark": {
+        "role": "tertiary",
+        "displayName": "Signal Amber (dark theme)",
+        "canonical": "#f59e0b"
+      },
+      "score-gold": {
+        "role": "tertiary",
+        "displayName": "Score Gold",
+        "canonical": "#c27803"
+      },
+      "score-gold-dark": {
+        "role": "tertiary",
+        "displayName": "Score Gold (dark theme)",
+        "canonical": "#fbbf24"
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Page titles (h1)."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "The Now playing title."
+      },
+      "title-small": {
+        "displayName": "Title Small",
+        "purpose": "Inspector title."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Default UI text at the 13.5px base."
+      },
+      "body-small": {
+        "displayName": "Body Small",
+        "purpose": "Meta lines, status bar, chips, calendar entries."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Uppercase column headers, field labels, section titles."
+      },
+      "numeric": {
+        "displayName": "Numeric",
+        "purpose": "Profile stat values, tabular figures."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "Paths and code."
+      }
+    },
+    "shadows": [
+      {
+        "name": "shadow-sm",
+        "value": "0 1px 2px rgb(0 0 0 / 0.05)",
+        "purpose": "Pressed-in: selected nav item, account chip, settings button, segmented option. Dark: 0.3 alpha."
+      },
+      {
+        "name": "shadow-card",
+        "value": "0 2px 10px rgb(20 18 14 / 0.05), 0 1px 2px rgb(20 18 14 / 0.04)",
+        "purpose": "Resting: Now playing, Continue cards, list table, Inspector, tiles and profile panels. Dark: 0 4px 16px rgb(0 0 0 / 0.28), 0 1px 2px rgb(0 0 0 / 0.2)."
+      },
+      {
+        "name": "shadow",
+        "value": "0 20px 50px rgb(15 14 12 / 0.18), 0 4px 12px rgb(15 14 12 / 0.08)",
+        "purpose": "Floating: menus, dialogs, command palette, toasts. Dark: 0 24px 60px rgb(0 0 0 / 0.65), 0 4px 16px rgb(0 0 0 / 0.4)."
+      }
+    ],
+    "motion": [
+      {
+        "name": "hover-instant",
+        "value": "none",
+        "purpose": "Hover and selection tone changes apply without transitions."
+      },
+      {
+        "name": "chevron-fold",
+        "value": "transform 0.15s",
+        "purpose": "Group fold chevron rotation."
+      },
+      {
+        "name": "sync-spin",
+        "value": "spin 1.2s linear infinite",
+        "purpose": "Sync icon in the status bar while syncing."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "icon-rail",
+        "value": "900px"
+      },
+      {
+        "name": "inspector",
+        "value": "1020px"
+      },
+      {
+        "name": "table-wide",
+        "value": "1180px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Default Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "The quiet default action: a panel-coloured tile with a rule border.",
+      "html": "<button class=\"ds-btn\">Edit entry</button>",
+      "css": ".ds-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 4px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font: inherit; font-weight: 500; cursor: pointer; } .ds-btn:hover { background: var(--surface-2); border-color: var(--border-strong); } .ds-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }"
+    },
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one filled action on a surface.",
+      "html": "<button class=\"ds-btn-primary\">Save</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 4px 12px; border: 1px solid var(--accent-strong); border-radius: var(--radius-sm); background: var(--accent-strong); color: var(--accent-text); font: inherit; font-weight: 500; cursor: pointer; } .ds-btn-primary:hover { background: color-mix(in srgb, var(--accent-strong) 85%, #000); border-color: color-mix(in srgb, var(--accent-strong) 85%, #000); } .ds-btn-primary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Compact 30px field with a rule border and the global cobalt focus ring.",
+      "html": "<input class=\"ds-input\" type=\"search\" placeholder=\"Filter titles\">",
+      "css": ".ds-input { min-height: 30px; padding: 4px 9px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font: inherit; width: 260px; } .ds-input:hover:not(:focus) { border-color: var(--border-strong); } .ds-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }"
+    },
+    {
+      "name": "Sidebar Nav Item",
+      "kind": "nav",
+      "refersTo": "nav-item-active",
+      "description": "Sidebar item with a pill count; the active item is a lifted white tile with a cobalt icon and no side stripe.",
+      "html": "<div class=\"ds-nav\"><button class=\"ds-nav-item ds-active\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M3 4h10M3 8h10M3 12h7\"/></svg><span>Anime List</span><span class=\"ds-nav-count\">42</span></button><button class=\"ds-nav-item\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><rect x=\"2.5\" y=\"3.5\" width=\"11\" height=\"10\" rx=\"1.5\"/><path d=\"M2.5 6.5h11\"/></svg><span>Schedule</span><span class=\"ds-nav-count\">3</span></button></div>",
+      "css": ".ds-nav { display: flex; flex-direction: column; gap: 2px; width: 204px; padding: 10px; background: var(--sidebar); } .ds-nav-item { position: relative; display: flex; align-items: center; gap: 10px; min-height: 33px; padding: 0 10px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text-soft); font: inherit; font-weight: 500; text-align: left; cursor: pointer; } .ds-nav-item svg { color: var(--muted); flex: none; } .ds-nav-item:hover { background: var(--surface-2); color: var(--text); } .ds-nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; } .ds-nav-item.ds-active { background: var(--surface); border-color: var(--border); color: var(--text); font-weight: 600; box-shadow: var(--shadow-sm); } .ds-nav-item.ds-active svg { color: var(--accent); } .ds-nav-count { margin-left: auto; padding: 1px 6px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 15px; background: var(--surface-3); color: var(--muted); font-variant-numeric: tabular-nums; } .ds-nav-item.ds-active .ds-nav-count { background: var(--accent-soft); color: var(--accent); }"
+    },
+    {
+      "name": "Badge",
+      "kind": "chip",
+      "refersTo": "badge-accent",
+      "description": "Small 5px status badges: neutral, accent, ok and warn.",
+      "html": "<span class=\"ds-badge\">Rewatching</span> <span class=\"ds-badge ds-accent\">New</span> <span class=\"ds-badge ds-ok\">Airing</span> <span class=\"ds-badge ds-warn\">Queued</span>",
+      "css": ".ds-badge { display: inline-block; padding: 0 6px; border: 1px solid var(--border); border-radius: 5px; font-size: 11px; font-weight: 600; line-height: 17px; background: var(--surface-2); color: var(--muted); } .ds-badge.ds-accent { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); } .ds-badge.ds-ok { border-color: transparent; background: var(--success-soft); color: var(--success); } .ds-badge.ds-warn { border-color: transparent; background: var(--warn-soft); color: var(--warn); }"
+    },
+    {
+      "name": "Segmented Control",
+      "kind": "custom",
+      "refersTo": "segmented-active",
+      "description": "View switcher: a raised track whose pressed option is a lifted white tile.",
+      "html": "<div class=\"ds-seg\" role=\"group\"><button aria-pressed=\"true\">Table</button><button aria-pressed=\"false\">Cards</button></div>",
+      "css": ".ds-seg { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); } .ds-seg button { min-height: 24px; padding: 2px 8px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font: inherit; cursor: pointer; } .ds-seg button:hover { color: var(--text); } .ds-seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; } .ds-seg button[aria-pressed=\"true\"] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--shadow-sm); }"
+    },
+    {
+      "name": "Continue Watching Card",
+      "kind": "card",
+      "refersTo": "card-continue",
+      "description": "Home card: poster, clamped title, meta, progress with on-disk layer, and a + button.",
+      "html": "<div class=\"ds-continue\" role=\"button\" tabindex=\"0\"><div class=\"ds-poster\">F</div><div class=\"ds-continue-text\"><div><div class=\"ds-continue-title\">Frieren: Beyond Journey's End</div><div class=\"ds-meta\">Ep 12 / 28 · 2 days ago</div></div><div><div class=\"ds-on-disk\">Episode 13 is on disk</div><div class=\"ds-foot\"><span class=\"ds-progress\"><span class=\"ds-avail\" style=\"width:46%\"></span><span class=\"ds-watched\" style=\"width:43%\"></span></span><button class=\"ds-step\" aria-label=\"Increment episode\">+</button></div></div></div></div>",
+      "css": ".ds-continue { display: flex; gap: 12px; width: 300px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-card); color: var(--text); cursor: pointer; } .ds-continue:hover { background: var(--surface-2); border-color: var(--border-strong); } .ds-continue:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; } .ds-poster { flex: none; width: 58px; aspect-ratio: 2 / 3; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--muted); display: grid; place-items: center; font-size: 22px; font-weight: 700; } .ds-continue-text { display: flex; flex-direction: column; justify-content: space-between; gap: 6px; min-width: 0; flex: 1; } .ds-continue-title { font-weight: 600; line-height: 1.3; } .ds-meta { margin-top: 2px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; } .ds-on-disk { margin-bottom: 4px; font-size: 12px; color: var(--success); } .ds-foot { display: flex; align-items: center; gap: 8px; } .ds-progress { position: relative; flex: 1; height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; } .ds-avail { position: absolute; inset: 0 auto 0 0; background: var(--success); opacity: 0.45; } .ds-watched { position: relative; display: block; height: 100%; background: var(--accent); } .ds-step { flex: none; width: 24px; min-height: 24px; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; } .ds-step:hover { background: var(--surface-2); border-color: var(--border-strong); } .ds-step:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }"
+    },
+    {
+      "name": "Now Playing",
+      "kind": "card",
+      "refersTo": "panel",
+      "description": "Detection card whose border carries the state: cobalt playing, plain idle, amber unrecognised.",
+      "html": "<section class=\"ds-now\"><div class=\"ds-now-icon\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"currentColor\"><path d=\"M8 5v14l11-7z\"/></svg></div><div class=\"ds-now-main\"><div class=\"ds-now-title\">Frieren: Beyond Journey's End</div><div class=\"ds-meta\">Episode 13 · mpv</div><div class=\"ds-confirm\">Updating in 12s <button class=\"ds-mini\">Update now</button></div></div></section>",
+      "css": ".ds-now { display: flex; gap: 16px; align-items: center; padding: 16px 20px; border: 1px solid var(--accent-border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-card); color: var(--text); } .ds-now.is-idle { border-color: var(--border); } .ds-now.is-unrecognised { border-color: var(--warn); } .ds-now-icon { flex: none; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); color: var(--muted); } .ds-now-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; } .ds-now-title { font-size: 16px; font-weight: 600; } .ds-meta { font-size: 12px; color: var(--muted); } .ds-confirm { display: flex; align-items: center; gap: 8px 16px; margin-top: 8px; padding: 8px 12px; border-radius: 6px; background: var(--accent-soft); } .ds-mini { min-height: 22px; padding: 0 8px; border: 1px solid var(--accent-border); border-radius: 4px; background: var(--accent-soft); color: var(--accent); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; } .ds-mini:hover { background: var(--accent-strong); border-color: var(--accent-strong); color: var(--accent-text); } .ds-mini:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }"
+    },
+    {
+      "name": "Status Bar",
+      "kind": "custom",
+      "refersTo": "status-bar",
+      "description": "32px bottom bar: coloured sync dot and account state left, what's playing right.",
+      "html": "<footer class=\"ds-status\"><span class=\"ds-sync\"><span class=\"ds-dot\"></span>AniList: user</span><span class=\"ds-sync\"><span class=\"ds-dot ds-warn\"></span>2 unsent changes</span><span class=\"ds-spacer\"></span><span>Playing: Frieren, episode 13</span></footer>",
+      "css": ".ds-status { display: flex; align-items: center; gap: 20px; height: 32px; padding: 0 12px; font-size: 12px; color: var(--muted); background: var(--sidebar); border-top: 1px solid var(--border); white-space: nowrap; } .ds-sync { display: inline-flex; align-items: center; gap: 6px; } .ds-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); flex: none; } .ds-dot.ds-warn { background: var(--warn); } .ds-dot.ds-danger { background: var(--danger); } .ds-dot.ds-muted { background: var(--faint); } .ds-spacer { flex: 1; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Sumi & Washi",
+    "overview": "Patchouli is a quiet desktop instrument made of two materials: Washi, a warm paper ground (#f5f4f0) with white panels and warm grey rules, and Sumi, a true-neutral charcoal (#101012) with no tint at all. The chrome stays out of the way so the things that matter, poster art, episode counts, sync state, carry the colour. One cobalt accent marks where you are and what you can do; everything else is ink on paper or chalk on ink.\n\nThe density is that of a working tool opened for a quick check-in: a 13.5px base size, 30px controls, a 224px sidebar, a 32px status bar, and a virtualised table that can hold hundreds of rows. Panels are flat, white (or charcoal) cards lifted from the ground by a single soft card shadow; selection is shown by a white tile with a small shadow step, a cobalt icon, or a cobalt wash, never by heavier decoration. Hover feedback is instant: surfaces change tone without transitions.\n\nThe world refuses the category's tinted-dark streaming look and the violet-tinted world it replaced. No gradients, no glass or blur, no glows; system fonts only.",
+    "keyCharacteristics": [
+      "Two neutral materials: warm Washi paper in light, untinted Sumi charcoal in dark.",
+      "One cobalt accent for place, selection and the primary action.",
+      "Flat panels on a three-step shadow vocabulary (pressed-in, resting, floating).",
+      "7px control corners, 10px cards, 14px panels, pill count chips.",
+      "Tabular figures wherever numbers sit in columns.",
+      "Status colour (green, amber, red) appears only as signal: the sync dot, on-disk progress, the Now playing border."
+    ],
+    "rules": [
+      {
+        "name": "The Poster Carries the Colour Rule",
+        "body": "Chrome is neutral. Colour on screen comes from poster art, the one accent, and signals; never tint a surface or a text colour toward a hue.",
+        "section": "colors"
+      },
+      {
+        "name": "The One Cobalt Rule",
+        "body": "Cobalt marks the current place, the current selection, or the primary action. If it is not one of those, it is not cobalt.",
+        "section": "colors"
+      },
+      {
+        "name": "The Signal Only Rule",
+        "body": "Green, amber and red say something about state (synced, queued, failed, on disk, airing). They are never decoration.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Figures Rule",
+        "body": "Any number that can sit above another (counts, scores, progress, stats, times) uses `font-variant-numeric: tabular-nums`.",
+        "section": "typography"
+      },
+      {
+        "name": "The Functional Caps Rule",
+        "body": "Small uppercase labels name a column, a field or a group of controls. They never sit above a headline as decoration.",
+        "section": "typography"
+      },
+      {
+        "name": "The Three-Step Lift Rule",
+        "body": "Only three shadows exist: pressed-in for a selected tile, resting for a panel, floating for anything above the page. Do not invent a fourth.",
+        "section": "elevation"
+      },
+      {
+        "name": "The No-Glow Rule",
+        "body": "Depth comes from tone and soft neutral shadow. No gradients, glass, blur or coloured glows.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** keep surfaces neutral: Washi ground, panel and rule in light; untinted Sumi charcoal in dark.",
+      "**Do** reserve cobalt for the current place, the selection, the primary action, focus and progress.",
+      "**Do** use only the three shadows: pressed-in for a selected tile, resting for panels, floating for overlays.",
+      "**Do** use 7px corners on controls, 10px on cards, 14px on panels, and pills only for nav counts.",
+      "**Do** set every column of numbers in tabular figures.",
+      "**Do** show an active nav item, account chip or settings button as a white tile with a rule border, the pressed-in shadow and a cobalt icon.",
+      "**Do** carry state through signal colour on a small mark (the sync dot, a border, a progress layer), not through filled surfaces.",
+      "**Do** ship both themes for every new surface and keep the 2px cobalt focus outline visible.",
+      "**Do** use system fonts only (Segoe UI Variable Text, Cascadia Mono)."
+    ],
+    "donts": [
+      "**Don't** use gradients, glass, backdrop blur or coloured glows.",
+      "**Don't** tint the neutral surfaces or the dark theme toward violet, blue or any hue.",
+      "**Don't** add a fourth shadow or a hard offset shadow.",
+      "**Don't** use green, amber or red decoratively.",
+      "**Don't** mark active navigation or chips with a coloured side stripe.",
+      "**Don't** set text in Ink Faint or Chalk Faint; use Muted for the quietest text.",
+      "**Don't** place small uppercase labels above headlines as decoration; they name columns, fields and groups only.",
+      "**Don't** load web fonts."
+    ]
+  }
+}

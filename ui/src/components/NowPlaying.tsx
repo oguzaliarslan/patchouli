@@ -3,6 +3,7 @@ import { api, errorMessage, type UpdateReason, type UpdateState } from "../api";
 import { useApp } from "../lib/context";
 import { preferredTitle } from "../lib/format";
 import { keys, queryClient, useAnime, useSettings, useTracking } from "../lib/queries";
+import { Icon } from "./Icon";
 import { Poster } from "./Poster";
 
 const REASONS: Record<UpdateReason, string> = {
@@ -39,8 +40,10 @@ export function NowPlayingCard() {
 
   if (!playing) {
     return (
-      <section className="now-playing" aria-label="Now playing">
-        <div className="now-playing-icon">▶</div>
+      <section className="now-playing is-idle" aria-label="Now playing">
+        <div className="now-playing-icon">
+          <Icon name="play" size={20} />
+        </div>
         <div>
           <strong>Nothing is playing</strong>
           <p className="muted">
@@ -56,7 +59,7 @@ export function NowPlayingCard() {
   const episode = playing.episodes.length ? playing.episodes.join("–") : null;
   if (playing.animeId === null) {
     return (
-      <section className="now-playing" aria-label="Now playing">
+      <section className="now-playing is-unrecognised" aria-label="Now playing">
         <div className="now-playing-icon">?</div>
         <div>
           <strong>{playing.title || "Unknown title"}</strong>

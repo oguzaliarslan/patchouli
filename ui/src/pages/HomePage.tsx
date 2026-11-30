@@ -4,6 +4,7 @@ import { Progress } from "../components/Progress";
 import { SuggestionCard, airingText } from "../components/SuggestionCard";
 import { availability, useAvailable } from "../lib/available";
 import { useApp } from "../lib/context";
+import { withEpisodeWatched } from "../lib/entries";
 import { episodesText, isNsfw, isWatching, itemTitle, relativeTime } from "../lib/format";
 import { useAnimeMenu } from "../lib/useAnimeMenu";
 import { useState } from "react";
@@ -11,6 +12,7 @@ import {
   useCurrentAccount,
   useList,
   useRecommendations,
+  useSaveEntry,
   useSequels,
   useSettings,
   useTaigaDetection,
@@ -23,6 +25,7 @@ export function HomePage({ sync }: { sync: SyncState }) {
   const { data: settings } = useSettings();
   const { data: items = [] } = useList();
   const { connected, account } = useCurrentAccount();
+  const save = useSaveEntry();
   const openMenu = useAnimeMenu();
   const { data: available } = useAvailable();
   const highlight = settings?.["app.list.highlightNewEpisodes"] ?? true;
@@ -93,29 +96,63 @@ export function HomePage({ sync }: { sync: SyncState }) {
         <div className="continue-grid">
           {watching.map((item) => {
             const title = itemTitle(item, language);
+            const avail = availability(item, available);
+            const total = item.anime?.episodeCount ?? 0;
+            const canInc = total === 0 || item.entry.watchedEpisodes < total;
             return (
-              <button
+              <div
                 key={item.entry.animeId}
                 className="continue-card"
+                role="button"
+                tabIndex={0}
                 onClick={() => app.openAnime(item.entry.animeId)}
+                onKeyDown={(e) => {
+                  // Only the card itself: Enter or Space on the + button inside must press that button.
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    app.openAnime(item.entry.animeId);
+                  }
+                }}
                 onContextMenu={(e) =>
                   openMenu(e, { animeId: item.entry.animeId, anime: item.anime, entry: item.entry, title })
                 }
               >
                 <Poster anime={item.anime} title={title} />
-                <Progress item={item} availability={availability(item, available)} flat />
                 <span className="continue-text">
-                  <span className="anime-card-title title-clamp">{title}</span>
-                  <span className="muted small">
-                    Episode {episodesText(item.entry.watchedEpisodes, item.anime?.episodeCount)} ·{" "}
-                    {relativeTime(item.entry.lastUpdated)}
-                    {item.entry.rewatching && <span className="badge">Rewatching</span>}
+                  <span>
+                    <span className="anime-card-title title-clamp">{title}</span>
+                    <span className="muted small" style={{ display: "block", marginTop: 2 }}>
+                      Ep {episodesText(item.entry.watchedEpisodes, item.anime?.episodeCount)} ·{" "}
+                      {relativeTime(item.entry.lastUpdated)}
+                      {item.entry.rewatching && <span className="badge">Rewatching</span>}
+                    </span>
                   </span>
-                  {highlight && availability(item, available).next != null && (
-                    <span className="small on-disk">Episode {availability(item, available).next} is on disk</span>
-                  )}
+                  <span>
+                    {highlight && avail.next != null && (
+                      <span className="small on-disk" style={{ display: "block", marginBottom: 4 }}>
+                        Episode {avail.next} is on disk
+                      </span>
+                    )}
+                    <span className="continue-foot">
+                      <Progress item={item} availability={avail} />
+                      <button
+                        className="step-mini"
+                        disabled={!canInc || save.isPending}
+                        title={`Mark episode ${item.entry.watchedEpisodes + 1} watched`}
+                        aria-label={`Increment episode for ${title}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const next = item.entry.watchedEpisodes + 1;
+                          save.mutate(withEpisodeWatched(item.anime, item.entry, item.entry.animeId, next));
+                        }}
+                      >
+                        +
+                      </button>
+                    </span>
+                  </span>
                 </span>
-              </button>
+              </div>
             );
           })}
         </div>
