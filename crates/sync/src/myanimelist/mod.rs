@@ -243,14 +243,21 @@ impl MyAnimeList {
         Ok(result)
     }
 
-    /// Every anime of a season (MyAnimeList returns up to 500).
+    /// Every anime that started in a season (MyAnimeList returns up to 500).
+    ///
+    /// MyAnimeList's season also lists shows still airing from earlier seasons
+    /// (One Piece, long-running donghua and children's shows), so, as Taiga's
+    /// `SeasonDatabase::Review`, only anime that started within it are kept.
     pub async fn season(&self, season: SeasonName, year: i32) -> Result<Vec<Anime>> {
-        self.search(&SearchParams {
-            season: Some(season),
-            year: Some(year),
-            ..SearchParams::default()
-        })
-        .await
+        let mut anime = self
+            .search(&SearchParams {
+                season: Some(season),
+                year: Some(year),
+                ..SearchParams::default()
+            })
+            .await?;
+        anime.retain(|a| started_in(a, season, year));
+        Ok(anime)
     }
 
     /// First page of results. With a season and year, lists that season.
@@ -484,6 +491,21 @@ fn season_name(season: SeasonName) -> Option<&'static str> {
     }
 }
 
+/// Whether `anime` started in a MyAnimeList season, whose seasons are calendar
+/// quarters (Winter is January to March). Unknown start months are left out,
+/// as in Taiga.
+fn started_in(anime: &Anime, season: SeasonName, year: i32) -> bool {
+    let first_month = match season {
+        SeasonName::Winter => 1,
+        SeasonName::Spring => 4,
+        SeasonName::Summer => 7,
+        SeasonName::Fall => 10,
+        SeasonName::Unknown => return false,
+    };
+    let start = anime.date_started;
+    i32::from(start.year) == year && (first_month..first_month + 3).contains(&start.month)
+}
+
 #[cfg(test)]
 mod tests {
     use patchouli_core::FuzzyDate;
@@ -515,6 +537,22 @@ mod tests {
                 ("finish_date", "2024-05-00".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn season_keeps_anime_that_started_in_it() {
+        let started = |year, month| Anime {
+            date_started: FuzzyDate::new(year, month, 1),
+            ..Anime::default()
+        };
+        let fall = |a: &Anime| started_in(a, SeasonName::Fall, 2026);
+        assert!(fall(&started(2026, 10)));
+        assert!(fall(&started(2026, 12)));
+        assert!(!fall(&started(2026, 9)));
+        assert!(!fall(&started(1999, 10)));
+        assert!(!fall(&started(2026, 0)));
+        assert!(started_in(&started(2027, 1), SeasonName::Winter, 2027));
+        assert!(!started_in(&started(2026, 12), SeasonName::Winter, 2027));
     }
 
     #[test]
