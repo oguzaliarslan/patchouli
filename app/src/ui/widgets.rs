@@ -217,20 +217,30 @@ pub fn label<'a>(label: &str) -> text::Text<'a> {
 }
 
 pub fn badge<'a>(label: impl text::IntoFragment<'a>) -> Element<'a, Message> {
-    container(text(label).size(11).font(BOLD))
-        .padding([0, 6])
-        .style(theme::badge)
-        .into()
+    container(
+        text(label)
+            .size(11)
+            .font(BOLD)
+            .wrapping(text::Wrapping::None),
+    )
+    .padding([0, 6])
+    .style(theme::badge)
+    .into()
 }
 
 pub fn badge_styled<'a>(
     label: impl text::IntoFragment<'a>,
     style: fn(&iced::Theme) -> container::Style,
 ) -> Element<'a, Message> {
-    container(text(label).size(11).font(BOLD))
-        .padding([0, 6])
-        .style(style)
-        .into()
+    container(
+        text(label)
+            .size(11)
+            .font(BOLD)
+            .wrapping(text::Wrapping::None),
+    )
+    .padding([0, 6])
+    .style(style)
+    .into()
 }
 
 // --- Buttons -------------------------------------------------------------------

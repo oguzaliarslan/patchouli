@@ -965,9 +965,14 @@ impl State {
             .flatten();
         let format_score = data.score_format();
 
-        let mut title_cell = row![text(title).wrapping(text::Wrapping::None)]
-            .spacing(6)
-            .align_y(Alignment::Center);
+        // The title takes what the badges leave and clips, so badges never get squeezed.
+        let mut title_cell = row![
+            container(text(title).wrapping(text::Wrapping::None))
+                .width(Length::Fill)
+                .clip(true)
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center);
         if data.settings.list_highlight_new_episodes
             && let Some(next) = available.next
         {
