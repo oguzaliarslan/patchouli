@@ -245,7 +245,7 @@ not a rule
 
     #[test]
     fn bundled_file_parses() {
-        let text = include_str!("../../../src-tauri/resources/anime-relations.txt");
+        let text = include_str!("../../../app/resources/anime-relations.txt");
         let relations = Relations::parse(text, ServiceId::AniList);
         assert!(relations.rules.len() > 100, "{}", relations.rules.len());
     }

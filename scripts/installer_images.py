@@ -1,4 +1,4 @@
-"""Draws the installer artwork into src-tauri/installer/.
+"""Draws the installer artwork into app/installer/.
 
 NSIS: sidebar.bmp (164x314, welcome/finish pages), header.bmp (150x57).
 WiX (MSI): banner.bmp (493x58), dialog.bmp (493x312).
@@ -17,7 +17,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 ROOT = Path(__file__).resolve().parent.parent
 # The 32x32 pixel-art leaf; scaled by whole numbers so the pixels stay square.
 ICON = ROOT / "docs" / "brand" / "leaf-32.png"
-OUT = ROOT / "src-tauri" / "installer"
+OUT = ROOT / "app" / "installer"
 FONTS = Path("C:/Windows/Fonts")
 SCALE = 3
 

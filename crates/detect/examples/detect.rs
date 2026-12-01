@@ -5,7 +5,7 @@
 //! ```
 
 fn main() {
-    let data = include_str!("../../../src-tauri/resources/players.anisthesia");
+    let data = include_str!("../../../app/resources/players.anisthesia");
     let players = patchouli_detect::parse_players(data).expect("players data");
     let detections = patchouli_detect::detect(&players);
     println!("{}", serde_json::to_string_pretty(&detections).unwrap());
