@@ -19,13 +19,12 @@ This builds the NSIS installer, the MSI, the custom setup window and a portable 
 
 ## The setup window
 
-`setup/` is a small Tauri app with its own page (`setup/ui/`). It embeds the NSIS installer and runs it silently (`/S /D=<folder>`), showing its own welcome, options, progress and finish screens. It follows the Windows light or dark setting. Because NSIS still does the work, the uninstall entry, shortcuts and updates behave exactly as with the plain installer.
+`setup/` is a small Iced app. It embeds the NSIS installer and runs it silently (`/S /D=<folder>`), showing its own welcome, options, progress and finish screens. It follows the Windows light or dark setting. Because NSIS still does the work, the uninstall entry, shortcuts and updates behave exactly as with the plain installer.
 
 - Progress is the bytes the NSIS process has written, against the size of `patchouli.exe` plus `resources/`, which the release script measures and builds in. (Watching the install folder doesn't work: NSIS gives installed files their build-time timestamps.)
 - Silent NSIS always makes a desktop shortcut; the setup window deletes it afterwards if "Desktop shortcut" was unticked. On updates that box starts in whatever state the shortcut is in.
-- To work on the page, serve `setup/ui` with any static server, for example `npx vite setup/ui --port 1430`. Outside Tauri it fakes the backend; add `?state=update`, `newer`, `running`, `fail` or `dev` to the URL to see the other states.
 - `cargo build -p patchouli-setup` without the release script gives a development build with no installer inside; it opens, but Install only shows a notice.
-- The setup window itself needs WebView2, like the app. Windows 11 and up-to-date Windows 10 have it; on a machine without it, use the plain NSIS installer, which installs WebView2 first.
+- Neither the setup window nor the app needs WebView2.
 
 Set the AniList and MyAnimeList client IDs before you run it, or people won't be able to log in (see [Setup](setup.md#logging-in)).
 
@@ -37,7 +36,7 @@ To sign the packages, set `PATCHOULI_SIGNING_THUMBPRINT` to the thumbprint of an
 
 Installed copies look for a new version when they start, if "Check for updates automatically" is on, and you can check by hand under Settings › Application. For the updater to accept a release, the installers have to be signed with the updater key:
 
-1. Set `TAURI_SIGNING_PRIVATE_KEY` to the path of the updater's private key, and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` to its password.
+1. Set `CARGO_PACKAGER_SIGN_PRIVATE_KEY` to the updater's private key (or its path), and `CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD` to its password. The old `TAURI_SIGNING_PRIVATE_KEY` names still work. The public half is in `app/src/update.rs`.
 2. Run the script with `-SignedUpdates`. This also writes the signatures and `latest.json`.
 3. Make a public GitHub release tagged `v<version>` and attach the installers, signatures, ZIP and `latest.json`.
 
@@ -51,4 +50,4 @@ The daily check also downloads the latest episode relations and player list from
 
 ## Installer artwork
 
-The images in `src-tauri/installer/` are drawn by `scripts/installer_images.py`. To change them, edit the script and run `python scripts/installer_images.py` (you need Pillow).
+The images in `app/installer/` are drawn by `scripts/installer_images.py`. To change them, edit the script and run `python scripts/installer_images.py` (you need Pillow).

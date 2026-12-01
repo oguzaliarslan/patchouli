@@ -6,7 +6,7 @@
 
 web
 
-A React UI inside a Tauri desktop window on Windows. Only Windows has been tested. The design language is the app's own, not native Windows controls.
+A native Rust desktop app on Windows, with an [Iced](https://iced.rs) UI. Only Windows has been tested. The design language is the app's own, not native Windows controls.
 
 ## Users
 
@@ -35,7 +35,7 @@ Patchouli began as a Rust and Tauri rewrite of Taiga and can import a Taiga list
 - Detection polls running players. A "Now playing" card shows the recognised anime and episode, with a countdown and Update now / Cancel.
 - Light and dark themes, following Windows or chosen in Settings.
 - A status bar at the bottom shows account and sync state on the left and what's playing on the right.
-- A browser preview with sample data runs at http://localhost:1420 (`npm run ui:dev`).
+- A dev build with a `portable` marker next to the executable runs on its own data folder (see docs/development.md).
 
 ## Capabilities and Constraints
 
@@ -45,18 +45,17 @@ Patchouli began as a Rust and Tauri rewrite of Taiga and can import a Taiga list
 - Titles show in romaji, English or Japanese, as the user chooses. They can be long and must truncate gracefully.
 - Scores display in the user's service format: 1–10, 1–100, decimals, 5 stars or 3 faces.
 - Airing data only gives the next episode's time; anything else on the Schedule is estimated and marked as such.
-- Colours, spacing and radii are CSS variables in `ui/src/styles.css`.
+- Colours, spacing and radii are tokens in `app/src/ui/theme.rs`.
 - States that must be handled: not logged in, empty list, loading, offline or sync error (including "login expired"), unsynced changes, nothing playing versus playing but not recognised, long titles, missing posters, unknown episode counts.
 - Undecided: how releases are distributed and auto-updated. No GitHub release exists yet.
 
 ## Brand Commitments
 
 - The name **Patchouli** is fixed.
-- The app icon (`src-tauri/icons/app-icon.svg`) and the tone of UI text are not binding.
+- The app icon (`app/icons/`) and the tone of UI text are not binding.
 
 ## Evidence on Hand
 
-- Sample data for the browser preview in `ui/src/mocks.ts`. It is invented and must not be presented as real usage.
 - `docs/ui-brief.md` describes the pages, components and states. `ui-reference/` holds an earlier visual mock-up.
 - No users, testimonials, download counts or press exist. Do not invent any.
 
