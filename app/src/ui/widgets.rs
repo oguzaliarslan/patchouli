@@ -472,9 +472,14 @@ pub fn spacer<'a>() -> Element<'a, Message> {
     Space::new().width(Length::Fill).into()
 }
 
+/// The id of every page's scroller. Pages share one tree slot, so the shell
+/// resets it on navigation; otherwise a page opens at the last one's offset.
+pub const PAGE_SCROLL: &str = "page-scroll";
+
 /// A scrolling page with the standard padding.
 pub fn page<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     scrollable(container(content).padding([20, 28]).width(Length::Fill))
+        .id(PAGE_SCROLL)
         .height(Length::Fill)
         .style(theme::scrollbar)
         .into()

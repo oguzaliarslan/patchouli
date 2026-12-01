@@ -560,7 +560,13 @@ impl App {
             s.extra
                 .insert("ui.page".into(), serde_json::Value::String(slug.clone()));
         });
-        self.pages.open(page, &self.app, &self.data)
+        Task::batch([
+            iced::widget::operation::snap_to(
+                widgets::PAGE_SCROLL,
+                iced::widget::scrollable::RelativeOffset::START,
+            ),
+            self.pages.open(page, &self.app, &self.data),
+        ])
     }
 
     /// Loads posters the current view shows that aren't loaded yet.
