@@ -327,7 +327,7 @@ impl State {
                 .take(6)
                 .map(|a| suggestion_card(a, airing_text(a), data, wrap))
                 .collect();
-            page = page.push(widgets::grid(cards, data.width - 56.0, 150.0, 14.0));
+            page = page.push(widgets::shelf(cards, 24.0));
         }
 
         let sequels = self.sequels(data);
@@ -352,7 +352,7 @@ impl State {
                     )
                 })
                 .collect();
-            page = page.push(widgets::grid(cards, data.width - 56.0, 150.0, 14.0));
+            page = page.push(widgets::shelf(cards, 24.0));
         }
         widgets::page(page)
     }

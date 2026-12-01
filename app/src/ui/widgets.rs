@@ -550,6 +550,21 @@ pub fn grid<'a>(
     rows.into()
 }
 
+/// One row of cards that scrolls sideways instead of wrapping. Vertical wheel
+/// movement still scrolls the page; Shift+wheel or the scrollbar scrolls the row.
+pub fn shelf<'a>(items: Vec<Element<'a, Message>>, spacing: f32) -> Element<'a, Message> {
+    scrollable(row(items).spacing(spacing))
+        .direction(scrollable::Direction::Horizontal(
+            scrollable::Scrollbar::new()
+                .width(6)
+                .scroller_width(6)
+                .spacing(10),
+        ))
+        .width(Length::Fill)
+        .style(theme::scrollbar)
+        .into()
+}
+
 // --- Posters and progress ------------------------------------------------------------
 
 /// A cover image, with the title's initial while it loads or if it fails.
