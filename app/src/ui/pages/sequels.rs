@@ -148,7 +148,7 @@ impl State {
                         .filter(|t| !t.is_empty())
                         .collect::<Vec<_>>()
                         .join(" · ");
-                    suggestion_card(&s.anime, detail, data, wrap_card)
+                    suggestion_card(&s.anime, detail, 3, data, wrap_card)
                 })
                 .collect();
             page = page.push(

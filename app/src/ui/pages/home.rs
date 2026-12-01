@@ -1,6 +1,8 @@
 //! Home: what's playing, continue watching and suggestions.
 
 use iced::widget::{Space, button, column, container, mouse_area, row, text};
+use std::time::Instant;
+
 use iced::{Alignment, Element, Length, Task};
 use patchouli_core::anime::{Anime, Status as AiringStatus};
 use patchouli_track::{Phase, Reason, UpdateState};
@@ -12,6 +14,7 @@ use crate::host::AppHandle;
 use crate::taiga::Detection;
 use crate::ui::format::{self, list_status};
 use crate::ui::icons::{self, Icon};
+use crate::ui::shelf::{self, Shelf};
 use crate::ui::{Data, DialogTab, Message, blocking, notify, theme, widgets};
 
 #[derive(Debug, Clone)]
@@ -26,7 +29,19 @@ pub enum Msg {
     Increment(i32),
     PlanToWatch(i32, String),
     Dismiss(i32),
+    Liked(shelf::Msg),
+    Seasons(shelf::Msg),
+    Frame(Instant),
 }
+
+/// The height of a suggestion card above its buttons: the poster plus two
+/// title lines and `detail_lines` lines of detail text.
+fn card_info_height(detail_lines: u8) -> f32 {
+    210.0 + 12.0 + 36.0 + 16.0 * f32::from(detail_lines)
+}
+
+/// How many cards each sideways shelf shows.
+const SHELF_ITEMS: usize = 20;
 
 fn wrap(msg: Msg) -> Message {
     Message::Page(super::Msg::Home(msg))
@@ -39,6 +54,8 @@ pub struct State {
     /// A different liked anime each day; "Another" moves on.
     offset: usize,
     answering: bool,
+    liked: Shelf,
+    seasons: Shelf,
 }
 
 impl Default for State {
@@ -49,6 +66,8 @@ impl Default for State {
             groups: Vec::new(),
             offset: (format::now_secs() / 86_400) as usize,
             answering: false,
+            liked: Shelf::new("home-liked"),
+            seasons: Shelf::new("home-seasons"),
         }
     }
 }
@@ -91,6 +110,10 @@ impl State {
         }
     }
 
+    pub fn animating(&self) -> bool {
+        self.liked.animating() || self.seasons.animating()
+    }
+
     fn groups<'a>(&'a self, data: &Data) -> Vec<(&'a RecommendationGroup, Vec<&'a Anime>)> {
         let hide = data.settings.app_hide_nsfw;
         self.groups
@@ -129,12 +152,12 @@ impl State {
         let groups = self.groups(data);
         if !groups.is_empty() {
             let (_, items) = &groups[self.offset % groups.len()];
-            out.extend(items.iter().take(6).map(|a| a.image_url.clone()));
+            out.extend(items.iter().take(SHELF_ITEMS).map(|a| a.image_url.clone()));
         }
         out.extend(
             self.sequels(data)
                 .iter()
-                .take(6)
+                .take(SHELF_ITEMS)
                 .map(|s| s.anime.image_url.clone()),
         );
         if let Some(id) = data
@@ -174,8 +197,14 @@ impl State {
             }
             Msg::Another => {
                 self.offset += 1;
-                Task::none()
+                self.liked.reset()
             }
+            Msg::Liked(msg) => self.liked.update(msg),
+            Msg::Seasons(msg) => self.seasons.update(msg),
+            Msg::Frame(now) => Task::batch([
+                self.liked.update(shelf::Msg::Frame(now)),
+                self.seasons.update(shelf::Msg::Frame(now)),
+            ]),
             Msg::Answer(accept) => {
                 self.answering = true;
                 let handle = app.clone();
@@ -321,13 +350,14 @@ impl State {
             if groups.len() > 1 {
                 head = head.push(widgets::link("Another", wrap(Msg::Another)));
             }
+            head = head.push(self.liked.arrows(|m| wrap(Msg::Liked(m))));
             page = page.push(head);
             let cards = items
                 .iter()
-                .take(6)
-                .map(|a| suggestion_card(a, airing_text(a), data, wrap))
+                .take(SHELF_ITEMS)
+                .map(|a| suggestion_card(a, airing_text(a), 1, data, wrap))
                 .collect();
-            page = page.push(widgets::shelf(cards, 24.0));
+            page = page.push(self.liked.view(cards, 24.0, |m| wrap(Msg::Liked(m))));
         }
 
         let sequels = self.sequels(data);
@@ -337,22 +367,25 @@ impl State {
                     widgets::h2("New seasons of what you finished"),
                     widgets::spacer(),
                     widgets::link("All sequels", Message::Navigate(super::Page::Sequels)),
+                    self.seasons.arrows(|m| wrap(Msg::Seasons(m))),
                 ]
+                .spacing(12)
                 .align_y(Alignment::Center),
             );
             let cards = sequels
                 .iter()
-                .take(6)
+                .take(SHELF_ITEMS)
                 .map(|s| {
                     suggestion_card(
                         &s.anime,
                         format!("{} · after {}", airing_text(&s.anime), s.because_title),
+                        3,
                         data,
                         wrap,
                     )
                 })
                 .collect();
-            page = page.push(widgets::shelf(cards, 24.0));
+            page = page.push(self.seasons.view(cards, 24.0, |m| wrap(Msg::Seasons(m))));
         }
         widgets::page(page)
     }
@@ -467,18 +500,25 @@ fn card_style(theme: &iced::Theme, status: button::Status) -> button::Style {
 pub fn suggestion_card<'a>(
     anime: &'a Anime,
     detail: String,
+    detail_lines: u8,
     data: &'a Data,
     wrap: fn(Msg) -> Message,
 ) -> Element<'a, Message> {
     let title = data.anime_title(anime);
+    // A fixed height keeps the buttons under every card on one line, however
+    // long the titles are.
     let open = button(
-        column![
-            widgets::poster(&data.posters, &anime.image_url, &title, 140.0),
-            text(title.clone()).font(widgets::BOLD).size(13),
-            widgets::small(detail),
-        ]
-        .spacing(6)
-        .width(140),
+        container(
+            column![
+                widgets::poster(&data.posters, &anime.image_url, &title, 140.0),
+                text(title.clone()).font(widgets::BOLD).size(13),
+                widgets::small(detail),
+            ]
+            .spacing(6),
+        )
+        .width(140)
+        .height(card_info_height(detail_lines))
+        .clip(true),
     )
     .padding(0)
     .style(theme::bare)

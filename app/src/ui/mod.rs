@@ -11,6 +11,7 @@ mod icons;
 mod menu;
 mod pages;
 mod palette;
+mod shelf;
 mod theme;
 mod widgets;
 
@@ -491,9 +492,16 @@ impl App {
         } else {
             Subscription::none()
         };
+        let glide = if self.pages.animating(self.page) && !self.hidden {
+            window::frames()
+                .map(|now| Message::Page(pages::Msg::Home(pages::home::Msg::Frame(now))))
+        } else {
+            Subscription::none()
+        };
         Subscription::batch([
             poll,
             drag,
+            glide,
             events,
             window_events,
             window::close_requests().map(|_| Message::CloseRequested),

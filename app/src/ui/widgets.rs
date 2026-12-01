@@ -50,12 +50,36 @@ pub fn modifiers() -> iced::keyboard::Modifiers {
 /// a message on every move.
 pub struct CursorTracker<'a> {
     content: Element<'a, Message>,
+    /// False for sideways rows: a plain vertical wheel skips the content, so
+    /// the page around it scrolls instead of a row that can't move that way.
+    vertical_wheel: bool,
 }
 
 pub fn track_cursor<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     Element::new(CursorTracker {
         content: content.into(),
+        vertical_wheel: true,
     })
+}
+
+/// Wraps a sideways-only scroller so plain vertical wheel movement goes to
+/// the page. Iced's scroller would otherwise hold on to it for a moment
+/// without moving. Shift+wheel and horizontal touchpad swipes still reach it.
+pub fn sideways<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    Element::new(CursorTracker {
+        content: content.into(),
+        vertical_wheel: false,
+    })
+}
+
+fn is_vertical_wheel(event: &Event) -> bool {
+    let Event::Mouse(mouse::Event::WheelScrolled { delta }) = event else {
+        return false;
+    };
+    let (x, y) = match *delta {
+        mouse::ScrollDelta::Lines { x, y } | mouse::ScrollDelta::Pixels { x, y } => (x, y),
+    };
+    y.abs() > x.abs() && !modifiers().shift()
 }
 
 impl Widget<Message, iced::Theme, iced::Renderer> for CursorTracker<'_> {
@@ -138,6 +162,9 @@ impl Widget<Message, iced::Theme, iced::Renderer> for CursorTracker<'_> {
                 MODIFIERS.with(|c| c.set(*m))
             }
             _ => {}
+        }
+        if !self.vertical_wheel && is_vertical_wheel(event) {
+            return;
         }
         self.content.as_widget_mut().update(
             &mut tree.children[0],
@@ -548,21 +575,6 @@ pub fn grid<'a>(
         rows = rows.push(line);
     }
     rows.into()
-}
-
-/// One row of cards that scrolls sideways instead of wrapping. Vertical wheel
-/// movement still scrolls the page; Shift+wheel or the scrollbar scrolls the row.
-pub fn shelf<'a>(items: Vec<Element<'a, Message>>, spacing: f32) -> Element<'a, Message> {
-    scrollable(row(items).spacing(spacing))
-        .direction(scrollable::Direction::Horizontal(
-            scrollable::Scrollbar::new()
-                .width(6)
-                .scroller_width(6)
-                .spacing(10),
-        ))
-        .width(Length::Fill)
-        .style(theme::scrollbar)
-        .into()
 }
 
 // --- Posters and progress ------------------------------------------------------------

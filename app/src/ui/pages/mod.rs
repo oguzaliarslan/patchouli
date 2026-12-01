@@ -281,6 +281,11 @@ impl Pages {
         each_ref!(self, page, |state| state.posters(data, out))
     }
 
+    /// A sideways shelf on the current page is gliding.
+    pub fn animating(&self, page: Page) -> bool {
+        page == Page::Home && self.home.animating()
+    }
+
     /// A torrent column divider is being dragged.
     pub fn dragging(&self) -> bool {
         self.torrents.dragging()
