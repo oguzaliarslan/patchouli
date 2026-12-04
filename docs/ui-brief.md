@@ -16,7 +16,7 @@ Users are anime fans who often have lists of hundreds of entries. Many come from
 
 - **A desktop window, not a website.** The default size is 1200 × 780 and the minimum is 800 × 500. It's resizable, with no mobile layout.
 - **Light and dark themes,** following Windows or chosen in Settings. Every design needs both.
-- **Built with HTML/CSS** (React) inside a native window. Colours, spacing and radii are design tokens (CSS variables), so a new visual language can be applied centrally.
+- **Built with Iced**, a native Rust UI toolkit. Colours, spacing and radii are design tokens in `app/src/ui/theme.rs`, so a new visual language can be applied centrally.
 - The current font is Segoe UI (the Windows system font) at 14 px.
 - **Poster images** come from AniList or MyAnimeList, at about a 2:3 ratio, and are often missing. A placeholder with the title's first letter shows instead.
 - **Three title languages:** romaji, English or Japanese, chosen by the user. Titles can be long and must truncate gracefully.
@@ -98,11 +98,11 @@ Please keep:
 - a dense table option for long lists;
 - keyboard and screen-reader usability (visible focus, sufficient contrast).
 
-To see the current UI with sample data in a browser, a developer can run `npm run ui:dev` and open http://localhost:1420. Screenshots can be taken from there.
+To see the current UI without touching real data, a developer can run a dev build in portable mode (see docs/development.md).
 
 ## Current style direction
 
-The app now follows the mock-up in `ui-reference/`, minus its decoration. All values are tokens at the top of `ui/src/styles.css`.
+The app now follows the mock-up in `ui-reference/`, minus its decoration. All values are tokens in `app/src/ui/theme.rs`.
 
 What was taken from the reference:
 
@@ -130,4 +130,4 @@ What was deliberately left out, because it is decoration that hurts a dense ever
 | Decorative sparklines and badges such as "Top 8%" or "+3 this wk" in stat tiles | Invented metrics with no source |
 | A badge on every row ("AIRING", "DISK") | Badge overload; badges are used only where they change a decision |
 | Rainbow stacked bars without labels | Unreadable; breakdowns use labelled single-colour bars |
-| Web fonts from Google Fonts | Needs the network and the app's content policy blocks it; system fonts are used |
+| Web fonts from Google Fonts | Needs the network and extra bundling; system fonts are used |

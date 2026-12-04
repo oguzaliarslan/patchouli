@@ -3,26 +3,24 @@
 ## What you need (Windows)
 
 - Rust stable (`rustup default stable`)
-- Node.js LTS
 - Visual Studio Build Tools with "Desktop development with C++"
-- WebView2, which Windows 11 already has
+- For installers: `cargo install cargo-packager --locked`
 
 ## Running it
 
 ```powershell
-npm ci
-npm run dev
+cargo run -p patchouli
 ```
 
-That starts Vite on port 1420 and opens the app window. To log in from a dev build, set the client IDs first (see [Setup](setup.md#logging-in)).
+That builds and opens the app window. To log in from a dev build, set the client IDs first (see [Setup](setup.md#logging-in)).
 
-`npm run build` makes an installer in `target\release\bundle\nsis\`. For the MSI, the portable ZIP and signing, see [Releases](releases.md). `cargo test --workspace` runs the Rust tests.
+`cargo packager -p patchouli --release --formats nsis` makes an installer in `target\release\bundle\`. For the MSI, the portable ZIP and signing, see [Releases](releases.md). `cargo test --workspace` runs the tests.
 
-## Working on the UI without the app
+## Working on the UI without touching your data
 
-`npm run ui:dev`, then open <http://localhost:1420> in a browser. Outside the app window, the UI runs on made-up sample data from `ui/src/mocks.ts`. Every page works, and nothing touches your real list.
+Put an empty file named `portable` next to `target\debug\patchouli.exe`. The dev build then keeps its data in `target\debug\data\` instead of your real profile, and doesn't change "Start with Windows". Delete the file to go back.
 
-You can open a page with some view settings already chosen, which is how the README screenshots were taken. For example: `http://localhost:1420/?page=seasons&seasons.groupBy="airing"`. Each parameter except `page` is a saved view setting, and its value is JSON.
+The UI is [Iced](https://iced.rs), in `app/src/ui/`: `mod.rs` holds the window, shared data and backend calls, `theme.rs` the colour tokens and widget styles, and `pages/` one module per page. View choices (list tab, sort, layout) are kept in `settings.json` under `ui.*` keys.
 
 ## Testing detection
 
@@ -55,8 +53,9 @@ crates/
   share/        Discord and the webhook
   compat/       Taiga 1.x and 2 importers
   feed/         torrent feeds and filters
-src-tauri/      the app itself: commands, tray, poster cache, bundled data
-ui/             React + TypeScript frontend
+app/            the app itself: backend services, tray, poster cache, bundled data
+  src/ui/       the Iced user interface
+setup/          the custom setup window around the NSIS installer
 ```
 
 ## Logs

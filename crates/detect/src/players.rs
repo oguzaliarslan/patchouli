@@ -193,7 +193,7 @@ mod tests {
 
     #[test]
     fn parses_bundled_file() {
-        let data = include_str!("../../../src-tauri/resources/players.anisthesia");
+        let data = include_str!("../../../app/resources/players.anisthesia");
         let players = parse_players(data).unwrap();
         // One per unindented, non-comment line.
         let names = data
