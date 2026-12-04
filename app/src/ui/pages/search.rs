@@ -5,6 +5,7 @@ use iced::widget::{button, column, mouse_area, row, text};
 use iced::{Alignment, Element, Length, Task};
 use patchouli_core::SeasonName;
 use patchouli_core::anime::{Anime, Status as AiringStatus, Type as AnimeType};
+use patchouli_core::service::ServiceId;
 use patchouli_sync::SearchParams;
 
 use super::{Changed, Target, anime_menu};
@@ -42,7 +43,8 @@ pub enum Msg {
     Type(Choice<AnimeType>),
     Status(Choice<AiringStatus>),
     Submit,
-    Results(Result<Vec<Anime>, CommandError>),
+    Results(u64, ServiceId, Result<Vec<Anime>, CommandError>),
+    Menu(i32),
 }
 
 fn wrap(msg: Msg) -> Message {
@@ -51,8 +53,10 @@ fn wrap(msg: Msg) -> Message {
 
 #[derive(Default)]
 pub struct State {
+    service: Option<ServiceId>,
     params: SearchParams,
     searching: bool,
+    request_id: u64,
     results: Option<Result<Vec<Anime>, CommandError>>,
 }
 
@@ -105,17 +109,43 @@ fn label<T: PartialEq + Copy>(choices: Vec<Choice<T>>, value: Option<T>) -> Opti
 }
 
 impl State {
-    pub fn open(&mut self, _app: &AppHandle, _data: &Data) -> Task<Message> {
+    fn sync_service(&mut self, data: &Data) {
+        let current = data.settings.sync_service;
+        if self.service != Some(current) {
+            if self.service.is_some() {
+                self.results = None;
+                self.searching = false;
+                self.request_id += 1;
+            }
+            self.service = Some(current);
+        }
+    }
+
+    pub fn open(&mut self, _app: &AppHandle, data: &Data) -> Task<Message> {
+        self.sync_service(data);
         iced::widget::operation::focus("search-text")
     }
 
-    pub fn changed(&mut self, _what: Changed, _app: &AppHandle, _data: &Data) -> Task<Message> {
+    pub fn changed(&mut self, what: Changed, _app: &AppHandle, data: &Data) -> Task<Message> {
+        if what == Changed::Settings {
+            self.sync_service(data);
+        }
         Task::none()
+    }
+
+    fn current_results(&self, data: &Data) -> Option<&Result<Vec<Anime>, CommandError>> {
+        if self
+            .service
+            .is_some_and(|s| s != data.settings.sync_service)
+        {
+            return None;
+        }
+        self.results.as_ref()
     }
 
     fn results<'a>(&'a self, data: &Data) -> Vec<&'a Anime> {
         let hide = data.settings.app_hide_nsfw;
-        match &self.results {
+        match self.current_results(data) {
             Some(Ok(results)) => results
                 .iter()
                 .filter(|a| !(hide && format::is_nsfw(Some(a))))
@@ -147,21 +177,38 @@ impl State {
             Msg::Type(c) => self.params.r#type = c.0,
             Msg::Status(c) => self.params.status = c.0,
             Msg::Submit => {
+                self.sync_service(data);
                 if !self.can_search(data) || self.searching {
                     return Task::none();
                 }
                 self.searching = true;
+                self.request_id += 1;
+                let id = self.request_id;
+                let service = data.settings.sync_service;
                 let mut params = self.params.clone();
                 params.text = params.text.trim().to_owned();
                 return future(
                     app,
                     move |app| async move { crate::sync::anime_search(app.state(), params).await },
-                    |r| wrap(Msg::Results(r)),
+                    move |r| wrap(Msg::Results(id, service, r)),
                 );
             }
-            Msg::Results(results) => {
+            Msg::Results(id, service, results) => {
+                if id != self.request_id || service != data.settings.sync_service {
+                    return Task::none();
+                }
                 self.searching = false;
                 self.results = Some(results);
+            }
+            Msg::Menu(anime_id) => {
+                let Some(anime) = self
+                    .current_results(data)
+                    .and_then(|r| r.as_ref().ok())
+                    .and_then(|all| all.iter().find(|a| a.id == anime_id))
+                else {
+                    return Task::none();
+                };
+                return Task::done(anime_menu(&Target::from_anime(anime, data), data));
             }
         }
         Task::none()
@@ -216,7 +263,7 @@ impl State {
             .spacing(6)
             .into()
         } else {
-            match &self.results {
+            match self.current_results(data) {
                 Some(Err(e)) => widgets::error_notice(&e.message),
                 None => widgets::empty("Search by title, or pick a season and year to browse it."),
                 Some(Ok(_)) => {
@@ -263,6 +310,6 @@ pub fn result_card<'a>(anime: &'a Anime, data: &'a Data) -> Element<'a, Message>
         .style(theme::bare)
         .on_press(Message::OpenAnime(anime.id, DialogTab::Details));
     mouse_area(card)
-        .on_right_press(anime_menu(&Target::from_anime(anime, data), data))
+        .on_right_press(wrap(Msg::Menu(anime.id)))
         .into()
 }

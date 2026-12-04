@@ -94,7 +94,7 @@ pub async fn taiga_preview(path: Option<String>) -> CommandResult<Summary> {
 /// local list, unless `replace_local` is set.
 pub async fn taiga_import(
     app: AppHandle,
-    state: &AppState,
+    _state: &AppState,
     path: Option<String>,
     replace_local: bool,
 ) -> CommandResult<Summary> {
@@ -114,44 +114,54 @@ pub async fn taiga_import(
         ));
     }
 
-    {
-        let db = state.db.lock()?;
-        if patchouli_db::has_list_data(&db)? && !replace_local {
-            return Err(CommandError::with_code(
-                "replace-local-data",
-                "Importing from Taiga replaces your local list, \
-                 including history and unsent changes.",
-            ));
+    let handle = app.clone();
+    let result = crate::host::spawn_blocking(move || -> CommandResult<Summary> {
+        let state = handle.state();
+        {
+            let db = state.db.lock()?;
+            if patchouli_db::has_list_data(&db)? && !replace_local {
+                return Err(CommandError::with_code(
+                    "replace-local-data",
+                    "Importing from Taiga replaces your local list, \
+                     including history and unsent changes.",
+                ));
+            }
+            write(&db, service, &data)?;
         }
-        write(&db, service, &data)?;
-    }
 
-    // Log out of a session for another service; its list is gone.
-    if state
-        .sync
-        .session()
-        .is_some_and(|(client, _)| client.service() != service)
-    {
-        state.sync.set_session(None);
-    }
-    state.settings.merge(&data.settings)?;
-    state.settings.update(|s| s.sync_service = service)?;
-    if state.sync.session().is_none() {
-        crate::sync::restore_session(state);
-    }
-    state.recognition.invalidate();
+        // Log out of a session for another service; its list is gone.
+        if state
+            .sync
+            .session()
+            .is_some_and(|(client, _)| client.service() != service)
+        {
+            state.sync.set_session(None);
+        }
+        state.settings.merge(&data.settings)?;
+        state.settings.update(|s| s.sync_service = service)?;
+        if state.sync.session().is_none() {
+            crate::sync::restore_session(state);
+        }
+        state.recognition.invalidate();
+        log::info!(
+            "Imported from Taiga {:?} at {}: {} entries, {} history items, {} queued",
+            found.version,
+            found.path.display(),
+            data.entries.len(),
+            data.history.len(),
+            data.queue.len()
+        );
+        Ok(summary(&found, &data))
+    })
+    .await
+    .map_err(|e| CommandError::new(e.to_string()))??;
+
     crate::sharing::schedule_update(&app);
+    crate::torrents::refilter(&app);
+    crate::available::schedule(&app);
     app.emit(Event::Sync(patchouli_sync::SyncEvent::ListChanged));
     app.emit(Event::Sync(patchouli_sync::SyncEvent::QueueChanged));
-    log::info!(
-        "Imported from Taiga {:?} at {}: {} entries, {} history items, {} queued",
-        found.version,
-        found.path.display(),
-        data.entries.len(),
-        data.history.len(),
-        data.queue.len()
-    );
-    Ok(summary(&found, &data))
+    Ok(result)
 }
 
 fn write(

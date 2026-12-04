@@ -82,9 +82,25 @@ pub fn init(app: &AppHandle) {
             .get(&event.id())
             .copied();
         if let Some(action) = action {
-            run(&app, action);
+            // Never run blocking DB, settings or WinRT notification work inside
+            // the OS global hotkey callback.
+            let handle = app.clone();
+            crate::host::spawn_blocking(move || run(&handle, action));
         }
     }));
+}
+
+/// Unregisters global shortcuts and clears the event callback on exit.
+pub fn shutdown() {
+    GlobalHotKeyEvent::set_event_handler(None::<fn(GlobalHotKeyEvent)>);
+    MANAGER.with(|manager| {
+        if let Some(manager) = manager.borrow_mut().take() {
+            let mut reg = registered().lock().unwrap_or_else(|e| e.into_inner());
+            let _ = manager.unregister_all(&reg.hotkeys);
+            reg.actions.clear();
+            reg.hotkeys.clear();
+        }
+    });
 }
 
 /// Registers the shortcuts in `settings`, replacing any registered before.
@@ -139,7 +155,9 @@ fn notify(_app: &AppHandle, title: &str, body: &str) {
 }
 
 fn run(app: &AppHandle, action: Action) {
-    let state = app.state();
+    let Some(state) = app.try_state() else {
+        return;
+    };
     match action {
         Action::Increment => {
             let Some(anime_id) = state.tracker.now_playing().and_then(|n| n.anime_id) else {

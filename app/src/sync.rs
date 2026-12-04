@@ -183,20 +183,29 @@ pub async fn account_login(
             )));
         }
         let login = PendingLogin::start(&state.oauth, service).await?;
-        crate::host::open_url(login.authorize_url())
+        let url = login.authorize_url().to_owned();
+        crate::host::spawn_blocking(move || crate::host::open_url(&url))
+            .await?
             .map_err(|e| CommandError::new(format!("Couldn't open the browser: {e}")))?;
         let credentials = login.finish().await?;
         let store: Arc<dyn CredentialStore> = state.credentials.clone();
         let client = make_client(service, credentials.clone(), &state.oauth, store)?;
-        let account = client.user().await?;
-        state.credentials.save(service, &credentials)?;
-        state.accounts.set(service, account)?;
-        state.settings.update(|s| s.sync_mirror = true)?;
-        restore_mirror(state);
-        return Ok(status(state, service));
+        let account = client.user().await.map_err(CommandError::from_sync)?;
+        let handle = app.clone();
+        return crate::host::spawn_blocking(move || -> CommandResult<AccountStatus> {
+            let state = handle.state();
+            state.credentials.save(service, &credentials)?;
+            state.accounts.set(service, account)?;
+            state.settings.update(|s| s.sync_mirror = true)?;
+            restore_mirror(state);
+            Ok(status(state, service))
+        })
+        .await?;
     }
 
-    let owner = {
+    let handle = app.clone();
+    let owner = crate::host::spawn_blocking(move || -> CommandResult<Option<ServiceId>> {
+        let state = handle.state();
         let db = state.db.lock()?;
         let owner = meta::get(&db, META_SERVICE)?.and_then(|s| ServiceId::from_slug(&s));
         let replaces = owner.is_some_and(|o| o != service) && patchouli_db::has_list_data(&db)?;
@@ -211,37 +220,43 @@ pub async fn account_login(
                 ),
             ));
         }
-        owner
-    };
+        Ok(owner)
+    })
+    .await??;
 
     let login = PendingLogin::start(&state.oauth, service).await?;
-    crate::host::open_url(login.authorize_url())
+    let url = login.authorize_url().to_owned();
+    crate::host::spawn_blocking(move || crate::host::open_url(&url))
+        .await?
         .map_err(|e| CommandError::new(format!("Couldn't open the browser: {e}")))?;
     let credentials = login.finish().await?;
 
     let store: Arc<dyn CredentialStore> = state.credentials.clone();
     let client = make_client(service, credentials.clone(), &state.oauth, store)?;
-    let account = client.user().await?;
-    state.credentials.save(service, &credentials)?;
-    state.accounts.set(service, account.clone())?;
+    let account = client.user().await.map_err(CommandError::from_sync)?;
 
-    {
-        let db = state.db.lock()?;
-        if owner.is_some_and(|o| o != service) {
-            patchouli_db::clear_service_data(&db)?;
+    let handle = app.clone();
+    let account_status = crate::host::spawn_blocking(move || -> CommandResult<AccountStatus> {
+        let state = handle.state();
+        state.credentials.save(service, &credentials)?;
+        state.accounts.set(service, account.clone())?;
+        {
+            let db = state.db.lock()?;
+            if owner.is_some_and(|o| o != service) {
+                patchouli_db::clear_service_data(&db)?;
+            }
+            meta::set(&db, META_SERVICE, service.slug())?;
+            // IDs in the mirror queue belong to the old main service.
+            mirror_queue::clear(&db)?;
         }
-        meta::set(&db, META_SERVICE, service.slug())?;
-    }
-    {
-        // IDs in the mirror queue belong to the old main service.
-        let db = state.db.lock()?;
-        mirror_queue::clear(&db)?;
-    }
-    state.settings.update(|s| s.sync_service = service)?;
-    state.sync.set_session(Some((client, account)));
-    restore_mirror(state);
+        state.settings.update(|s| s.sync_service = service)?;
+        state.sync.set_session(Some((client, account)));
+        restore_mirror(state);
+        Ok(status(state, service))
+    })
+    .await??;
     spawn_synchronize(&app, state.sync.clone());
-    Ok(status(state, service))
+    Ok(account_status)
 }
 
 /// Forgets the tokens and account. The local list is kept. Logging out of the
@@ -279,13 +294,27 @@ pub async fn profile_refresh(state: &AppState) -> CommandResult<AccountStatus> {
         .session()
         .ok_or(patchouli_sync::Error::NotLoggedIn)?;
     let service = client.service();
-    state.accounts.set(service, client.user().await?)?;
-    Ok(status(state, service))
+    let account = client.user().await.map_err(CommandError::from_sync)?;
+    if let Some(app) = state.app() {
+        crate::host::spawn_blocking(move || -> CommandResult<AccountStatus> {
+            let state = app.state();
+            state.accounts.set(service, account)?;
+            Ok(status(state, service))
+        })
+        .await?
+    } else {
+        state.accounts.set(service, account)?;
+        Ok(status(state, service))
+    }
 }
 
 /// Sends unsent changes, then fetches the list.
 pub async fn sync_now(state: &AppState) -> CommandResult<()> {
-    Ok(state.sync.synchronize().await?)
+    state
+        .sync
+        .synchronize()
+        .await
+        .map_err(CommandError::from_sync)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -405,8 +434,15 @@ pub async fn anime_search(state: &AppState, params: SearchParams) -> CommandResu
         .sync
         .session()
         .ok_or(patchouli_sync::Error::NotLoggedIn)?;
-    let results = client.search(&params).await?;
-    let db = state.db.lock()?;
-    anime::upsert_many(&db, &results)?;
-    Ok(results)
+    let results = client
+        .search(&params)
+        .await
+        .map_err(CommandError::from_sync)?;
+    let db = Arc::clone(&state.db);
+    crate::host::spawn_blocking(move || -> CommandResult<Vec<Anime>> {
+        let db = db.lock()?;
+        anime::upsert_many(&db, &results)?;
+        Ok(results)
+    })
+    .await?
 }

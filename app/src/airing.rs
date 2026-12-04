@@ -88,11 +88,16 @@ fn now() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
-async fn check(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+type AiringCheckResult =
+    Result<(Vec<Aired>, Vec<(String, i32)>), Box<dyn std::error::Error + Send + Sync>>;
+
+async fn check(app: &AppHandle) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let state = app.state();
     let settings = state.settings.get();
     let now = now();
-    let (due, titles) = {
+    let handle = app.clone();
+    let (due, titles) = crate::host::spawn_blocking(move || -> AiringCheckResult {
+        let state = handle.state();
         let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
         let entries = list::all(&db)?;
         let anime: HashMap<i32, Anime> = anime::all(&db)?.into_iter().map(|a| (a.id, a)).collect();
@@ -119,12 +124,13 @@ async fn check(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                 Some((title, a.episode))
             })
             .collect();
-        (due, titles)
-    };
+        Ok((due, titles))
+    })
+    .await??;
 
     if settings.notify_airing && !titles.is_empty() {
         let (heading, body) = notification_text(&titles);
-        crate::host::notify(&heading, &body);
+        let _ = crate::host::spawn_blocking(move || crate::host::notify(&heading, &body)).await;
     }
 
     // Fetch the anime again to learn the next airing time.
@@ -153,10 +159,11 @@ async fn check(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     for id in stale {
         match client.fetch_anime(id).await {
             Ok(Some(fetched)) => {
-                anime::upsert(
-                    &state.db.lock().unwrap_or_else(|e| e.into_inner()),
-                    &fetched,
-                )?;
+                let db = std::sync::Arc::clone(&state.db);
+                crate::host::spawn_blocking(move || {
+                    anime::upsert(&db.lock().unwrap_or_else(|e| e.into_inner()), &fetched)
+                })
+                .await??;
                 changed = true;
             }
             Ok(None) => {}

@@ -7,6 +7,8 @@ use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone};
 use iced::widget::{Space, button, column, container, image, row, text};
 use iced::{Alignment, Color, Element, Length, Task};
 use patchouli_core::list::ListStatus;
+use patchouli_core::service::ServiceId;
+use reqwest::header;
 
 use super::Changed;
 use crate::error::CommandError;
@@ -14,6 +16,7 @@ use crate::host::AppHandle;
 use crate::library::HistoryView;
 use crate::posters::{FileCount, LocalData};
 use crate::stats::Stats;
+use crate::sync::AccountStatus;
 use crate::ui::format::{self, LIST_STATUSES};
 use crate::ui::{Data, DialogTab, Message, blocking, future, notify, theme, widgets};
 
@@ -26,11 +29,12 @@ const GAP: f32 = 3.0;
 
 #[derive(Debug, Clone)]
 pub enum Msg {
-    Stats(Result<Stats, CommandError>),
-    History(Result<HistoryView, CommandError>),
-    LocalData(Result<LocalData, CommandError>),
-    Avatar(Option<image::Handle>),
-    Refreshed,
+    Stats(u64, Result<Stats, CommandError>),
+    History(u64, Result<HistoryView, CommandError>),
+    LocalData(u64, Result<LocalData, CommandError>),
+    Avatar(String, Option<image::Handle>),
+    Refreshed(Result<Vec<AccountStatus>, CommandError>),
+    Retry,
     Year(YearChoice),
     ClearPosters,
     PostersCleared(Result<usize, CommandError>),
@@ -51,12 +55,14 @@ impl std::fmt::Display for YearChoice {
 
 #[derive(Default)]
 pub struct State {
-    stats: Option<Stats>,
-    history: Option<HistoryView>,
-    local: Option<LocalData>,
+    stats: Option<Result<Stats, CommandError>>,
+    history: Option<Result<HistoryView, CommandError>>,
+    local: Option<Result<LocalData, CommandError>>,
+    load_id: u64,
     avatar: Option<(String, image::Handle)>,
+    avatar_url: Option<String>,
     year: Option<i32>,
-    refreshed: bool,
+    refreshed_service: Option<ServiceId>,
     clearing: bool,
 }
 
@@ -209,62 +215,130 @@ fn recap(history: &HistoryView, year: i32) -> Recap {
     }
 }
 
-fn load(app: &AppHandle) -> Task<Message> {
-    Task::batch([
-        blocking(app, crate::stats::stats_get, |r| wrap(Msg::Stats(r))),
-        blocking(app, crate::library::history_get, |r| wrap(Msg::History(r))),
-        future(
-            app,
-            |app| async move { crate::posters::local_data_get(app.state()).await },
-            |r| wrap(Msg::LocalData(r)),
-        ),
-    ])
+fn available_years(history: &HistoryView) -> Vec<YearChoice> {
+    let mut years: BTreeSet<i32> = history
+        .items
+        .iter()
+        .filter_map(|i| Local.timestamp_opt(i.time, 0).single().map(|d| d.year()))
+        .collect();
+    years.insert(Local::now().year());
+    years.into_iter().rev().map(YearChoice).collect()
+}
+
+fn error_retry<'a>(message: &str) -> Element<'a, Message> {
+    row![
+        widgets::error_notice(message),
+        widgets::btn("Try again", Some(wrap(Msg::Retry))),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center)
+    .into()
 }
 
 impl State {
+    fn load(&mut self, app: &AppHandle) -> Task<Message> {
+        self.load_id += 1;
+        let id = self.load_id;
+        Task::batch([
+            blocking(app, crate::stats::stats_get, move |r| {
+                wrap(Msg::Stats(id, r))
+            }),
+            blocking(app, crate::library::history_get, move |r| {
+                wrap(Msg::History(id, r))
+            }),
+            future(
+                app,
+                |app| async move { crate::posters::local_data_get(app.state()).await },
+                move |r| wrap(Msg::LocalData(id, r)),
+            ),
+        ])
+    }
+
     pub fn open(&mut self, app: &AppHandle, data: &Data) -> Task<Message> {
-        let mut tasks = vec![load(app), self.load_avatar(data)];
+        if data.connected().is_none() {
+            self.refreshed_service = None;
+        }
+        let mut tasks = vec![self.load(app), self.load_avatar(data)];
         // Accounts saved before pictures were stored have none; fetch it once.
+        let service = data.settings.sync_service;
         if data.connected().is_some()
             && data.account().is_some_and(|a| a.avatar_url.is_none())
-            && !self.refreshed
+            && self.refreshed_service != Some(service)
         {
-            self.refreshed = true;
+            self.refreshed_service = Some(service);
             tasks.push(future(
                 app,
-                |app| async move { crate::sync::profile_refresh(app.state()).await },
-                |_| wrap(Msg::Refreshed),
+                |app| async move {
+                    let _ = crate::sync::profile_refresh(app.state()).await?;
+                    Ok(crate::sync::accounts_get(app.state()))
+                },
+                |r| wrap(Msg::Refreshed(r)),
             ));
         }
         Task::batch(tasks)
     }
 
-    fn load_avatar(&self, data: &Data) -> Task<Message> {
-        let Some(url) = data.account().and_then(|a| a.avatar_url.clone()) else {
+    fn load_avatar(&mut self, data: &Data) -> Task<Message> {
+        let url = data
+            .account()
+            .filter(|a| a.username.is_some())
+            .and_then(|a| a.avatar_url.clone());
+        self.load_avatar_url(url)
+    }
+
+    fn load_avatar_url(&mut self, url: Option<String>) -> Task<Message> {
+        let Some(url) = url else {
+            self.avatar = None;
+            self.avatar_url = None;
             return Task::none();
         };
         if self.avatar.as_ref().is_some_and(|(u, _)| *u == url) {
+            self.avatar_url = Some(url);
             return Task::none();
         }
+        if self.avatar_url.as_deref() == Some(url.as_str()) {
+            return Task::none();
+        }
+        self.avatar = None;
+        self.avatar_url = Some(url.clone());
+        let req_url = url.clone();
         Task::perform(
             async move {
-                let bytes = patchouli_sync::http::client()
-                    .get(&url)
+                if !(req_url.starts_with("https://") || req_url.starts_with("http://")) {
+                    return None;
+                }
+                let resp = patchouli_sync::http::client()
+                    .get(&req_url)
                     .send()
                     .await
-                    .ok()?
-                    .bytes()
-                    .await
+                    .and_then(reqwest::Response::error_for_status)
                     .ok()?;
+                let is_image = resp
+                    .headers()
+                    .get(header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok())
+                    .is_some_and(|v| v.to_ascii_lowercase().starts_with("image/"));
+                if !is_image {
+                    return None;
+                }
+                let bytes = resp.bytes().await.ok()?;
+                if bytes.is_empty() || bytes.len() > 10 * 1024 * 1024 {
+                    return None;
+                }
                 Some(image::Handle::from_bytes(bytes.to_vec()))
             },
-            |handle| wrap(Msg::Avatar(handle)),
+            move |handle| wrap(Msg::Avatar(url.clone(), handle)),
         )
     }
 
     pub fn changed(&mut self, what: Changed, app: &AppHandle, data: &Data) -> Task<Message> {
         match what {
-            Changed::List | Changed::Settings => Task::batch([load(app), self.load_avatar(data)]),
+            Changed::List | Changed::Settings => {
+                if data.connected().is_none() {
+                    self.refreshed_service = None;
+                }
+                Task::batch([self.load(app), self.load_avatar(data)])
+            }
             _ => Task::none(),
         }
     }
@@ -273,25 +347,78 @@ impl State {
 
     pub fn update(&mut self, msg: Msg, app: &AppHandle, data: &Data) -> Task<Message> {
         match msg {
-            Msg::Stats(result) => self.stats = result.ok(),
-            Msg::History(result) => self.history = result.ok(),
-            Msg::LocalData(result) => self.local = result.ok(),
-            Msg::Avatar(handle) => {
-                if let (Some(handle), Some(url)) =
-                    (handle, data.account().and_then(|a| a.avatar_url.clone()))
-                {
-                    self.avatar = Some((url, handle));
+            Msg::Stats(id, result) => {
+                if id == self.load_id {
+                    self.stats = Some(result);
                 }
             }
-            Msg::Refreshed => {
-                return blocking(
-                    app,
-                    |s| Ok(crate::sync::accounts_get(s)),
-                    |r| r.map_or(Message::Noop, Message::Accounts),
-                );
+            Msg::History(id, result) => {
+                if id == self.load_id {
+                    if let Ok(history) = &result {
+                        let years = available_years(history);
+                        if let Some(selected) = self.year
+                            && !years.contains(&YearChoice(selected))
+                        {
+                            self.year = None;
+                        }
+                    }
+                    self.history = Some(result);
+                }
+            }
+            Msg::LocalData(id, result) => {
+                if id == self.load_id {
+                    self.local = Some(result);
+                }
+            }
+            Msg::Avatar(url, handle) => {
+                let current_url = data
+                    .account()
+                    .filter(|a| a.username.is_some())
+                    .and_then(|a| a.avatar_url.as_deref());
+                if current_url != Some(url.as_str())
+                    || self.avatar_url.as_deref() != Some(url.as_str())
+                {
+                    return Task::none();
+                }
+                match handle {
+                    Some(handle) => self.avatar = Some((url, handle)),
+                    None => {
+                        self.avatar = None;
+                        self.avatar_url = None;
+                    }
+                }
+            }
+            Msg::Refreshed(result) => {
+                if let Ok(accounts) = result {
+                    let url = accounts
+                        .iter()
+                        .find(|a| {
+                            a.current
+                                && a.service == data.settings.sync_service
+                                && a.username.is_some()
+                        })
+                        .and_then(|a| a.avatar_url.clone());
+                    let load_av = self.load_avatar_url(url);
+                    return Task::batch([Task::done(Message::Accounts(accounts)), load_av]);
+                }
+            }
+            Msg::Retry => {
+                if matches!(self.stats, Some(Err(_))) {
+                    self.stats = None;
+                }
+                if matches!(self.history, Some(Err(_))) {
+                    self.history = None;
+                }
+                if matches!(self.local, Some(Err(_))) {
+                    self.local = None;
+                }
+                return self.load(app);
             }
             Msg::Year(YearChoice(year)) => self.year = Some(year),
             Msg::ClearPosters => {
+                if self.clearing {
+                    return Task::none();
+                }
                 self.clearing = true;
                 return future(
                     app,
@@ -301,13 +428,15 @@ impl State {
             }
             Msg::PostersCleared(result) => {
                 self.clearing = false;
+                let id = self.load_id;
                 let reload = future(
                     app,
                     |app| async move { crate::posters::local_data_get(app.state()).await },
-                    |r| wrap(Msg::LocalData(r)),
+                    move |r| wrap(Msg::LocalData(id, r)),
                 );
                 return match result {
                     Ok(n) => Task::batch([
+                        Task::done(Message::ClearPosterCache),
                         notify(format!(
                             "Removed {n} cached poster{}.",
                             if n == 1 { "" } else { "s" }
@@ -324,14 +453,17 @@ impl State {
     pub fn view<'a>(&'a self, data: &'a Data) -> Element<'a, Message> {
         let account = data.account();
         let username = account.and_then(|a| a.username.clone());
+        let current_avatar_url = account
+            .filter(|a| a.username.is_some())
+            .and_then(|a| a.avatar_url.as_deref());
         let avatar: Element<'a, Message> = match &self.avatar {
-            Some((_, handle)) => {
+            Some((url, handle)) if current_avatar_url == Some(url.as_str()) => {
                 container(image(handle.clone()).width(56).height(56).border_radius(28))
                     .width(56)
                     .height(56)
                     .into()
             }
-            None => widgets::avatar(username.as_deref().unwrap_or("?"), 56.0),
+            _ => widgets::avatar(username.as_deref().unwrap_or("?"), 56.0),
         };
         let subtitle = match (account, &username) {
             (Some(a), Some(_)) => format!(
@@ -376,52 +508,61 @@ impl State {
         let mut page = column![header].spacing(20);
         match &self.stats {
             None => page = page.push(widgets::empty("Loading…")),
-            Some(stats) if stats.anime_count == 0 => {
+            Some(Err(e)) => page = page.push(error_retry(&e.message)),
+            Some(Ok(stats)) if stats.anime_count == 0 => {
                 page = page.push(widgets::empty(
                     "Statistics appear once your list has anime.",
                 ));
             }
-            Some(stats) => {
+            Some(Ok(stats)) => {
                 page = page.push(self.stats_view(stats, data));
-                if let Some(history) = &self.history {
-                    page = page.push(self.watch_year(history, data));
+                match &self.history {
+                    Some(Ok(history)) => page = page.push(self.watch_year(history, data)),
+                    Some(Err(e)) => page = page.push(error_retry(&e.message)),
+                    None => {}
                 }
             }
         }
-        if let Some(local) = &self.local {
-            page = page.push(widgets::section(
-                "Local data",
-                column![
-                    row![
-                        container(widgets::small("Posters")).width(90),
-                        widgets::tip_over(
-                            text(files_text(&local.posters, "image")),
-                            &local.posters_folder
-                        ),
-                        widgets::tip_over(
-                            button(text("Clear").size(12))
-                                .padding(0)
-                                .style(theme::link)
-                                .on_press_maybe(
-                                    (local.posters.count > 0 && !self.clearing)
-                                        .then(|| wrap(Msg::ClearPosters))
-                                ),
-                            "They download again when shown",
-                        ),
+        match &self.local {
+            Some(Ok(local)) => {
+                page = page.push(widgets::section(
+                    "Local data",
+                    column![
+                        row![
+                            container(widgets::small("Posters")).width(90),
+                            widgets::tip_over(
+                                text(files_text(&local.posters, "image")),
+                                &local.posters_folder
+                            ),
+                            widgets::tip_over(
+                                button(text("Clear").size(12))
+                                    .padding(0)
+                                    .style(theme::link)
+                                    .on_press_maybe(
+                                        (local.posters.count > 0 && !self.clearing)
+                                            .then(|| wrap(Msg::ClearPosters))
+                                    ),
+                                "They download again when shown",
+                            ),
+                        ]
+                        .spacing(10)
+                        .align_y(Alignment::Center),
+                        row![
+                            container(widgets::small("Torrents")).width(90),
+                            widgets::tip_over(
+                                text(files_text(&local.torrents, "file")),
+                                &local.torrents_folder
+                            ),
+                        ]
+                        .spacing(10),
                     ]
-                    .spacing(10)
-                    .align_y(Alignment::Center),
-                    row![
-                        container(widgets::small("Torrents")).width(90),
-                        widgets::tip_over(
-                            text(files_text(&local.torrents, "file")),
-                            &local.torrents_folder
-                        ),
-                    ]
-                    .spacing(10),
-                ]
-                .spacing(6),
-            ));
+                    .spacing(6),
+                ));
+            }
+            Some(Err(e)) => {
+                page = page.push(widgets::section("Local data", error_retry(&e.message)));
+            }
+            None => {}
         }
         widgets::page(page)
     }
@@ -557,14 +698,11 @@ impl State {
     }
 
     fn watch_year<'a>(&'a self, history: &'a HistoryView, data: &'a Data) -> Element<'a, Message> {
-        let mut years: BTreeSet<i32> = history
-            .items
-            .iter()
-            .filter_map(|i| Local.timestamp_opt(i.time, 0).single().map(|d| d.year()))
-            .collect();
-        years.insert(Local::now().year());
-        let years: Vec<YearChoice> = years.into_iter().rev().map(YearChoice).collect();
-        let year = self.year.unwrap_or(years[0].0);
+        let years = available_years(history);
+        let year = self
+            .year
+            .filter(|&y| years.contains(&YearChoice(y)))
+            .unwrap_or(years[0].0);
         let recap = recap(history, year);
         let mut head =
             row![widgets::h2("Your year in anime"), widgets::spacer()].align_y(Alignment::Center);
@@ -790,21 +928,13 @@ fn heatmap<'a>(year: i32, days: &HashMap<NaiveDate, Day>) -> Element<'a, Message
     };
     let mut months = row![].spacing(0);
     let mut grid = row![].spacing(GAP);
-    let mut last_month = 0;
     for week in &weeks {
-        let start = week.iter().flatten().next().copied();
-        let label = match start {
-            Some(d)
-                if d.month() != last_month && week.iter().flatten().any(|d| d.day() == 1)
-                    || (last_month == 0) =>
-            {
-                last_month = start.map_or(0, |d| d.month());
-                start
-                    .map(|d| d.format("%b").to_string())
-                    .unwrap_or_default()
-            }
-            _ => String::new(),
-        };
+        let label = week
+            .iter()
+            .flatten()
+            .find(|d| d.day() == 1)
+            .map(|d| d.format("%b").to_string())
+            .unwrap_or_default();
         months = months.push(
             container(text(label).size(10).style(theme::muted))
                 .width(CELL + GAP)
@@ -847,11 +977,13 @@ fn heatmap<'a>(year: i32, days: &HashMap<NaiveDate, Day>) -> Element<'a, Message
     .spacing(4)
     .align_y(Alignment::Center);
     column![
-        iced::widget::scrollable(column![months, grid].spacing(4))
-            .direction(iced::widget::scrollable::Direction::Horizontal(
-                iced::widget::scrollable::Scrollbar::new()
-            ))
-            .style(theme::scrollbar),
+        widgets::sideways(
+            iced::widget::scrollable(column![months, grid].spacing(4))
+                .direction(iced::widget::scrollable::Direction::Horizontal(
+                    iced::widget::scrollable::Scrollbar::new()
+                ))
+                .style(theme::scrollbar),
+        ),
         legend
     ]
     .spacing(8)

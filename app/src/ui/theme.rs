@@ -1,7 +1,10 @@
 //! Washi (light) and Sumi (dark) neutrals with a cobalt accent. See
 //! DESIGN.md: posters and data carry the colour, chrome stays quiet.
 
-use iced::widget::{button, checkbox, container, pick_list, rule, scrollable, text_input, toggler};
+use iced::widget::{
+    button, checkbox, container, pick_list, rule, scrollable, text_editor as editor, text_input,
+    toggler,
+};
 use iced::{Background, Border, Color, Shadow, Theme, Vector, border};
 
 /// Design tokens, named after the CSS custom properties they replace.
@@ -352,15 +355,6 @@ pub fn dot(color: fn(&Tokens) -> Color) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
-/// A filled block in a chart or heatmap.
-pub fn fill(color: Color) -> impl Fn(&Theme) -> container::Style {
-    move |_| container::Style {
-        background: Some(color.into()),
-        border: border::rounded(2),
-        ..Default::default()
-    }
-}
-
 // --- Text colours ----------------------------------------------------------
 
 pub fn muted(theme: &Theme) -> iced::widget::text::Style {
@@ -650,8 +644,9 @@ pub fn menu_item(selected: bool, danger: bool) -> impl Fn(&Theme, button::Status
 
 pub fn input(theme: &Theme, status: text_input::Status) -> text_input::Style {
     let t = tokens(theme);
+    let disabled = matches!(status, text_input::Status::Disabled);
     text_input::Style {
-        background: Background::Color(t.surface),
+        background: Background::Color(if disabled { t.surface_2 } else { t.surface }),
         border: Border {
             color: match status {
                 text_input::Status::Focused { .. } => t.accent,
@@ -661,9 +656,29 @@ pub fn input(theme: &Theme, status: text_input::Status) -> text_input::Style {
             width: 1.0,
             radius: RADIUS_SM.into(),
         },
-        icon: t.muted,
+        icon: if disabled { t.faint } else { t.muted },
         placeholder: t.faint,
-        value: t.text,
+        value: if disabled { t.faint } else { t.text },
+        selection: t.accent_border,
+    }
+}
+
+pub fn text_editor(theme: &Theme, status: editor::Status) -> editor::Style {
+    let t = tokens(theme);
+    let disabled = matches!(status, editor::Status::Disabled);
+    editor::Style {
+        background: Background::Color(if disabled { t.surface_2 } else { t.surface }),
+        border: Border {
+            color: match status {
+                editor::Status::Focused { .. } => t.accent,
+                editor::Status::Hovered => t.border_strong,
+                _ => t.border,
+            },
+            width: 1.0,
+            radius: RADIUS_SM.into(),
+        },
+        placeholder: t.faint,
+        value: if disabled { t.faint } else { t.text },
         selection: t.accent_border,
     }
 }
@@ -723,17 +738,19 @@ pub fn check(theme: &Theme, status: checkbox::Status) -> checkbox::Style {
     };
     let disabled = matches!(status, checkbox::Status::Disabled { .. });
     checkbox::Style {
-        background: Background::Color(if checked && !disabled {
-            t.accent_strong
-        } else {
-            t.surface
+        background: Background::Color(match (checked, disabled) {
+            (true, false) => t.accent_strong,
+            (true, true) => t.surface_3,
+            (false, true) => t.surface_2,
+            (false, false) => t.surface,
         }),
-        icon_color: t.accent_text,
+        icon_color: if disabled { t.muted } else { t.accent_text },
         border: Border {
-            color: if checked && !disabled {
-                t.accent_strong
-            } else {
-                t.border_strong
+            color: match (checked, disabled) {
+                (true, false) => t.accent_strong,
+                (true, true) => t.border_strong,
+                (false, true) => t.border,
+                (false, false) => t.border_strong,
             },
             width: 1.0,
             radius: 4.0.into(),
@@ -751,16 +768,26 @@ pub fn switch(theme: &Theme, status: toggler::Status) -> toggler::Style {
         toggler::Status::Disabled { is_toggled } => (is_toggled, true),
     };
     toggler::Style {
-        background: Background::Color(if on && !disabled {
-            t.accent_strong
-        } else {
-            t.surface_3
+        background: Background::Color(match (on, disabled) {
+            (true, false) => t.accent_strong,
+            (true, true) => t.surface_3,
+            (false, true) => t.surface_2,
+            (false, false) => t.surface_3,
         }),
         background_border_width: 1.0,
-        background_border_color: if on { t.accent_strong } else { t.border_strong },
-        foreground: Background::Color(if on { t.accent_text } else { t.surface }),
-        foreground_border_width: if on { 0.0 } else { 1.0 },
-        foreground_border_color: t.border_strong,
+        background_border_color: match (on, disabled) {
+            (true, false) => t.accent_strong,
+            (_, true) => t.border,
+            (false, false) => t.border_strong,
+        },
+        foreground: Background::Color(match (on, disabled) {
+            (true, false) => t.accent_text,
+            (true, true) => t.muted,
+            (false, true) => t.surface_3,
+            (false, false) => t.surface,
+        }),
+        foreground_border_width: if on && !disabled { 0.0 } else { 1.0 },
+        foreground_border_color: if disabled { t.border } else { t.border_strong },
         text_color: Some(if disabled { t.faint } else { t.text }),
         border_radius: None,
         padding_ratio: 0.1,

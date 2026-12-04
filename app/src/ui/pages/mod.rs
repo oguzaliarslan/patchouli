@@ -291,6 +291,18 @@ impl Pages {
         self.torrents.dragging()
     }
 
+    /// Whether the current page is recording a keyboard shortcut.
+    pub fn is_recording_hotkey(&self, page: Page) -> bool {
+        page == Page::Settings && self.settings.is_recording_hotkey()
+    }
+
+    /// Called before navigating away from `page`.
+    pub fn on_leave(&mut self, page: Page) {
+        if page == Page::Torrents {
+            self.torrents.on_leave();
+        }
+    }
+
     pub fn key(
         &mut self,
         page: Page,

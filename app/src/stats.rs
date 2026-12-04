@@ -2,6 +2,7 @@
 //! and the profile.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use patchouli_core::anime::Type;
 use patchouli_core::{Anime, HistoryItem, ListEntry, ListStatus, SeasonName};
@@ -9,7 +10,7 @@ use patchouli_db::{anime, history, list};
 use serde::Serialize;
 
 use crate::AppState;
-use crate::error::CommandResult;
+use crate::error::{CommandError, CommandResult};
 
 /// Minutes per episode, guessed from the type when unknown (Taiga's
 /// `EstimateDuration`).
@@ -58,7 +59,7 @@ pub struct Stats {
     /// Mean of non-zero scores (0–100).
     pub mean_score: f64,
     pub score_deviation: f64,
-    /// Entries scored 1–9, 10–19, …, 100 (index 0 is unused, as in Taiga).
+    /// Entries scored 1–10, 11–20, …, 91–100 in indices 1–10 (index 0 is unused, as in Taiga).
     pub score_counts: [usize; 11],
     pub status_counts: BTreeMap<String, usize>,
     pub type_counts: BTreeMap<String, usize>,
@@ -99,7 +100,8 @@ pub fn compute(
         }
         if entry.score > 0 {
             scores.push(f64::from(entry.score));
-            stats.score_counts[(entry.score / 10).clamp(0, 10) as usize] += 1;
+            let bucket = ((entry.score - 1) / 10 + 1).clamp(1, 10) as usize;
+            stats.score_counts[bucket] += 1;
         }
         *stats
             .status_counts
@@ -179,10 +181,17 @@ pub async fn season_get(
         .sync
         .session()
         .ok_or(patchouli_sync::Error::NotLoggedIn)?;
-    let results = client.season(season, year).await?;
-    let db = state.db.lock()?;
-    anime::upsert_many(&db, &results)?;
-    Ok(results)
+    let results = client
+        .season(season, year)
+        .await
+        .map_err(CommandError::from_sync)?;
+    let db = Arc::clone(&state.db);
+    crate::host::spawn_blocking(move || -> CommandResult<Vec<Anime>> {
+        let db = db.lock()?;
+        anime::upsert_many(&db, &results)?;
+        Ok(results)
+    })
+    .await?
 }
 
 #[cfg(test)]
@@ -281,5 +290,21 @@ mod tests {
         assert_eq!(estimate_episodes(None, &e), 26);
         let e = entry(1, ListStatus::Watching, 60, 0);
         assert_eq!(estimate_episodes(None, &e), 60);
+    }
+
+    #[test]
+    fn buckets_low_and_boundary_scores_into_visible_range() {
+        let entries = vec![
+            entry(1, ListStatus::Completed, 1, 1),
+            entry(2, ListStatus::Completed, 1, 9),
+            entry(3, ListStatus::Completed, 1, 10),
+            entry(4, ListStatus::Completed, 1, 11),
+            entry(5, ListStatus::Completed, 1, 100),
+        ];
+        let stats = compute(&HashMap::new(), &entries, &[]);
+        assert_eq!(stats.score_counts[0], 0);
+        assert_eq!(stats.score_counts[1], 3); // 1, 9, 10
+        assert_eq!(stats.score_counts[2], 1); // 11
+        assert_eq!(stats.score_counts[10], 1); // 100
     }
 }

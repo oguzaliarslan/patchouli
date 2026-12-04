@@ -13,15 +13,21 @@ use crate::ui::{Data, DialogTab, Message, confirm, future, notify, theme, widget
 
 const SHOWN: usize = 300;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Copy,
+    Remove,
+}
+
 #[derive(Debug, Clone)]
 pub enum Msg {
-    Last(Result<Option<Comparison>, CommandError>),
+    Last(u64, Result<Option<Comparison>, CommandError>),
     Compare,
-    Compared(Result<Comparison, CommandError>),
+    Compared(u64, Result<Comparison, CommandError>),
     Tab(Kind),
-    Apply(Vec<String>, Target),
-    Confirm(Vec<String>, Target, String),
-    Applied(Result<ApplyResult, CommandError>),
+    Apply(Vec<String>, Target, Action),
+    Confirm(Vec<String>, Target, Action, String),
+    Applied(u64, Action, Result<ApplyResult, CommandError>),
 }
 
 fn wrap(msg: Msg) -> Message {
@@ -30,9 +36,11 @@ fn wrap(msg: Msg) -> Message {
 
 pub struct State {
     tab: Kind,
+    service: Option<ServiceId>,
     comparison: Option<Comparison>,
     comparing: bool,
     applying: bool,
+    request_id: u64,
     error: Option<CommandError>,
     loaded: bool,
 }
@@ -41,9 +49,11 @@ impl Default for State {
     fn default() -> Self {
         Self {
             tab: Kind::Different,
+            service: None,
             comparison: None,
             comparing: false,
             applying: false,
+            request_id: 0,
             error: None,
             loaded: false,
         }
@@ -51,45 +61,83 @@ impl Default for State {
 }
 
 impl State {
-    pub fn open(&mut self, app: &AppHandle, _data: &Data) -> Task<Message> {
+    fn reset_for_service(&mut self, service: ServiceId) {
+        self.service = Some(service);
+        self.comparison = None;
+        self.comparing = false;
+        self.applying = false;
+        self.request_id += 1;
+        self.error = None;
+        self.loaded = false;
+    }
+
+    pub fn open(&mut self, app: &AppHandle, data: &Data) -> Task<Message> {
+        let current = data.settings.sync_service;
+        if self.service != Some(current) {
+            self.reset_for_service(current);
+        }
         if self.loaded {
             return Task::none();
         }
+        self.request_id += 1;
+        let id = self.request_id;
         future(
             app,
             |app| async move { crate::compare::compare_last(app.state()).await },
-            |r| wrap(Msg::Last(r)),
+            move |r| wrap(Msg::Last(id, r)),
         )
     }
 
-    pub fn changed(&mut self, _what: Changed, _app: &AppHandle, _data: &Data) -> Task<Message> {
+    pub fn changed(&mut self, what: Changed, _app: &AppHandle, data: &Data) -> Task<Message> {
+        if what == Changed::Settings && self.service != Some(data.settings.sync_service) {
+            self.reset_for_service(data.settings.sync_service);
+        }
         Task::none()
     }
 
     pub fn posters(&self, _data: &Data, _out: &mut Vec<String>) {}
 
-    pub fn update(&mut self, msg: Msg, app: &AppHandle, _data: &Data) -> Task<Message> {
+    pub fn update(&mut self, msg: Msg, app: &AppHandle, data: &Data) -> Task<Message> {
         match msg {
-            Msg::Last(result) => {
+            Msg::Last(id, result) => {
+                if id != self.request_id {
+                    return Task::none();
+                }
                 self.loaded = true;
                 if self.comparison.is_none() {
-                    self.comparison = result.ok().flatten();
+                    self.comparison = result
+                        .ok()
+                        .flatten()
+                        .filter(|c| c.main_service == data.settings.sync_service);
                 }
                 Task::none()
             }
             Msg::Compare => {
+                if self.comparing || self.applying {
+                    return Task::none();
+                }
+                self.service = Some(data.settings.sync_service);
                 self.comparing = true;
                 self.error = None;
+                self.request_id += 1;
+                let id = self.request_id;
                 future(
                     app,
                     |app| async move { crate::compare::compare_lists(app.state()).await },
-                    |r| wrap(Msg::Compared(r)),
+                    move |r| wrap(Msg::Compared(id, r)),
                 )
             }
-            Msg::Compared(result) => {
+            Msg::Compared(id, result) => {
+                if id != self.request_id {
+                    return Task::none();
+                }
                 self.comparing = false;
+                self.loaded = true;
                 match result {
-                    Ok(c) => self.comparison = Some(c),
+                    Ok(c) if c.main_service == data.settings.sync_service => {
+                        self.comparison = Some(c);
+                    }
+                    Ok(_) => {}
                     Err(e) => self.error = Some(e),
                 }
                 Task::none()
@@ -98,33 +146,54 @@ impl State {
                 self.tab = kind;
                 Task::none()
             }
-            Msg::Confirm(keys, target, question) => {
-                confirm("Copy entries", &question, "Copy", move || {
-                    wrap(Msg::Apply(keys, target))
+            Msg::Confirm(keys, target, action, question) => {
+                if self.comparing || self.applying {
+                    return Task::none();
+                }
+                let (title, ok) = match action {
+                    Action::Copy => ("Copy entries", "Copy"),
+                    Action::Remove => ("Remove entries", "Remove"),
+                };
+                confirm(title, &question, ok, move || {
+                    wrap(Msg::Apply(keys, target, action))
                 })
             }
-            Msg::Apply(keys, target) => {
+            Msg::Apply(keys, target, action) => {
+                if self.comparing || self.applying || self.comparison.is_none() {
+                    return Task::none();
+                }
                 self.applying = true;
+                self.request_id += 1;
+                let id = self.request_id;
                 future(
                     app,
                     move |app| async move {
                         crate::compare::compare_apply(app.state(), keys, target).await
                     },
-                    |r| wrap(Msg::Applied(r)),
+                    move |r| wrap(Msg::Applied(id, action, r)),
                 )
             }
-            Msg::Applied(result) => {
+            Msg::Applied(id, action, result) => {
+                if id != self.request_id {
+                    return Task::none();
+                }
                 self.applying = false;
                 match result {
                     Ok(r) => {
-                        self.comparison = Some(r.comparison);
+                        if r.comparison.main_service == data.settings.sync_service {
+                            self.comparison = Some(r.comparison);
+                        }
+                        let verb = match action {
+                            Action::Copy => "Copied",
+                            Action::Remove => "Removed",
+                        };
                         let failed = r
                             .errors
                             .first()
                             .map(|e| format!(" {} failed: {e}", r.errors.len()))
                             .unwrap_or_default();
                         Task::batch([
-                            notify(format!("Copied {}.{failed}", r.copied)),
+                            notify(format!("{verb} {}.{failed}", r.copied)),
                             Task::done(Message::Page(super::Msg::ReloadList)),
                         ])
                     }
@@ -135,15 +204,20 @@ impl State {
     }
 
     pub fn view<'a>(&'a self, data: &'a Data) -> Element<'a, Message> {
+        let busy = self.comparing || self.applying;
+        let comparison = self
+            .comparison
+            .as_ref()
+            .filter(|c| c.main_service == data.settings.sync_service);
         let action = widgets::primary(
             if self.comparing {
                 "Fetching both lists…"
-            } else if self.comparison.is_some() {
+            } else if comparison.is_some() {
                 "Compare again"
             } else {
                 "Compare now"
             },
-            (!self.comparing).then_some(wrap(Msg::Compare)),
+            (!busy).then_some(wrap(Msg::Compare)),
         );
         let mut page = column![widgets::header("Compare lists", vec![action.into()])].spacing(14);
         if let Some(error) = &self.error {
@@ -159,7 +233,7 @@ impl State {
                 page = page.push(widgets::error_notice(&error.message));
             }
         }
-        let Some(comparison) = &self.comparison else {
+        let Some(comparison) = comparison else {
             page = page.push(widgets::empty(
                 "Fetches your AniList and MyAnimeList lists and shows where they differ. You need to be logged in to both.",
             ));
@@ -167,11 +241,15 @@ impl State {
         };
         let main = comparison.main_name;
         let other = comparison.other_name;
-        let other_format = if comparison.other_service == ServiceId::MyAnimeList {
-            Some("POINT_10")
-        } else {
-            data.score_format()
+        let format_for = |service: ServiceId| -> Option<&str> {
+            data.accounts
+                .iter()
+                .find(|a| a.service == service)
+                .and_then(|a| a.score_format.as_deref())
+                .or_else(|| (service == ServiceId::MyAnimeList).then_some("POINT_10"))
         };
+        let main_format = format_for(comparison.main_service);
+        let other_format = format_for(comparison.other_service);
         page = page.push(widgets::small(format!(
             "{main} is your main list. Compared {}; changes made since then aren't shown until you compare again. Scores are compared in whole points out of 10.",
             format::relative_time(comparison.time)
@@ -254,7 +332,7 @@ impl State {
                     container(entry_text(
                         row_data.main.as_ref(),
                         &row_data.fields,
-                        data.score_format()
+                        main_format
                     ))
                     .width(Length::FillPortion(3)),
                     container(entry_text(
@@ -285,14 +363,16 @@ impl State {
         main: &str,
         other: &str,
     ) -> Element<'a, Message> {
-        let busy = self.applying;
+        let busy = self.applying || self.comparing;
         let key = vec![row_data.key.clone()];
-        let go = |target: Target| (!busy).then(|| wrap(Msg::Apply(key.clone(), target)));
+        let go =
+            |target: Target| (!busy).then(|| wrap(Msg::Apply(key.clone(), target, Action::Copy)));
         let remove = |target: Target, name: &str| {
             (!busy).then(|| {
                 wrap(Msg::Confirm(
                     key.clone(),
                     target,
+                    Action::Remove,
                     format!("Remove {title} from your {name} list?"),
                 ))
             })
@@ -322,13 +402,18 @@ impl State {
     }
 
     fn bulk<'a>(&self, rows: &[&Row], main: &str, other: &str) -> Option<Element<'a, Message>> {
-        if self.applying {
+        if self.applying || self.comparing {
             return None;
         }
         let n = rows.len();
         let keys: Vec<String> = rows.iter().map(|r| r.key.clone()).collect();
         let ask = |target: Target, question: String| {
-            Some(wrap(Msg::Confirm(keys.clone(), target, question)))
+            Some(wrap(Msg::Confirm(
+                keys.clone(),
+                target,
+                Action::Copy,
+                question,
+            )))
         };
         Some(match self.tab {
             Kind::Different => row![

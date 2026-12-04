@@ -46,18 +46,21 @@ patchouli-feed.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true
 
-# NSIS installer, built with `cargo packager --release` (cargo-packager).
+# NSIS/WiX installers, built with `cargo build --release -p patchouli && cargo packager --release`
+# (or `scripts/release.ps1`).
 [package.metadata.packager]
 product-name = "Patchouli"
 identifier = "app.tracker.desktop"
 # Tauri derived this from the identifier; keep it so upgrades find the old install.
 publisher = "tracker"
-before-packaging-command = "cargo build --release -p patchouli"
 out-dir = "../target/release/bundle"
 icons = ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"]
-resources = ["resources/*"]
+resources = ["resources"]
 license-file = "../LICENSE"
 formats = ["nsis"]
+
+[package.metadata.packager.windows]
+allow-downgrades = false
 
 [package.metadata.packager.nsis]
 installer-icon = "icons/icon.ico"

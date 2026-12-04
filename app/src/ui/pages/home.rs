@@ -29,6 +29,7 @@ pub enum Msg {
     Increment(i32),
     PlanToWatch(i32, String),
     Dismiss(i32),
+    Menu(i32),
     Liked(shelf::Msg),
     Seasons(shelf::Msg),
     Frame(Instant),
@@ -105,7 +106,8 @@ impl State {
 
     pub fn changed(&mut self, what: Changed, app: &AppHandle, data: &Data) -> Task<Message> {
         match what {
-            Changed::List | Changed::Discover => self.open(app, data),
+            Changed::List => self.open(app, data),
+            Changed::Discover => load_discover(app, wrap),
             _ => Task::none(),
         }
     }
@@ -265,11 +267,24 @@ impl State {
                     let handle = app.clone();
                     move |s| crate::discover::suggestion_dismiss(handle, s, anime_id)
                 },
-                |r| match r {
-                    Ok(()) => Message::Backend(crate::host::Event::DiscoverChanged),
-                    Err(e) => Message::Notify(e.message),
-                },
+                Message::Done,
             ),
+            Msg::Menu(anime_id) => {
+                let target = if let Some(item) = data.item(anime_id) {
+                    Target::from_item(item, data)
+                } else if let Some(anime) = self
+                    .sequels
+                    .iter()
+                    .map(|s| &s.anime)
+                    .chain(self.groups.iter().flat_map(|g| g.items.iter()))
+                    .find(|a| a.id == anime_id)
+                {
+                    Target::from_anime(anime, data)
+                } else {
+                    return Task::none();
+                };
+                Task::done(anime_menu(&target, data))
+            }
         }
     }
 
@@ -469,10 +484,7 @@ fn continue_card<'a>(item: &'a crate::sync::ListItem, data: &'a Data) -> Element
         .width(Length::Fill)
         .style(card_style)
         .on_press(Message::OpenAnime(id, DialogTab::Details));
-    let target = Target::from_item(item, data);
-    mouse_area(card)
-        .on_right_press(anime_menu(&target, data))
-        .into()
+    mouse_area(card).on_right_press(wrap(Msg::Menu(id))).into()
 }
 
 fn card_style(theme: &iced::Theme, status: button::Status) -> button::Style {
@@ -523,7 +535,6 @@ pub fn suggestion_card<'a>(
     .padding(0)
     .style(theme::bare)
     .on_press(Message::OpenAnime(anime.id, DialogTab::Details));
-    let target = Target::from_anime(anime, data);
     let actions = row![
         widgets::btn_icon(
             Icon::Plus,
@@ -542,7 +553,7 @@ pub fn suggestion_card<'a>(
     .spacing(4)
     .align_y(Alignment::Center);
     column![
-        mouse_area(open).on_right_press(anime_menu(&target, data)),
+        mouse_area(open).on_right_press(wrap(Msg::Menu(anime.id))),
         actions
     ]
     .spacing(6)

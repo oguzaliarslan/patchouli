@@ -2,7 +2,9 @@
 
 use std::collections::HashMap;
 
-use iced::widget::{Space, button, column, container, row, scrollable, text, text_editor};
+use iced::widget::{
+    Space, button, checkbox, column, container, row, scrollable, text, text_editor,
+};
 use iced::{Alignment, Element, Length, Task, keyboard};
 use patchouli_core::feed::{
     Action as FilterAction, Condition, DiscardOption, Element as FilterElement, Filter, Match,
@@ -75,12 +77,19 @@ pub enum Text {
     TorrentAppPath,
     TorrentFolder,
     TorrentFileFolder,
-    FilterName(usize),
-    ConditionValue(usize, usize),
+    /// Keyed by stable filter ID (not `Vec` index).
+    FilterName(u64),
+    /// Keyed by stable `(filter_id, condition_id)` (not `Vec` indices).
+    ConditionValue(u64, u64),
+}
+
+struct FilterRowIds {
+    id: u64,
+    condition_ids: Vec<u64>,
 }
 
 impl Text {
-    fn current(self, s: &Settings) -> String {
+    fn current(self, s: &Settings, filter_ids: &[FilterRowIds]) -> String {
         match self {
             Text::MpvIpc => s.position_mpv_ipc.clone(),
             Text::MpcPort => s.position_mpc_port.to_string(),
@@ -102,21 +111,27 @@ impl Text {
             Text::TorrentAppPath => s.torrent_app_path.clone(),
             Text::TorrentFolder => s.torrent_download_folder.clone(),
             Text::TorrentFileFolder => s.torrent_file_folder.clone(),
-            Text::FilterName(i) => s
-                .torrent_filters
-                .get(i)
+            Text::FilterName(fid) => filter_ids
+                .iter()
+                .position(|r| r.id == fid)
+                .and_then(|i| s.torrent_filters.get(i))
                 .map(|f| f.name.clone())
                 .unwrap_or_default(),
-            Text::ConditionValue(i, j) => s
-                .torrent_filters
-                .get(i)
-                .and_then(|f| f.conditions.get(j))
-                .map(|c| c.value.clone())
+            Text::ConditionValue(fid, cid) => filter_ids
+                .iter()
+                .position(|r| r.id == fid)
+                .and_then(|i| {
+                    let j = filter_ids[i].condition_ids.iter().position(|&c| c == cid)?;
+                    s.torrent_filters
+                        .get(i)
+                        .and_then(|f| f.conditions.get(j))
+                        .map(|c| c.value.clone())
+                })
                 .unwrap_or_default(),
         }
     }
 
-    fn apply(self, s: &mut Settings, v: &str) {
+    fn apply_simple(self, s: &mut Settings, v: &str) {
         let port = |v: &str| v.trim().parse::<u16>().ok().filter(|&p| p > 0);
         match self {
             Text::MpvIpc => {
@@ -147,24 +162,7 @@ impl Text {
             Text::TorrentAppPath => s.torrent_app_path = v.trim().into(),
             Text::TorrentFolder => s.torrent_download_folder = v.trim().into(),
             Text::TorrentFileFolder => s.torrent_file_folder = v.trim().into(),
-            Text::FilterName(i) => {
-                if let Some(f) = s.torrent_filters.get_mut(i) {
-                    f.name = if v.trim().is_empty() {
-                        "Filter".into()
-                    } else {
-                        v.trim().into()
-                    };
-                }
-            }
-            Text::ConditionValue(i, j) => {
-                if let Some(c) = s
-                    .torrent_filters
-                    .get_mut(i)
-                    .and_then(|f| f.conditions.get_mut(j))
-                {
-                    c.value = v.into();
-                }
-            }
+            Text::FilterName(_) | Text::ConditionValue(_, _) => {}
         }
     }
 }
@@ -228,7 +226,7 @@ pub enum Msg {
     ClearArchive,
     DoClearArchive,
     ArchiveCleared(Result<(), CommandError>),
-    Edit(Option<usize>),
+    Edit(Option<u64>),
     FilterEnabled(usize, bool),
     MoveFilter(usize, i32),
     RemoveFilter(usize),
@@ -281,7 +279,9 @@ pub struct State {
     headers: Option<text_editor::Content>,
     presets: Vec<Preset>,
     archive: usize,
-    editing: Option<usize>,
+    editing: Option<u64>,
+    filter_ids: Vec<FilterRowIds>,
+    next_filter_id: u64,
     backups: Vec<BackupInfo>,
     backing_up: bool,
     info: Option<AppInfo>,
@@ -497,10 +497,79 @@ fn size_text(bytes: u64) -> String {
 }
 
 impl State {
+    fn next_id(&mut self) -> u64 {
+        self.next_filter_id += 1;
+        self.next_filter_id
+    }
+
+    fn drop_filter_drafts(&mut self, row: &FilterRowIds) {
+        self.drafts.remove(&Text::FilterName(row.id));
+        for &cid in &row.condition_ids {
+            self.drafts.remove(&Text::ConditionValue(row.id, cid));
+        }
+    }
+
+    fn sync_filter_ids(&mut self, filters: &[Filter]) {
+        while self.filter_ids.len() < filters.len() {
+            let i = self.filter_ids.len();
+            let id = self.next_id();
+            let condition_ids = (0..filters[i].conditions.len())
+                .map(|_| self.next_id())
+                .collect();
+            self.filter_ids.push(FilterRowIds { id, condition_ids });
+        }
+        if self.filter_ids.len() > filters.len() {
+            let removed: Vec<FilterRowIds> = self.filter_ids.drain(filters.len()..).collect();
+            for row in removed {
+                if self.editing == Some(row.id) {
+                    self.editing = None;
+                }
+                self.drop_filter_drafts(&row);
+            }
+        }
+        for (i, filter) in filters.iter().enumerate() {
+            let want = filter.conditions.len();
+            let have = self.filter_ids[i].condition_ids.len();
+            if have < want {
+                let extra: Vec<u64> = (0..(want - have)).map(|_| self.next_id()).collect();
+                self.filter_ids[i].condition_ids.extend(extra);
+            } else if have > want {
+                let fid = self.filter_ids[i].id;
+                let removed: Vec<u64> = self.filter_ids[i].condition_ids.drain(want..).collect();
+                for cid in removed {
+                    self.drafts.remove(&Text::ConditionValue(fid, cid));
+                }
+            }
+        }
+    }
+
+    fn filter_index(&self, fid: u64) -> Option<usize> {
+        self.filter_ids.iter().position(|r| r.id == fid)
+    }
+
+    fn condition_index(&self, fid: u64, cid: u64) -> Option<(usize, usize)> {
+        let i = self.filter_index(fid)?;
+        let j = self.filter_ids[i]
+            .condition_ids
+            .iter()
+            .position(|&c| c == cid)?;
+        Some((i, j))
+    }
+
+    fn condition_ids_at(&self, i: usize, j: usize) -> Option<(u64, u64)> {
+        let row = self.filter_ids.get(i)?;
+        let &cid = row.condition_ids.get(j)?;
+        Some((row.id, cid))
+    }
+
     pub fn open(&mut self, app: &AppHandle, data: &Data) -> Task<Message> {
         self.drafts.clear();
         self.number_drafts.clear();
         self.headers = None;
+        self.recording = None;
+        self.filter_ids.clear();
+        self.editing = None;
+        self.sync_filter_ids(&data.settings.torrent_filters);
         self.load_section(section(data), app)
     }
 
@@ -566,9 +635,11 @@ impl State {
     pub fn changed(&mut self, what: Changed, app: &AppHandle, data: &Data) -> Task<Message> {
         match what {
             Changed::Settings => {
+                self.sync_filter_ids(&data.settings.torrent_filters);
                 // Saved values replace drafts that match them.
+                let filter_ids = &self.filter_ids;
                 self.drafts
-                    .retain(|key, draft| key.current(&data.settings) != *draft);
+                    .retain(|key, draft| key.current(&data.settings, filter_ids) != *draft);
                 if section(data) == Section::Application {
                     return blocking(
                         app,
@@ -584,6 +655,10 @@ impl State {
     }
 
     pub fn posters(&self, _data: &Data, _out: &mut Vec<String>) {}
+
+    pub fn is_recording_hotkey(&self) -> bool {
+        self.recording.is_some()
+    }
 
     pub fn key(&mut self, key: keyboard::Key, modifiers: keyboard::Modifiers) -> Task<Message> {
         let Some(hotkey) = self.recording else {
@@ -630,6 +705,7 @@ impl State {
                 self.number_drafts.clear();
                 self.headers = None;
                 self.recording = None;
+                self.sync_filter_ids(&data.settings.torrent_filters);
                 Task::batch([
                     Task::done(save_pref("ui.settings.section", section)),
                     self.load_section(section, app),
@@ -648,10 +724,42 @@ impl State {
                 self.drafts.insert(key, value);
                 Task::none()
             }
-            Msg::Commit(key) => match self.drafts.remove(&key) {
-                Some(value) => Task::done(set(move |s| key.apply(s, &value))),
-                None => Task::none(),
-            },
+            Msg::Commit(key) => {
+                let Some(value) = self.drafts.remove(&key) else {
+                    return Task::none();
+                };
+                match key {
+                    Text::FilterName(fid) => {
+                        let Some(i) = self.filter_index(fid) else {
+                            return Task::none();
+                        };
+                        Task::done(set(move |s| {
+                            if let Some(f) = s.torrent_filters.get_mut(i) {
+                                f.name = if value.trim().is_empty() {
+                                    "Filter".into()
+                                } else {
+                                    value.trim().into()
+                                };
+                            }
+                        }))
+                    }
+                    Text::ConditionValue(fid, cid) => {
+                        let Some((i, j)) = self.condition_index(fid, cid) else {
+                            return Task::none();
+                        };
+                        Task::done(set(move |s| {
+                            if let Some(c) = s
+                                .torrent_filters
+                                .get_mut(i)
+                                .and_then(|f| f.conditions.get_mut(j))
+                            {
+                                c.value = value.clone();
+                            }
+                        }))
+                    }
+                    other => Task::done(set(move |s| other.apply_simple(s, &value))),
+                }
+            }
             Msg::Number(key, apply, value) => {
                 self.number_drafts.insert(key, value.clone());
                 match value.trim().parse::<i64>() {
@@ -928,71 +1036,117 @@ impl State {
                 }
                 Err(e) => notify(e.message),
             },
-            Msg::Edit(index) => {
-                self.editing = index;
+            Msg::Edit(id) => {
+                self.editing = id;
                 Task::none()
             }
             Msg::FilterEnabled(i, on) => Self::edit_filter(data, i, |f| f.enabled = on),
             Msg::MoveFilter(i, by) => {
+                self.sync_filter_ids(&data.settings.torrent_filters);
                 let mut filters = Self::filters(data);
                 let to = i as i32 + by;
-                if to < 0 || to as usize >= filters.len() {
+                if i >= filters.len() || to < 0 || to as usize >= filters.len() {
                     return Task::none();
                 }
+                let to = to as usize;
                 let filter = filters.remove(i);
-                filters.insert(to as usize, filter);
-                if self.editing == Some(i) {
-                    self.editing = Some(to as usize);
-                }
+                filters.insert(to, filter);
+                let row_ids = self.filter_ids.remove(i);
+                self.filter_ids.insert(to, row_ids);
                 Self::set_filters(filters)
             }
             Msg::RemoveFilter(i) => {
+                self.sync_filter_ids(&data.settings.torrent_filters);
                 let mut filters = Self::filters(data);
                 if i < filters.len() {
                     filters.remove(i);
+                    let removed = self.filter_ids.remove(i);
+                    if self.editing == Some(removed.id) {
+                        self.editing = None;
+                    }
+                    self.drop_filter_drafts(&removed);
                 }
-                self.editing = None;
                 Self::set_filters(filters)
             }
             Msg::AddPreset(index) => {
-                let Some(preset) = self.presets.get(index) else {
+                let Some(preset) = self.presets.get(index).cloned() else {
                     return Task::none();
                 };
+                self.sync_filter_ids(&data.settings.torrent_filters);
                 let mut filters = Self::filters(data);
-                filters.push(preset.filter.clone());
-                self.editing = Some(filters.len() - 1);
+                let fid = self.next_id();
+                let condition_ids = (0..preset.filter.conditions.len())
+                    .map(|_| self.next_id())
+                    .collect();
+                self.filter_ids.push(FilterRowIds {
+                    id: fid,
+                    condition_ids,
+                });
+                filters.push(preset.filter);
+                self.editing = Some(fid);
                 Self::set_filters(filters)
             }
             Msg::FilterAction(i, action) => Self::edit_filter(data, i, |f| f.action = action),
             Msg::FilterMatch(i, matching) => Self::edit_filter(data, i, |f| f.matching = matching),
             Msg::FilterOption(i, option) => Self::edit_filter(data, i, |f| f.option = option),
-            Msg::ConditionElement(i, j, element) => Self::edit_filter(data, i, |f| {
-                if let Some(c) = f.conditions.get_mut(j) {
-                    c.element = element;
+            Msg::ConditionElement(i, j, element) => {
+                self.sync_filter_ids(&data.settings.torrent_filters);
+                if value_choices(element).is_some()
+                    && let Some((fid, cid)) = self.condition_ids_at(i, j)
+                {
+                    self.drafts.remove(&Text::ConditionValue(fid, cid));
                 }
-            }),
+                Self::edit_filter(data, i, |f| {
+                    if let Some(c) = f.conditions.get_mut(j) {
+                        c.element = element;
+                    }
+                })
+            }
             Msg::ConditionOperator(i, j, operator) => Self::edit_filter(data, i, |f| {
                 if let Some(c) = f.conditions.get_mut(j) {
                     c.operator = operator;
                 }
             }),
-            Msg::ConditionChoice(i, j, value) => Self::edit_filter(data, i, |f| {
-                if let Some(c) = f.conditions.get_mut(j) {
-                    c.value = value;
+            Msg::ConditionChoice(i, j, value) => {
+                self.sync_filter_ids(&data.settings.torrent_filters);
+                if let Some((fid, cid)) = self.condition_ids_at(i, j) {
+                    self.drafts.remove(&Text::ConditionValue(fid, cid));
                 }
-            }),
-            Msg::RemoveCondition(i, j) => Self::edit_filter(data, i, |f| {
-                if j < f.conditions.len() {
-                    f.conditions.remove(j);
+                Self::edit_filter(data, i, |f| {
+                    if let Some(c) = f.conditions.get_mut(j) {
+                        c.value = value;
+                    }
+                })
+            }
+            Msg::RemoveCondition(i, j) => {
+                self.sync_filter_ids(&data.settings.torrent_filters);
+                if let Some(row) = self.filter_ids.get_mut(i)
+                    && j < row.condition_ids.len()
+                {
+                    let fid = row.id;
+                    let cid = row.condition_ids.remove(j);
+                    self.drafts.remove(&Text::ConditionValue(fid, cid));
                 }
-            }),
-            Msg::AddCondition(i) => Self::edit_filter(data, i, |f| {
-                f.conditions.push(Condition::new(
-                    FilterElement::FileTitle,
-                    Operator::Contains,
-                    "",
-                ));
-            }),
+                Self::edit_filter(data, i, |f| {
+                    if j < f.conditions.len() {
+                        f.conditions.remove(j);
+                    }
+                })
+            }
+            Msg::AddCondition(i) => {
+                self.sync_filter_ids(&data.settings.torrent_filters);
+                let cid = self.next_id();
+                if let Some(row) = self.filter_ids.get_mut(i) {
+                    row.condition_ids.push(cid);
+                }
+                Self::edit_filter(data, i, |f| {
+                    f.conditions.push(Condition::new(
+                        FilterElement::FileTitle,
+                        Operator::Contains,
+                        "",
+                    ));
+                })
+            }
             Msg::AddAnime(i, id) => Self::edit_filter(data, i, |f| {
                 if !f.anime_ids.contains(&id) {
                     f.anime_ids.push(id);
@@ -1177,7 +1331,7 @@ impl State {
         placeholder: &str,
         secure: bool,
     ) -> Element<'a, Message> {
-        let saved = key.current(settings);
+        let saved = key.current(settings, &self.filter_ids);
         let draft = self.drafts.get(&key);
         let value = draft.cloned().unwrap_or_else(|| saved.clone());
         let input = widgets::input(placeholder, &value)
@@ -1991,6 +2145,7 @@ impl State {
                     text_editor(content)
                         .height(80)
                         .padding(8)
+                        .style(theme::text_editor)
                         .on_action(|a| wrap(Msg::Headers(a))),
                     row![widgets::primary("Save", Some(wrap(Msg::SaveHeaders)))],
                 ]
@@ -2191,15 +2346,20 @@ impl State {
             ));
         let count = s.torrent_filters.len();
         for (index, filter) in s.torrent_filters.iter().enumerate() {
+            let fid = self.filter_ids.get(index).map_or(0, |r| r.id);
+            let is_editing = fid != 0 && self.editing == Some(fid);
             let head = row![
-                widgets::check("", filter.enabled, None),
+                checkbox(filter.enabled)
+                    .size(16)
+                    .style(theme::check)
+                    .on_toggle(move |v| wrap(Msg::FilterEnabled(index, v))),
                 button(text(filter.name.clone()).font(widgets::BOLD))
                     .padding(0)
                     .style(theme::link)
-                    .on_press(wrap(Msg::Edit(if self.editing == Some(index) {
+                    .on_press(wrap(Msg::Edit(if is_editing {
                         None
                     } else {
-                        Some(index)
+                        (fid != 0).then_some(fid)
                     }))),
                 widgets::small(action_label(filter.action)),
                 widgets::spacer(),
@@ -2214,17 +2374,8 @@ impl State {
             ]
             .spacing(6)
             .align_y(Alignment::Center);
-            let head = row![
-                button(widgets::check("", filter.enabled, None))
-                    .padding(0)
-                    .style(theme::bare)
-                    .on_press(wrap(Msg::FilterEnabled(index, !filter.enabled))),
-                head
-            ]
-            .spacing(0)
-            .align_y(Alignment::Center);
-            let body: Element<'a, Message> = if self.editing == Some(index) {
-                self.filter_editor(index, filter, s, data)
+            let body: Element<'a, Message> = if is_editing {
+                self.filter_editor(index, fid, filter, s, data)
             } else {
                 let mut summary = filter
                     .conditions
@@ -2277,12 +2428,18 @@ impl State {
     fn filter_editor<'a>(
         &'a self,
         i: usize,
+        fid: u64,
         filter: &'a Filter,
         s: &'a Settings,
         data: &'a Data,
     ) -> Element<'a, Message> {
         let mut conditions = column![].spacing(6);
         for (j, c) in filter.conditions.iter().enumerate() {
+            let cid = self
+                .filter_ids
+                .get(i)
+                .and_then(|r| r.condition_ids.get(j).copied())
+                .unwrap_or(0);
             let element = pick(opts(&ELEMENTS), c.element, move |e| {
                 wrap(Msg::ConditionElement(i, j, e))
             });
@@ -2314,7 +2471,7 @@ impl State {
                     .into()
                 }
                 None => self.lazy(
-                    Text::ConditionValue(i, j),
+                    Text::ConditionValue(fid, cid),
                     s,
                     "Value, or %watched%, %total%…",
                     false,
@@ -2376,7 +2533,7 @@ impl State {
         column![
             widgets::field(
                 "Name",
-                self.lazy(Text::FilterName(i), s, "Filter", false),
+                self.lazy(Text::FilterName(fid), s, "Filter", false),
                 None
             ),
             widgets::field(

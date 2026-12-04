@@ -5,7 +5,7 @@
 //! Updates go through the synchronizer like manual edits, so they're queued
 //! and sent to the service.
 
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 use crate::host::{AppHandle, Event};
@@ -109,13 +109,26 @@ impl Library for DbLibrary<'_> {
     }
 }
 
+struct DetectionThread {
+    stop: Arc<(Mutex<bool>, Condvar)>,
+    handle: std::thread::JoinHandle<()>,
+}
+
+static DETECTION: Mutex<Option<DetectionThread>> = Mutex::new(None);
+
 /// Starts polling players and ticking the update session.
 pub fn start(app: &AppHandle) {
     let handle = app.clone();
-    std::thread::Builder::new()
+    let stop = Arc::new((Mutex::new(false), Condvar::new()));
+    let thread_stop = Arc::clone(&stop);
+    let join = std::thread::Builder::new()
         .name("media-detection".into())
         .spawn(move || {
+            let (lock_flag, condvar) = &*thread_stop;
             loop {
+                if *lock(lock_flag) {
+                    break;
+                }
                 let interval = {
                     let state = handle.state();
                     let settings = state.settings.get();
@@ -126,10 +139,17 @@ pub fn start(app: &AppHandle) {
                     }
                     settings.detection_interval_ms.max(1000)
                 };
-                std::thread::sleep(Duration::from_millis(u64::from(interval)));
+                let guard = lock(lock_flag);
+                let (guard, _) = condvar
+                    .wait_timeout_while(guard, Duration::from_millis(u64::from(interval)), |s| !*s)
+                    .unwrap_or_else(|e| e.into_inner());
+                if *guard {
+                    break;
+                }
             }
         })
         .expect("spawn detection thread");
+    *lock(&DETECTION) = Some(DetectionThread { stop, handle: join });
 
     let handle = app.clone();
     crate::host::spawn(async move {
@@ -140,8 +160,6 @@ pub fn start(app: &AppHandle) {
             if !lock(&state.tracker.session).is_ticking() {
                 continue;
             }
-            let window = *lock(&state.tracker.window);
-            let focused = window.is_some() && patchouli_detect::foreground_window() == window;
             let settings = state.settings.get();
             let source = state
                 .tracker
@@ -152,16 +170,33 @@ pub fn start(app: &AppHandle) {
                 Some(source) => crate::playback::read(source, &settings).await,
                 None => None,
             };
-            let effects = {
-                let mut session = lock(&state.tracker.session);
-                if !session.is_ticking() {
-                    continue;
-                }
-                session.tick(focused, progress, &DbLibrary(state))
-            };
-            handle_effects(&handle, state, effects);
+            let app_clone = handle.clone();
+            let _ = crate::host::spawn_blocking(move || {
+                let state = app_clone.state();
+                let window = *lock(&state.tracker.window);
+                let focused = window.is_some() && patchouli_detect::foreground_window() == window;
+                let effects = {
+                    let mut session = lock(&state.tracker.session);
+                    if !session.is_ticking() {
+                        return;
+                    }
+                    session.tick(focused, progress, &DbLibrary(state))
+                };
+                handle_effects(&app_clone, state, effects);
+            })
+            .await;
         }
     });
+}
+
+/// Stops the player detection thread cleanly on exit.
+pub fn shutdown() {
+    if let Some(detection) = lock(&DETECTION).take() {
+        let (flag, condvar) = &*detection.stop;
+        *lock(flag) = true;
+        condvar.notify_all();
+        let _ = detection.handle.join();
+    }
 }
 
 fn poll(app: &AppHandle, state: &AppState, settings: &Settings) {

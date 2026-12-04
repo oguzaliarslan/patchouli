@@ -70,14 +70,6 @@ impl Library for AppLibrary {
 
 /// Runs recognition and the filters on a copy of the fetched feed.
 async fn examine(app: &AppHandle, state: &AppState, raw: &Feed) -> CommandResult<Feed> {
-    let recognizer = state.recognition.get(state)?;
-    let entries = {
-        let db = state.db.lock()?;
-        list::all(&db)?
-            .into_iter()
-            .map(|e| (e.anime_id, e))
-            .collect()
-    };
     let settings = state.settings.get();
     // Only scan the library when a filter needs it.
     let needs_library = settings.torrent_filters_enabled
@@ -95,21 +87,35 @@ async fn examine(app: &AppHandle, state: &AppState, raw: &Feed) -> CommandResult
     {
         crate::available::rescan(app).await?;
     }
-    let available = state.available.episodes();
-    let library = AppLibrary {
-        recognizer: Arc::clone(&recognizer),
-        entries,
-        available,
-    };
+    let handle = app.clone();
     let mut feed = raw.clone();
-    {
-        let archive = lock(&state.torrents.archive);
-        let filters = settings
-            .torrent_filters_enabled
-            .then_some(settings.torrent_filters.as_slice());
-        patchouli_feed::examine(&mut feed, &recognizer, &library, filters, &archive);
-    }
-    *lock(&state.torrents.feed) = Some(feed.clone());
+    let feed = crate::host::spawn_blocking(move || -> CommandResult<Feed> {
+        let state = handle.state();
+        let recognizer = state.recognition.get(state)?;
+        let entries = {
+            let db = state.db.lock()?;
+            list::all(&db)?
+                .into_iter()
+                .map(|e| (e.anime_id, e))
+                .collect()
+        };
+        let available = state.available.episodes();
+        let library = AppLibrary {
+            recognizer: Arc::clone(&recognizer),
+            entries,
+            available,
+        };
+        {
+            let archive = lock(&state.torrents.archive);
+            let filters = settings
+                .torrent_filters_enabled
+                .then_some(settings.torrent_filters.as_slice());
+            patchouli_feed::examine(&mut feed, &recognizer, &library, filters, &archive);
+        }
+        *lock(&state.torrents.feed) = Some(feed.clone());
+        Ok(feed)
+    })
+    .await??;
     app.emit(Event::Torrents);
     Ok(feed)
 }
@@ -341,14 +347,25 @@ fn open(settings: &Settings, target: &str, folder: Option<&str>) -> Result<(), S
 }
 
 async fn download_item(
-    _app: &AppHandle,
+    app: &AppHandle,
     state: &AppState,
     settings: &Settings,
     item: &FeedItem,
 ) -> Result<(), String> {
-    let folder = download_folder(state, settings, item);
+    let folder = {
+        let handle = app.clone();
+        let settings = settings.clone();
+        let item = item.clone();
+        crate::host::spawn_blocking(move || download_folder(handle.state(), &settings, &item))
+            .await
+            .map_err(|e| e.to_string())?
+    };
     if download::use_magnet(item, settings.torrent_use_magnet) {
-        return open(settings, download::magnet_link(item), folder.as_deref());
+        let settings = settings.clone();
+        let magnet = download::magnet_link(item).to_owned();
+        return crate::host::spawn_blocking(move || open(&settings, &magnet, folder.as_deref()))
+            .await
+            .map_err(|e| e.to_string())?;
     }
     let response = patchouli_sync::http::client()
         .get(&item.link)
@@ -371,10 +388,15 @@ async fn download_item(
     download::validate(status, &url, content_type.as_deref(), disposition, &body)?;
 
     let dir = file_folder(&state.data_dir, settings);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let file = dir.join(format!("{}.torrent", download::file_name(&item.title)));
-    std::fs::write(&file, &body).map_err(|e| format!("{}: {e}", file.display()))?;
-    open(settings, &file.display().to_string(), folder.as_deref())
+    let settings = settings.clone();
+    crate::host::spawn_blocking(move || -> Result<(), String> {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        std::fs::write(&file, &body).map_err(|e| format!("{}: {e}", file.display()))?;
+        open(&settings, &file.display().to_string(), folder.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Downloads the given items (by link), or every selected item.
@@ -419,11 +441,14 @@ async fn download_items(app: &AppHandle, state: &AppState, links: Vec<String>) -
         }
     }
     if !result.downloaded.is_empty() {
-        if let Err(e) =
-            lock(&state.torrents.archive).save(settings.torrent_archive_max_count as usize)
-        {
-            log::warn!("Torrent archive: {e}");
-        }
+        let handle = app.clone();
+        let max_count = settings.torrent_archive_max_count as usize;
+        let _ = crate::host::spawn_blocking(move || {
+            if let Err(e) = lock(&handle.state().torrents.archive).save(max_count) {
+                log::warn!("Torrent archive: {e}");
+            }
+        })
+        .await;
         let mut guard = lock(&state.torrents.feed);
         if let Some(feed) = guard.as_mut() {
             for item in feed
@@ -481,15 +506,17 @@ pub fn start(app: &AppHandle) {
                     }
                     match settings.torrent_new_action {
                         TorrentNewAction::Notify => {
-                            let names: Vec<&str> = selected
+                            let title = format!("{} new torrents", selected.len());
+                            let body = selected
                                 .iter()
                                 .take(5)
                                 .map(|i| i.episode.title.as_str())
-                                .collect();
-                            crate::host::notify(
-                                &format!("{} new torrents", selected.len()),
-                                &names.join(", "),
-                            );
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            let _ = crate::host::spawn_blocking(move || {
+                                crate::host::notify(&title, &body);
+                            })
+                            .await;
                         }
                         TorrentNewAction::Download => {
                             download_items(&app, state, Vec::new()).await;

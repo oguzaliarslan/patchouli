@@ -15,7 +15,7 @@ use patchouli_db::{anime, list, meta};
 use serde::Serialize;
 
 use crate::AppState;
-use crate::error::CommandResult;
+use crate::error::{CommandError, CommandResult};
 
 /// `meta` key: anime IDs the user doesn't want suggested, as JSON.
 const META_DISMISSED: &str = "discover.dismissed";
@@ -66,11 +66,14 @@ async fn refresh(app: &AppHandle, force: bool) -> patchouli_sync::Result<usize> 
         return Ok(0);
     };
     let now = now();
-    let mut ids = {
-        let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
+    let db = std::sync::Arc::clone(&state.db);
+    let mut ids = crate::host::spawn_blocking(move || -> patchouli_db::Result<Vec<i32>> {
+        let db = db.lock().unwrap_or_else(|e| e.into_inner());
         let entries = list::all(&db)?;
-        due(&entries, &related::checked(&db)?, now, force)
-    };
+        Ok(due(&entries, &related::checked(&db)?, now, force))
+    })
+    .await
+    .map_err(|e| patchouli_sync::Error::Io(std::io::Error::other(e)))??;
     if client.service() == ServiceId::MyAnimeList {
         ids.truncate(if force { MAL_PER_REFRESH } else { MAL_PER_RUN });
     }
@@ -79,30 +82,36 @@ async fn refresh(app: &AppHandle, force: bool) -> patchouli_sync::Result<usize> 
     }
     let found = client.related(&ids).await?;
     let partial = client.service() == ServiceId::MyAnimeList;
+    let count = ids.len();
 
-    let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
-    let mut seen = HashSet::new();
-    for r in &found {
-        anime::upsert_many(&db, &r.sequels)?;
-        for rec in &r.recommendations {
-            // MyAnimeList's are only an ID, title and picture: don't replace
-            // what's known.
-            if !partial || anime::get(&db, rec.id)?.is_none() {
-                anime::upsert(&db, rec)?;
+    let db = std::sync::Arc::clone(&state.db);
+    crate::host::spawn_blocking(move || -> patchouli_db::Result<()> {
+        let db = db.lock().unwrap_or_else(|e| e.into_inner());
+        let mut seen = HashSet::new();
+        for r in &found {
+            anime::upsert_many(&db, &r.sequels)?;
+            for rec in &r.recommendations {
+                // MyAnimeList's are only an ID, title and picture: don't replace
+                // what's known.
+                if !partial || anime::get(&db, rec.id)?.is_none() {
+                    anime::upsert(&db, rec)?;
+                }
             }
+            let sequels: Vec<i32> = r.sequels.iter().map(|a| a.id).collect();
+            let recs: Vec<i32> = r.recommendations.iter().map(|a| a.id).collect();
+            related::replace(&db, r.anime_id, &sequels, &recs, now)?;
+            seen.insert(r.anime_id);
         }
-        let sequels: Vec<i32> = r.sequels.iter().map(|a| a.id).collect();
-        let recs: Vec<i32> = r.recommendations.iter().map(|a| a.id).collect();
-        related::replace(&db, r.anime_id, &sequels, &recs, now)?;
-        seen.insert(r.anime_id);
-    }
-    // Not found on the service: don't ask again until the next recheck.
-    for id in ids.iter().filter(|id| !seen.contains(id)) {
-        related::replace(&db, *id, &[], &[], now)?;
-    }
-    drop(db);
+        // Not found on the service: don't ask again until the next recheck.
+        for id in ids.iter().filter(|id| !seen.contains(id)) {
+            related::replace(&db, *id, &[], &[], now)?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| patchouli_sync::Error::Io(std::io::Error::other(e)))??;
     app.emit(Event::DiscoverChanged);
-    Ok(ids.len())
+    Ok(count)
 }
 
 pub fn start(app: &AppHandle) {
@@ -298,7 +307,7 @@ pub fn suggestion_dismiss(app: AppHandle, state: &AppState, anime_id: i32) -> Co
 
 /// Checks every completed and watched anime again now. Returns how many.
 pub async fn discover_refresh(app: AppHandle) -> CommandResult<usize> {
-    Ok(refresh(&app, true).await?)
+    refresh(&app, true).await.map_err(CommandError::from_sync)
 }
 
 #[cfg(test)]

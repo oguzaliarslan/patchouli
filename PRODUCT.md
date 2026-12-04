@@ -4,7 +4,7 @@
 
 ## Platform
 
-web
+desktop
 
 A native Rust desktop app on Windows, with an [Iced](https://iced.rs) UI. Only Windows has been tested. The design language is the app's own, not native Windows controls.
 
@@ -26,7 +26,7 @@ Success means the list is right without the user having thought about it, and th
 
 Automatic detection from local players and browsers, tied to the user's real AniList or MyAnimeList list. Most list sites and apps need the episode logged by hand.
 
-Patchouli began as a Rust and Tauri rewrite of Taiga and can import a Taiga list, history and settings. It is now its own product: Taiga parity is not a goal, and Taiga's choices are evidence, not rules.
+Patchouli began as a Rust rewrite of Taiga (originally using Tauri, now native Iced) and can import a Taiga list, history and settings. It is now its own product: Taiga parity is not a goal, and Taiga's choices are evidence, not rules.
 
 ## Operating Context
 
@@ -47,7 +47,7 @@ Patchouli began as a Rust and Tauri rewrite of Taiga and can import a Taiga list
 - Airing data only gives the next episode's time; anything else on the Schedule is estimated and marked as such.
 - Colours, spacing and radii are tokens in `app/src/ui/theme.rs`.
 - States that must be handled: not logged in, empty list, loading, offline or sync error (including "login expired"), unsynced changes, nothing playing versus playing but not recognised, long titles, missing posters, unknown episode counts.
-- Undecided: how releases are distributed and auto-updated. No GitHub release exists yet.
+- Packaging uses `cargo-packager` (NSIS, MSI, custom Iced setup window, and portable ZIP) with signed GitHub Releases auto-updates (no public GitHub release has been published yet).
 
 ## Brand Commitments
 

@@ -15,11 +15,13 @@ use crate::ui::{Data, DialogTab, Message, blocking, confirm, notify, theme, widg
 
 #[derive(Debug, Clone)]
 pub enum Msg {
-    Loaded(Result<HistoryView, CommandError>),
+    Loaded(u64, Result<HistoryView, CommandError>),
+    Retry,
     Remove(i64),
     Clear,
     Cleared,
     Done(Result<(), CommandError>),
+    Menu(i32),
 }
 
 fn wrap(msg: Msg) -> Message {
@@ -29,10 +31,9 @@ fn wrap(msg: Msg) -> Message {
 #[derive(Default)]
 pub struct State {
     history: Option<HistoryView>,
-}
-
-fn load(app: &AppHandle) -> Task<Message> {
-    blocking(app, crate::library::history_get, |r| wrap(Msg::Loaded(r)))
+    error: Option<CommandError>,
+    load_id: u64,
+    busy: bool,
 }
 
 fn day_label(seconds: i64) -> String {
@@ -54,13 +55,21 @@ fn day_label(seconds: i64) -> String {
 }
 
 impl State {
+    fn load(&mut self, app: &AppHandle) -> Task<Message> {
+        self.load_id += 1;
+        let id = self.load_id;
+        blocking(app, crate::library::history_get, move |r| {
+            wrap(Msg::Loaded(id, r))
+        })
+    }
+
     pub fn open(&mut self, app: &AppHandle, _data: &Data) -> Task<Message> {
-        load(app)
+        self.load(app)
     }
 
     pub fn changed(&mut self, what: Changed, app: &AppHandle, _data: &Data) -> Task<Message> {
         if matches!(what, Changed::List | Changed::Settings) {
-            load(app)
+            self.load(app)
         } else {
             Task::none()
         }
@@ -68,31 +77,81 @@ impl State {
 
     pub fn posters(&self, _data: &Data, _out: &mut Vec<String>) {}
 
-    pub fn update(&mut self, msg: Msg, app: &AppHandle, _data: &Data) -> Task<Message> {
+    pub fn update(&mut self, msg: Msg, app: &AppHandle, data: &Data) -> Task<Message> {
         match msg {
-            Msg::Loaded(result) => match result {
-                Ok(history) => {
-                    self.history = Some(history);
-                    Task::none()
+            Msg::Loaded(id, result) => {
+                if id != self.load_id {
+                    return Task::none();
                 }
-                Err(e) => notify(e.message),
-            },
-            Msg::Remove(id) => blocking(
-                app,
-                move |s| crate::library::history_remove(s, id).map(|_| ()),
-                |r| wrap(Msg::Done(r)),
-            ),
-            Msg::Clear => confirm(
-                "Clear history",
-                "Clear your whole watch history? Your list is not affected.",
-                "Clear",
-                || wrap(Msg::Cleared),
-            ),
-            Msg::Cleared => blocking(app, crate::library::history_clear, |r| wrap(Msg::Done(r))),
-            Msg::Done(result) => match result {
-                Ok(()) => load(app),
-                Err(e) => Task::batch([notify(e.message), load(app)]),
-            },
+                match result {
+                    Ok(history) => {
+                        self.history = Some(history);
+                        self.error = None;
+                    }
+                    Err(e) => self.error = Some(e),
+                }
+                Task::none()
+            }
+            Msg::Retry => {
+                self.error = None;
+                self.load(app)
+            }
+            Msg::Remove(id) => {
+                if self.busy {
+                    return Task::none();
+                }
+                self.busy = true;
+                blocking(
+                    app,
+                    move |s| crate::library::history_remove(s, id).map(|_| ()),
+                    |r| wrap(Msg::Done(r)),
+                )
+            }
+            Msg::Clear => {
+                if self.busy {
+                    return Task::none();
+                }
+                confirm(
+                    "Clear history",
+                    "Clear your whole watch history? Your list is not affected.",
+                    "Clear",
+                    || wrap(Msg::Cleared),
+                )
+            }
+            Msg::Cleared => {
+                if self.busy {
+                    return Task::none();
+                }
+                self.busy = true;
+                blocking(app, crate::library::history_clear, |r| wrap(Msg::Done(r)))
+            }
+            Msg::Done(result) => {
+                self.busy = false;
+                let reload = self.load(app);
+                match result {
+                    Ok(()) => reload,
+                    Err(e) => Task::batch([notify(e.message), reload]),
+                }
+            }
+            Msg::Menu(anime_id) => {
+                let Some(history) = &self.history else {
+                    return Task::none();
+                };
+                let anime = history.anime.get(&anime_id);
+                let title = format::preferred_title(
+                    anime,
+                    &data.settings,
+                    history.display_titles.get(&anime_id).map(String::as_str),
+                    anime_id,
+                );
+                let target = Target {
+                    anime_id,
+                    anime: anime.cloned(),
+                    entry: data.item(anime_id).map(|i| i.entry.clone()),
+                    title,
+                };
+                Task::done(anime_menu(&target, data))
+            }
         }
     }
 
@@ -100,16 +159,35 @@ impl State {
         let empty = self.history.as_ref().is_none_or(|h| h.items.is_empty());
         let header = widgets::header(
             "History",
-            vec![widgets::btn("Clear history", (!empty).then_some(wrap(Msg::Clear))).into()],
+            vec![
+                widgets::btn(
+                    "Clear history",
+                    (!empty && !self.busy).then_some(wrap(Msg::Clear)),
+                )
+                .into(),
+            ],
         );
+        let mut page = column![header].spacing(18);
+        if let Some(error) = &self.error {
+            page = page.push(
+                row![
+                    widgets::error_notice(&error.message),
+                    widgets::btn("Try again", Some(wrap(Msg::Retry))),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            );
+        }
         let Some(history) = &self.history else {
-            return widgets::page(column![header, widgets::empty("Loading…")]);
+            if self.error.is_none() {
+                page = page.push(widgets::empty("Loading…"));
+            }
+            return widgets::page(page);
         };
         if history.items.is_empty() {
-            return widgets::page(column![
-                header,
-                widgets::empty("Episodes you mark as watched appear here.")
-            ]);
+            return widgets::page(
+                page.push(widgets::empty("Episodes you mark as watched appear here.")),
+            );
         }
         let mut groups: Vec<(String, Vec<&HistoryItem>)> = Vec::new();
         for item in &history.items {
@@ -119,7 +197,6 @@ impl State {
                 _ => groups.push((label, vec![item])),
             }
         }
-        let mut page = column![header].spacing(18);
         for (label, items) in groups {
             let mut list = column![].spacing(0);
             for item in items {
@@ -146,12 +223,6 @@ impl State {
                 .map(String::as_str),
             item.anime_id,
         );
-        let target = Target {
-            anime_id: item.anime_id,
-            anime: anime.cloned(),
-            entry: data.item(item.anime_id).map(|i| i.entry.clone()),
-            title: title.clone(),
-        };
         let line = row![
             container(widgets::small(format::format_clock(item.time))).width(80),
             button(text(title.clone()))
@@ -164,7 +235,7 @@ impl State {
                 button(icons::icon(Icon::Close, 14.0))
                     .padding(5)
                     .style(theme::ghost)
-                    .on_press(wrap(Msg::Remove(item.id))),
+                    .on_press_maybe((!self.busy).then_some(wrap(Msg::Remove(item.id)))),
                 &format!("Remove episode {} of {title} from history", item.episode),
             ),
         ]
@@ -175,7 +246,7 @@ impl State {
             widgets::divider()
         ])
         .on_double_click(Message::OpenAnime(item.anime_id, DialogTab::Details))
-        .on_right_press(anime_menu(&target, data))
+        .on_right_press(wrap(Msg::Menu(item.anime_id)))
         .into()
     }
 }

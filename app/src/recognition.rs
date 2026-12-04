@@ -148,71 +148,80 @@ pub async fn anime_play(
             "Add your anime folders in Settings › Library first.",
         ));
     }
-    let recognizer = state.recognition.get(state)?;
-    let entry = {
-        let db = state.db.lock()?;
-        list::get(&db, anime_id)?
-    };
-    let Some(item) = recognizer.anime(anime_id).cloned() else {
-        return Err(CommandError::new("This anime isn't in the database."));
-    };
-    let number = match episode {
-        Some(n) => n,
-        None if random => play::random_episode(&item, entry.as_ref())
-            .ok_or_else(|| CommandError::new("There's no episode to pick from."))?,
-        None => play::next_episode(&item, entry.as_ref()),
-    };
-    let search = Arc::clone(&recognizer);
-    let found = crate::host::spawn_blocking(move || {
-        folders.iter().find_map(|folder| {
-            scanner::find_episode(Path::new(folder), anime_id, number, &search, &folders)
+    let app = state
+        .app()
+        .ok_or_else(|| CommandError::new("App state isn't ready."))?;
+    crate::host::spawn_blocking(move || -> CommandResult<PlayResult> {
+        let state = app.state();
+        let recognizer = state.recognition.get(state)?;
+        let entry = {
+            let db = state.db.lock()?;
+            list::get(&db, anime_id)?
+        };
+        let Some(item) = recognizer.anime(anime_id).cloned() else {
+            return Err(CommandError::new("This anime isn't in the database."));
+        };
+        let number = match episode {
+            Some(n) => n,
+            None if random => play::random_episode(&item, entry.as_ref())
+                .ok_or_else(|| CommandError::new("There's no episode to pick from."))?,
+            None => play::next_episode(&item, entry.as_ref()),
+        };
+        let found = folders.iter().find_map(|folder| {
+            scanner::find_episode(Path::new(folder), anime_id, number, &recognizer, &folders)
+        });
+        let Some(path) = found else {
+            return Err(CommandError::new(format!(
+                "Couldn't find episode {number} of {} in your library folders.",
+                item.titles.romaji
+            )));
+        };
+        let path = path.display().to_string();
+        crate::host::open_path(&path)
+            .map_err(|e| CommandError::new(format!("Couldn't open the file: {e}")))?;
+        Ok(PlayResult {
+            episode: number,
+            path,
         })
     })
-    .await?;
-    let Some(path) = found else {
-        return Err(CommandError::new(format!(
-            "Couldn't find episode {number} of {} in your library folders.",
-            item.titles.romaji
-        )));
-    };
-    let path = path.display().to_string();
-    crate::host::open_path(&path)
-        .map_err(|e| CommandError::new(format!("Couldn't open the file: {e}")))?;
-    Ok(PlayResult {
-        episode: number,
-        path,
-    })
+    .await?
 }
 
 /// Opens the anime's folder: the one set in its settings, else the first
 /// folder in the library recognised as this anime.
 pub async fn anime_open_folder(state: &AppState, anime_id: i32) -> CommandResult<String> {
-    let configured = {
-        let db = state.db.lock()?;
-        anime_settings::get(&db, anime_id)?
-            .map(|s| s.folder)
-            .filter(|f| !f.is_empty() && Path::new(f).is_dir())
-    };
-    let folder = match configured {
-        Some(folder) => folder,
-        None => {
-            let folders = library_folders(state);
-            let recognizer = state.recognition.get(state)?;
-            crate::host::spawn_blocking(move || {
+    let app = state
+        .app()
+        .ok_or_else(|| CommandError::new("App state isn't ready."))?;
+    crate::host::spawn_blocking(move || -> CommandResult<String> {
+        let state = app.state();
+        let configured = {
+            let db = state.db.lock()?;
+            anime_settings::get(&db, anime_id)?
+                .map(|s| s.folder)
+                .filter(|f| !f.is_empty() && Path::new(f).is_dir())
+        };
+        let folder = match configured {
+            Some(folder) => folder,
+            None => {
+                let folders = library_folders(state);
+                let recognizer = state.recognition.get(state)?;
                 folders
                     .iter()
                     .find_map(|f| scanner::find_folder(Path::new(f), anime_id, &recognizer))
-            })
-            .await?
-            .map(|p| p.display().to_string())
-            .ok_or_else(|| {
-                CommandError::new("Couldn't find a folder for this anime in your library folders.")
-            })?
-        }
-    };
-    crate::host::open_path(&folder)
-        .map_err(|e| CommandError::new(format!("Couldn't open the folder: {e}")))?;
-    Ok(folder)
+                    .map(|p| p.display().to_string())
+                    .ok_or_else(|| {
+                        CommandError::new(
+                            "Couldn't find a folder for this anime in your library folders.",
+                        )
+                    })?
+            }
+        };
+        crate::host::open_path(&folder)
+            .map_err(|e| CommandError::new(format!("Couldn't open the folder: {e}")))?;
+        Ok(folder)
+    })
+    .await?
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -225,19 +234,23 @@ pub struct LibraryView {
 /// Recognises every video file in the library folders.
 pub async fn library_scan(
     app: crate::host::AppHandle,
-    state: &AppState,
+    _state: &AppState,
 ) -> CommandResult<LibraryView> {
     let scan = crate::available::rescan(&app).await?;
-    let recognizer = state.recognition.get(state)?;
-    let scan = LibraryScan::clone(&scan);
-    let anime = scan
-        .anime
-        .iter()
-        .filter_map(|a| {
-            recognizer
-                .anime(a.anime_id)
-                .map(|item| (a.anime_id, item.clone()))
-        })
-        .collect();
-    Ok(LibraryView { scan, anime })
+    crate::host::spawn_blocking(move || -> CommandResult<LibraryView> {
+        let state = app.state();
+        let recognizer = state.recognition.get(state)?;
+        let scan = LibraryScan::clone(&scan);
+        let anime = scan
+            .anime
+            .iter()
+            .filter_map(|a| {
+                recognizer
+                    .anime(a.anime_id)
+                    .map(|item| (a.anime_id, item.clone()))
+            })
+            .collect();
+        Ok(LibraryView { scan, anime })
+    })
+    .await?
 }

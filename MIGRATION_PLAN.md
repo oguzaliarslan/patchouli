@@ -1,6 +1,8 @@
-# Taiga → Rust + Tauri Migration Plan
+# Taiga → Rust + Iced Migration Plan
 
 Source analysed: <https://github.com/erengy/taiga> (cloned 2026-11-17).
+
+> Note: Patchouli originally prototyped its UI in Tauri + React, then moved to a native [Iced](https://iced.rs) desktop UI (`app/src/ui/`) packaged with `cargo-packager` and a custom Iced setup wrapper (`setup/`).
 
 ---
 
@@ -44,7 +46,7 @@ main.cpp ─► taiga::Application (QApplication)
 | `share/` | discord, discord_ipc, discord_rpc, event, http | Discord IPC over a local named pipe; JSON webhook (`version:1` schema) | Small and self-contained |
 | `compat/` | anime, list, history, settings, common | Import v1 XML data (db, list, history, queue, settings) | Needed only if users migrate from Taiga v1. Use `quick-xml` |
 | `taiga/` | application, settings, accounts, session, network, path, version, orange | App bootstrap, typed settings keys, credentials, proxy, portable data path | `orange` is a background thread (Easter egg, can be skipped) |
-| `gui/` | main, common, models, settings, media, search, list, history, library, utils | Qt Widgets UI: list/table/card views, poster loading, tray, theming, 9 settings pages | **Rewritten** as a web frontend |
+| `gui/` | main, common, models, settings, media, search, list, history, library, utils | Qt Widgets UI: list/table/card views, poster loading, tray, theming, 9 settings pages | **Rewritten** as a native Iced UI (`app/src/ui/`) |
 | `resources/` | sql, gql (8 AniList queries), icons (SVG), styles, translations | Static assets | `.gql` and `.sql` files copy over verbatim. Icons are reusable. Translations need conversion |
 
 ### External dependencies (git submodules)
@@ -85,8 +87,8 @@ poll (3s) ─► anisthesia: enumerate windows → match player → strategy
 
 | Service | Flow | Port consideration |
 |---|---|---|
-| AniList | Implicit grant. The user opens the browser and pastes the token back | Register **our own** client. Use the Tauri deep-link plugin (`tracker://auth/anilist`) so nobody has to paste |
-| MyAnimeList | OAuth2 auth code + PKCE. Redirect to `taiga.moe/api/myanimelist/auth`, then paste the code | Taiga's redirect URL and client ID **cannot be reused**. Register our own app with a loopback (`http://127.0.0.1:<port>`) or deep-link redirect |
+| AniList | Implicit grant. The user opens the browser and pastes the token back | Register **our own** client. Use a local loopback callback (`http://localhost:47312/callback/anilist`) so nobody has to paste |
+| MyAnimeList | OAuth2 auth code + PKCE. Redirect to `taiga.moe/api/myanimelist/auth`, then paste the code | Taiga's redirect URL and client ID **cannot be reused**. Register our own app with a loopback (`http://localhost:47312/callback/myanimelist`) redirect |
 | Kitsu | Password grant with a public client id and secret, plus refresh token | Same flow is OK. Store tokens in the **OS keychain** (`keyring` crate), not INI |
 
 ---
@@ -95,7 +97,7 @@ poll (3s) ─► anisthesia: enumerate windows → match player → strategy
 
 1. **License: Taiga is GPL-3.0.** A port that translates its code is a derivative work, so **our app must be GPL-3.0** too. The alternative is a clean-room reimplementation from behaviour and specs, which is slower and riskier. Anitomy (MPL-2.0) and Anisthesia (MIT) are permissive. **This has to be decided before any code is written.**
 2. **Hardcoded client IDs and secrets** in Taiga belong to the Taiga project. We register our own apps with AniList, MAL and Kitsu.
-3. **Platform scope.** Taiga is Windows-only (detection uses Win32 APIs). Tauri runs cross-platform, so we put detection behind a trait and **ship Windows first**. macOS and Linux get a stub detector at first, which later can use MPRIS on Linux and AppleScript/Accessibility on macOS.
+3. **Platform scope.** Taiga is Windows-only (detection uses Win32 APIs). Rust and Iced run cross-platform, so we put detection behind a trait and **ship Windows first**. macOS and Linux get a stub detector at first, which later can use MPRIS on Linux and AppleScript/Accessibility on macOS.
 4. **Port v2 (`develop`) semantics, not v1.** Features that exist only in v1 (torrents/RSS feeds, seasons browser, stats, mIRC/Twitter sharing, auto-updater) go in a later phase.
 5. **Keep the SQLite schema compatible** so a v2 Taiga database can be imported directly.
 
@@ -105,11 +107,9 @@ poll (3s) ─► anisthesia: enumerate windows → match player → strategy
 
 ### Stack
 
-- **Shell:** Tauri 2.x (Rust backend, WebView2 on Windows)
-- **Backend:** Rust 2024 edition, `tokio`, `reqwest` (rustls, proxy support), `rusqlite` (bundled) + `refinery`/hand-rolled migrations, `serde`, `tracing`, `thiserror`/`anyhow`, `keyring`, `windows` crate, `quick-xml`, `regex`, `bitflags`, `chrono`
-- **Typed IPC:** `tauri-specta` to generate TypeScript bindings for commands and events
-- **Tauri plugins:** single-instance, tray (core), deep-link, notification, autostart, opener, window-state, log, (later) updater
-- **Frontend (recommended):** React + TypeScript + Vite, TanStack Query (server state) + TanStack Table/Virtual (large lists), Zustand (UI state), Tailwind or CSS modules, i18next (translations)
+- **Shell & UI:** Native Rust desktop UI with `iced` (0.14), `tray-icon`, `global-hotkey`, `auto-launch`, `rfd`, `notify-rust`, `open`, `minisign-verify`
+- **Packaging & Setup:** `cargo-packager` (NSIS & WiX MSI installers) plus a custom Iced setup window (`setup/`)
+- **Backend:** Rust 2024 edition, `tokio`, `reqwest` (native-tls/Schannel, proxy support), `rusqlite` (bundled) + hand-rolled migrations, `serde`, `log`, `keyring`, `windows` crate, `quick-xml`, `regex`, `bitflags`, `chrono`
 
 ### Cargo workspace layout
 
@@ -118,47 +118,50 @@ patchouli/
 ├─ Cargo.toml                  # workspace
 ├─ crates/
 │  ├─ core/                    # domain: Anime, ListEntry, Status, Type, FuzzyDate, Fields bitflags, Season
-│  ├─ db/                      # rusqlite pool, migrations (from resources/sql), repos: anime, list, history, settings, queue
+│  ├─ db/                      # rusqlite connection, migrations (from resources/sql), repos: anime, list, history, queue, meta
+│  ├─ settings/                # typed settings store (settings.json) with change notifications
 │  ├─ anitomy/                 # Rust port of anitomy + data.json parity tests
-│  ├─ detect/                  # trait MediaDetector; windows impl (anisthesia port), players.anisthesia parser
+│  ├─ detect/                  # trait MediaDetector; windows impl (anisthesia port), linux/macos impls, players.anisthesia parser
 │  ├─ recognition/             # normalize, title cache, relations, validate, identify, path parsing, scanner
 │  ├─ track/                   # UpdateDecision + UpdateSession state machine (pure, clock-injected)
-│  ├─ sync/                    # trait SyncService; anilist (GraphQL), myanimelist (REST v2), kitsu (JSON:API); queue
+│  ├─ sync/                    # Client; anilist (GraphQL), myanimelist (REST v2); queue
 │  ├─ share/                   # discord IPC client (named pipe / unix socket), webhook
-│  └─ compat/                  # Taiga v1 XML + Taiga v2 SQLite/INI importers
-├─ src-tauri/                  # app crate: state wiring, commands, events, tray, deep links, settings store
-│   └─ resources/              # players.anisthesia, anime-relations.txt, gql/*.gql, icons
-└─ ui/                         # React/TS frontend
+│  ├─ feed/                    # RSS torrent feeds, filter engine, magnet/.torrent downloads
+│  └─ compat/                  # Taiga v1 XML + Taiga v2 SQLite/JSON importers
+├─ app/                        # main desktop app crate: AppState, host/events, commands, updater, tray, Iced UI (`app/src/ui/`)
+│  ├─ resources/               # players.anisthesia, anime-relations.txt
+│  └─ icons/                   # app icons
+└─ setup/                      # custom Iced Windows setup window embedding the NSIS installer
 ```
 
-Each crate apart from `detect` (Windows parts) and `src-tauri` should be **pure and unit-testable without Tauri**.
+Each crate apart from `detect` (Windows parts), `app`, and `setup` is **pure and unit-testable without a GUI**.
 
 ### Runtime model
 
-- `AppState` (in `tauri::State`) holds `Db`, `Settings` (`RwLock` + `watch` channel for change notifications), `SyncManager`, `Detector`, `UpdateSession`, `ShareHub`.
+- `AppState` (managed by `AppHandle` in `app/src/host.rs`) holds `Db`, `Settings` (`RwLock` + change notifications), `SyncManager`, `Detector`, `UpdateSession`, `ShareHub`, `Updates`.
 - Background `tokio` tasks:
   - **detector loop** (interval from settings, 3s by default) → `mpsc` → **update session task** (1s tick)
   - **sync queue worker** (processes on push, plus periodic retry with backoff)
   - **share task** (subscribes to episode and update-state broadcasts)
-- Backend → UI: Tauri events such as `now-playing`, `update-state`, `queue-changed`, `list-changed`, `sync-progress`, `error`.
-- UI → backend: commands such as `list_get`, `list_update_entry`, `anime_get`, `search`, `history_get`, `settings_get/set`, `auth_start/complete`, `sync_now`, `update_accept/cancel`, `library_scan`, `play_episode`, `import_taiga`.
-- Images: fetch and cache posters on disk in the Rust backend, served through a custom `asset:`/URI protocol (this replaces `gui/utils/image_provider`).
+- Backend → UI: `AppHandle::emit(Event)` over a `tokio::sync::mpsc` channel subscribed to by the Iced UI (`SettingsChanged`, `Sync`, `LibraryAvailable`, `DiscoverChanged`, `Torrents`, `Tracking`, `UpdateAvailable`, `UpdateProgress`, `ShowWindow`, `Quit`).
+- UI → backend: direct async Rust calls into `app/src/commands.rs` (list, anime, search, history, settings, auth, sync, tracking, library, torrents, import, updates).
+- Images: fetch and cache posters on disk in `app/src/posters.rs` using the shared HTTP client (proxy applies) and load them into Iced image handles.
 
 ### C++ → Rust mapping
 
 | C++ (Qt) | Rust |
 |---|---|
-| `QObject` signals/slots | `tokio::sync::{broadcast, watch, mpsc}` + Tauri events |
+| `QObject` signals/slots | `tokio::sync::{broadcast, watch, mpsc}` + `AppHandle` `Event` stream |
 | `QTimer` | `tokio::time::interval` |
-| `QRestAccessManager` / `QNetworkRequestFactory` | `reqwest::Client` with middleware for auth, retry and token refresh |
-| `QSqlDatabase` / `QSqlQuery` | `rusqlite` + `r2d2` / `spawn_blocking` |
-| `QSettings` INI | `serde` TOML/JSON settings file + `keyring` for secrets |
+| `QRestAccessManager` / `QNetworkRequestFactory` | `reqwest::Client` (`patchouli_sync::http`) with auth, retry and token refresh |
+| `QSqlDatabase` / `QSqlQuery` | `rusqlite` + `spawn_blocking` |
+| `QSettings` INI | `serde` JSON settings file (`crates/settings`) + `keyring` for secrets |
 | `Q_DECLARE_FLAGS(Fields)` | `bitflags!` |
-| `QSharedMemory` + `QLocalServer` single instance | `tauri-plugin-single-instance` |
-| `QSystemTrayIcon` | Tauri tray API |
+| `QSharedMemory` + `QLocalServer` single instance | Local single-instance lock (`app/src/instance.rs`) |
+| `QSystemTrayIcon` | `tray-icon` crate |
 | `QLocalSocket` (Discord) | `tokio::net::windows::named_pipe` / `UnixStream` |
 | `QXmlStreamReader` (compat) | `quick-xml` |
-| Qt Linguist `.ts` | Convert to i18next JSON |
+| Qt Linguist `.ts` | Deferred until translations are needed |
 
 ---
 
@@ -170,9 +173,9 @@ Estimates assume one experienced Rust developer. With a dedicated frontend devel
 - [x] Decide on licensing: GPL-3.0 port (`LICENSE`)
 - [x] Pick a product name: Patchouli
 - [ ] Register OAuth apps on AniList and MyAnimeList, and a Discord application (needs the owner's accounts)
-- [x] Scaffold: `cargo` workspace, Tauri + React-TS, CI (`.github/workflows/ci.yml`)
-- [x] Vendor resources: `players.anisthesia`, `anime-relations.txt`, `gql/*.gql`; an original app icon (`src-tauri/icons/app-icon.svg`)
-- **Exit:** an empty Tauri window builds in CI and produces an installer artifact
+- [x] Scaffold: `cargo` workspace, native Iced UI + `cargo-packager`, CI (`.github/workflows/ci.yml`)
+- [x] Vendor resources: `players.anisthesia`, `anime-relations.txt`, `gql/*.gql`; an original pixel-art leaf icon (`app/icons/`, generated by `scripts/gen_leaf.py`)
+- **Exit:** an app window builds in CI and produces an installer artifact
 
 ### Phase 1: Core domain and storage (1–2 weeks) ✅
 - [x] `core`: port `anime.hpp`, `anime_list.hpp`, `anime_settings.hpp`, `anime_season`, `FuzzyDate`, all enums with stable integer values (they're stored in the DB)
@@ -191,7 +194,7 @@ Estimates assume one experienced Rust developer. With a dedicated frontend devel
 - [x] **Queue**: port of `sync/queue.cpp`, including dirty-field merge, `modifiedWhileProcessing`, reconcile with the remote entry, retry count and last error, 10 s debounce and 5 min retry. Fetching skips entries with unsent changes (Taiga could overwrite them)
 - [x] Auth via a loopback server (`http://localhost:47312/callback/<service>`). Tokens in Windows Credential Manager, split into chunks because an entry holds at most 1280 characters
 - [x] The local list belongs to one service (`meta.service`); logging in to the other asks before replacing it
-- [x] Proxy support (`network.proxy.*`): one shared client (`patchouli_sync::http`) for syncing, logins, the webhook, torrents, data-file refresh and the updater; HTTP or SOCKS5 with login, applied when settings change; without a host, the Windows proxy. Tested against a local proxy (`crates/sync/tests/proxy.rs`) and in the app. The web view (posters) still uses the Windows proxy
+- [x] Proxy support (`network.proxy.*`): one shared client (`patchouli_sync::http`) for syncing, logins, posters, the webhook, torrents, data-file refresh and the updater; HTTP or SOCKS5 with login, applied when settings change; without a host, the Windows proxy. Tested against a local proxy (`crates/sync/tests/proxy.rs`) and in the app
 - **Exit:** integration tests against `wiremock` pass. Manual login and sync need registered client IDs (see README)
 
 ### Phase 3: UI foundation (3–4 weeks, can run in parallel) ✅
@@ -201,10 +204,10 @@ Estimates assume one experienced Rust developer. With a dedicated frontend devel
 - [x] Search page with filters (season, year, type, status); season browsing
 - [x] History page, grouped by day
 - [x] Settings: Application, Accounts, Library, Recognition, Media players (from `players.anisthesia`), Streaming, Sharing, Advanced
-- [x] Theming: light/dark/system (page and title bar), NSFW hiding, title language (romaji/english/native)
+- [x] Theming: light/dark/system, NSFW hiding, title language (romaji/english/native)
 - [x] Tray icon (show, sync, quit), close/start to tray, window position and size persistence
-- [x] Browser preview with sample data (`src/mocks.ts`) for UI work without the app
-- [x] Poster disk cache (`src-tauri/src/posters.rs`): the web view loads posters through a `poster` URI scheme; the first request downloads the image with the shared client (proxy applies) into `<data>/images/`, later ones are served from disk
+- [x] Portable dev mode (`portable` marker file next to the binary) for UI work without touching real user data
+- [x] Poster disk cache (`app/src/posters.rs`): downloads images with the shared client (proxy applies) into `<data>/images/` and loads cached posters directly in Iced
 - [ ] i18n (phase 6)
 - **Exit:** a user can log in, see the synced list, edit entries and search, with no detection yet (verified against sample data; a real login needs client IDs)
 
@@ -247,8 +250,8 @@ Estimates assume one experienced Rust developer. With a dedicated frontend devel
 - [x] First-run prompt on Home when Taiga data is found in the default locations and the local list is empty ("Import" / "Not now", remembered in `meta.taiga_import`), plus Settings › Advanced › Import from Taiga with a folder picker (portable Taiga folders too). Importing over a local list asks first; the import is one savepoint
 
 ### Phase 8: Release
-- [x] Windows release script for NSIS, MSI and portable ZIP, with optional Authenticode signing
-- [x] Tauri updater and Settings controls with version-bound installer signatures and a GitHub Releases manifest
+- [x] Windows release script (`scripts/release.ps1` + `cargo-packager`) for NSIS, MSI, custom Iced setup window (`setup/`) and portable ZIP, with optional Authenticode signing
+- [x] Built-in minisign updater (`app/src/update.rs`) and Settings controls with HTTPS-only URLs, version-bound installer signatures (minisign trusted comment), and a GitHub Releases manifest (`latest.json`)
 - [x] Daily refresh of episode relations and player definitions from upstream
 - [x] Local panic reports. Uploads are deferred until a reporting destination is chosen
 - [x] Recognition report export for beta comparisons
@@ -272,7 +275,7 @@ Estimates assume one experienced Rust developer. With a dedicated frontend devel
 - **Unit tests:** anitomy (`data.json`), normalize, relations parser, update decision table, queue merge/reconcile, rating conversions, Discord/webhook JSON.
 - **HTTP fixtures:** `wiremock` + recorded responses per service (with tokens scrubbed).
 - **Windows detection:** manual test matrix per player and browser, plus a small fake-player test exe that sets window titles and opens files, for CI.
-- **Frontend:** Vitest for components, Playwright/WebDriver (`tauri-driver`) smoke tests for main flows.
+- **UI:** unit tests for view-model/state logic in `app/src/ui/` and manual smoke tests in portable dev mode.
 
 ---
 
@@ -285,16 +288,16 @@ Estimates assume one experienced Rust developer. With a dedicated frontend devel
 | UI Automation from Rust is verbose and fragile | Streaming detection gaps | Isolate it in its own module and thread, port anisthesia's tree-walk logic exactly, defer if needed |
 | Recognition accuracy regressions | Wrong episodes get updated | Oracle parity tests, keep the Confirm phase on by default during beta |
 | API changes and rate limits (MAL, Kitsu, AniList) | Sync failures | Centralised retry/backoff, surfacing `last_error` per queue item in the UI |
-| Large lists (thousands of entries) in a WebView | UI jank | Virtualised lists, paging/filtering in Rust, send only diffs through events |
-| OAuth redirect handling in a desktop app | Login friction | Deep links + loopback fallback, manual-paste fallback as last resort |
+| Large lists (thousands of entries) | UI jank | Virtualised table/grid views with fixed row heights and filtered/sorted caches in `app/src/ui/` |
+| OAuth redirect handling in a desktop app | Login friction | Local loopback callback server (`http://localhost:47312/callback/<service>`) |
 
 ---
 
 ## 8. Immediate next steps
 
-1. Confirm the license approach and the frontend framework (React+TS recommended above).
-2. Register OAuth apps on AniList, MAL and Kitsu.
-3. Scaffold the workspace and CI (phase 0), then start phase 1 (`core` + `db`) and phase 4's `anitomy` port in parallel, since both are pure Rust and easy to test.
+1. Register OAuth apps on AniList and MyAnimeList, plus a Discord application.
+2. Verify Authenticode signing with a release certificate and test installing a signed update from a published GitHub release.
+3. Run the beta with power users and compare recognition against Taiga.
 
 ### Taiga 1.x comparison
 
@@ -302,10 +305,10 @@ Taiga 1.x is on the `master` branch of erengy/taiga (1.4.1, March 2024). Its `sr
 
 **High**
 - [ ] **Streaming sites** (`track/media_stream.cpp`): match the browser's URL to a site (ADN, AnimeLab, ANN, Bilibili, Jellyfin, Plex, Roku Channel, Tubi, Veoh, VIZ, VRV, Wakanim, Yahoo View, YouTube) and take the title with that site's pattern; clean browser titles ("New Tab", " - Audio playing"); a switch per site. Patchouli parses any browser window title, so it can both miss episodes and match unrelated pages
-- [x] **Available episodes** (`src-tauri/src/available.rs`): the library is scanned a few seconds after start, every 30 minutes, and 5 s after files are added, renamed or removed in a watched folder (`notify`); files under 10 MB are skipped. The list and Home mark entries whose next episode is on disk, the progress bar shows the episodes on disk, and they can be listed first. Torrent filters and the Library page use the same scan. Imported from 1.x's `settings.xml`. Checked in the app: a copied-in episode was found 5 s later
+- [x] **Available episodes** (`app/src/available.rs`): the library is scanned a few seconds after start, every 30 minutes, and 5 s after files are added, renamed or removed in a watched folder (`notify`); files under 10 MB are skipped. The list and Home mark entries whose next episode is on disk, the progress bar shows the episodes on disk, and they can be listed first. Torrent filters and the Library page use the same scan. Imported from 1.x's `settings.xml`. Checked in the app: a copied-in episode was found 5 s later
 - [ ] **Ask before updating** (`account/update/asktoconfirm`, on by default in 1.x) and **update only the next episode** (`outofrange`). Patchouli asks only when an episode skips ahead
 - [x] **Recognition notifications**: "Now playing" with the anime, episode/total and group, or "Not in your list" with the parsed title; each can be turned off. ("Go to Now playing" isn't needed: Home shows it)
-- [x] **Start with Windows** (`tauri-plugin-autostart`, starts in the tray) and minimise to tray
+- [x] **Start with Windows** (`auto-launch`, starts in the tray) and minimise to tray
 
 **Medium**
 - [ ] Announcement formats: 1.x's script language (`taiga/script.cpp`: `%title%`, `$if(...)`) for Discord and HTTP text; Discord options to show the group, elapsed time and username

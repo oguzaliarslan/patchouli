@@ -15,10 +15,10 @@ use crate::library::AnimeDetails;
 
 #[derive(Debug, Clone)]
 pub enum Msg {
-    Loaded(Result<AnimeDetails, CommandError>),
+    Loaded(i32, bool, Result<AnimeDetails, CommandError>),
     Tab(DialogTab),
     Refresh,
-    Refreshed(Result<AnimeDetails, CommandError>),
+    Refreshed(i32, Result<AnimeDetails, CommandError>),
     // Entry
     Status(StatusChoice),
     Episodes(String),
@@ -33,7 +33,7 @@ pub enum Msg {
     CompletedClear,
     Notes(text_editor::Action),
     Save,
-    Saved(Result<bool, CommandError>),
+    Saved(i32, Result<bool, CommandError>),
     Remove,
     Removed,
     // Settings
@@ -41,10 +41,10 @@ pub enum Msg {
     PickTitle(String),
     Folder(String),
     Browse,
-    Browsed(Option<String>),
+    Browsed(i32, Option<String>),
     Synonyms(text_editor::Action),
     SaveSettings,
-    SettingsSaved(Result<(), CommandError>),
+    SettingsSaved(i32, Result<(), CommandError>),
 }
 
 /// A list status for the picker.
@@ -110,16 +110,20 @@ impl State {
             },
             synonyms: text_editor::Content::new(),
         };
-        let task = load(app, anime_id);
+        let task = load(app, anime_id, true);
         (state, task)
     }
 
-    /// Reloads after the list changed elsewhere, unless the entry is being edited.
+    /// Reloads after the list changed elsewhere, unless the user is editing.
     pub fn reload(&mut self, app: &AppHandle) -> Task<Message> {
-        if self.tab == DialogTab::Entry && self.changed() {
+        if (self.tab == DialogTab::Entry && self.changed())
+            || self.entry_dirty()
+            || self.tab == DialogTab::Settings
+            || self.settings_dirty()
+        {
             return Task::none();
         }
-        load(app, self.anime_id)
+        load(app, self.anime_id, false)
     }
 
     pub fn posters(&self, out: &mut Vec<String>) {
@@ -128,17 +132,22 @@ impl State {
         }
     }
 
-    fn set_details(&mut self, details: AnimeDetails) {
-        let entry = details
-            .entry
-            .clone()
-            .unwrap_or_else(|| format::new_entry(self.anime_id, ListStatus::PlanToWatch));
-        self.set_entry(entry);
-        self.settings = details.settings.clone().unwrap_or(AnimeSettings {
-            id: self.anime_id,
-            ..AnimeSettings::default()
-        });
-        self.synonyms = text_editor::Content::with_text(&self.settings.synonyms.join("\n"));
+    fn set_details(&mut self, details: AnimeDetails, force: bool) {
+        let initial = self.details.is_none();
+        if force || initial || !self.entry_dirty() {
+            let entry = details
+                .entry
+                .clone()
+                .unwrap_or_else(|| format::new_entry(self.anime_id, ListStatus::PlanToWatch));
+            self.set_entry(entry);
+        }
+        if force || initial || (self.tab != DialogTab::Settings && !self.settings_dirty()) {
+            self.settings = details.settings.clone().unwrap_or(AnimeSettings {
+                id: self.anime_id,
+                ..AnimeSettings::default()
+            });
+            self.synonyms = text_editor::Content::with_text(&self.settings.synonyms.join("\n"));
+        }
         self.details = Some(details);
     }
 
@@ -174,6 +183,44 @@ impl State {
         self.original() != Some(&self.edited())
     }
 
+    fn entry_dirty(&self) -> bool {
+        let Some(details) = &self.details else {
+            return false;
+        };
+        let base = details
+            .entry
+            .clone()
+            .unwrap_or_else(|| format::new_entry(self.anime_id, ListStatus::PlanToWatch));
+        base != self.edited()
+    }
+
+    fn original_settings(&self) -> AnimeSettings {
+        self.details
+            .as_ref()
+            .and_then(|d| d.settings.clone())
+            .unwrap_or(AnimeSettings {
+                id: self.anime_id,
+                ..AnimeSettings::default()
+            })
+    }
+
+    fn edited_settings(&self) -> AnimeSettings {
+        let mut settings = self.settings.clone();
+        settings.synonyms = self
+            .synonyms
+            .text()
+            .lines()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
+        settings
+    }
+
+    fn settings_dirty(&self) -> bool {
+        self.details.is_some() && self.original_settings() != self.edited_settings()
+    }
+
     fn title(&self, data: &Data) -> String {
         let details = self.details.as_ref();
         format::preferred_title(
@@ -188,11 +235,14 @@ impl State {
 
     pub fn update(&mut self, msg: Msg, app: &AppHandle, data: &Data) -> Task<Message> {
         match msg {
-            Msg::Loaded(result) => {
+            Msg::Loaded(id, force, result) => {
+                if id != self.anime_id {
+                    return Task::none();
+                }
                 self.loading = false;
                 match result {
                     Ok(details) => {
-                        self.set_details(details);
+                        self.set_details(details, force);
                         Task::none()
                     }
                     Err(e) => notify(e.message),
@@ -208,15 +258,18 @@ impl State {
                 future(
                     app,
                     move |app| async move { crate::library::anime_refresh(app.state(), id).await },
-                    |r| Message::Dialog(Msg::Refreshed(r)),
+                    move |r| Message::Dialog(Msg::Refreshed(id, r)),
                 )
             }
-            Msg::Refreshed(result) => {
+            Msg::Refreshed(id, result) => {
+                if id != self.anime_id {
+                    return Task::none();
+                }
                 self.refreshing = false;
                 match result {
                     Ok(details) => {
                         let gone = details.anime.is_none();
-                        self.set_details(details);
+                        self.set_details(details, true);
                         let reload = Task::done(Message::Page(super::pages::Msg::ReloadList));
                         if gone {
                             Task::batch([
@@ -290,14 +343,18 @@ impl State {
             }
             Msg::Save => {
                 self.saving = true;
+                let id = self.anime_id;
                 let entry = self.edited();
                 blocking(
                     app,
                     move |s| crate::sync::list_save_entry(s, entry),
-                    |r| Message::Dialog(Msg::Saved(r)),
+                    move |r| Message::Dialog(Msg::Saved(id, r)),
                 )
             }
-            Msg::Saved(result) => {
+            Msg::Saved(id, result) => {
+                if id != self.anime_id {
+                    return Task::none();
+                }
                 self.saving = false;
                 match result {
                     Ok(_) => {
@@ -339,15 +396,24 @@ impl State {
                 self.settings.folder = folder;
                 Task::none()
             }
-            Msg::Browse => Task::perform(
-                rfd::AsyncFileDialog::new()
-                    .set_title("Select anime folder")
-                    .pick_folder(),
-                |folder| {
-                    Message::Dialog(Msg::Browsed(folder.map(|f| f.path().display().to_string())))
-                },
-            ),
-            Msg::Browsed(folder) => {
+            Msg::Browse => {
+                let id = self.anime_id;
+                Task::perform(
+                    rfd::AsyncFileDialog::new()
+                        .set_title("Select anime folder")
+                        .pick_folder(),
+                    move |folder| {
+                        Message::Dialog(Msg::Browsed(
+                            id,
+                            folder.map(|f| f.path().display().to_string()),
+                        ))
+                    },
+                )
+            }
+            Msg::Browsed(id, folder) => {
+                if id != self.anime_id {
+                    return Task::none();
+                }
                 if let Some(folder) = folder {
                     self.settings.folder = folder;
                 }
@@ -358,28 +424,24 @@ impl State {
                 Task::none()
             }
             Msg::SaveSettings => {
-                let mut settings = self.settings.clone();
-                settings.synonyms = self
-                    .synonyms
-                    .text()
-                    .lines()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-                    .collect();
+                let id = self.anime_id;
+                let settings = self.edited_settings();
                 self.saving = true;
                 blocking(
                     app,
                     move |s| crate::library::anime_settings_save(s, settings),
-                    |r| Message::Dialog(Msg::SettingsSaved(r)),
+                    move |r| Message::Dialog(Msg::SettingsSaved(id, r)),
                 )
             }
-            Msg::SettingsSaved(result) => {
+            Msg::SettingsSaved(id, result) => {
+                if id != self.anime_id {
+                    return Task::none();
+                }
                 self.saving = false;
                 match result {
                     Ok(()) => Task::batch([
                         notify("Saved."),
-                        load(app, self.anime_id),
+                        load(app, self.anime_id, true),
                         Task::done(Message::Page(super::pages::Msg::ReloadList)),
                     ]),
                     Err(e) => notify(e.message),
@@ -642,6 +704,7 @@ impl State {
             text_editor(&self.notes)
                 .height(80)
                 .padding(8)
+                .style(theme::text_editor)
                 .on_action(|a| Message::Dialog(Msg::Notes(a))),
             None,
         ));
@@ -715,6 +778,7 @@ impl State {
                     .placeholder("One per line")
                     .height(100)
                     .padding(8)
+                    .style(theme::text_editor)
                     .on_action(|a| Message::Dialog(Msg::Synonyms(a))),
                 Some("Extra titles used to recognize this anime in file names."),
             ),
@@ -731,11 +795,11 @@ impl State {
     }
 }
 
-fn load(app: &AppHandle, id: i32) -> Task<Message> {
+fn load(app: &AppHandle, id: i32, force: bool) -> Task<Message> {
     blocking(
         app,
         move |s| crate::library::anime_get(s, id),
-        |r| Message::Dialog(Msg::Loaded(r)),
+        move |r| Message::Dialog(Msg::Loaded(id, force, r)),
     )
 }
 

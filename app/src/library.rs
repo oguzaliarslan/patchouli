@@ -1,13 +1,14 @@
 //! Commands for anime details, per-anime settings, history and the player list.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use patchouli_core::{Anime, AnimeSettings, HistoryItem, ListEntry, QueueItem};
 use patchouli_db::{anime, anime_settings, history, list, queue};
 use serde::Serialize;
 
 use crate::AppState;
-use crate::error::CommandResult;
+use crate::error::{CommandError, CommandResult};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,9 +44,14 @@ pub async fn anime_refresh(state: &AppState, id: i32) -> CommandResult<AnimeDeta
         .sync
         .session()
         .ok_or(patchouli_sync::Error::NotLoggedIn)?;
-    let fetched = client.fetch_anime(id).await?;
-    {
-        let db = state.db.lock()?;
+    let fetched = client
+        .fetch_anime(id)
+        .await
+        .map_err(CommandError::from_sync)?;
+    let db = Arc::clone(&state.db);
+    let service = state.settings.get().sync_service;
+    crate::host::spawn_blocking(move || -> CommandResult<AnimeDetails> {
+        let db = db.lock()?;
         match &fetched {
             Some(item) => anime::upsert(&db, item)?,
             None if queue::get(&db, id)?.is_none() => {
@@ -54,22 +60,36 @@ pub async fn anime_refresh(state: &AppState, id: i32) -> CommandResult<AnimeDeta
             }
             None => {}
         }
-    }
-    details(state, id)
+        Ok(AnimeDetails {
+            anime: anime::get(&db, id)?,
+            entry: list::get(&db, id)?.filter(|e| !e.pending_delete),
+            settings: anime_settings::get(&db, id)?,
+            queued: queue::get(&db, id)?,
+            page_url: patchouli_sync::anime_page_url(service, id).ok(),
+        })
+    })
+    .await?
 }
 
 pub fn anime_settings_save(state: &AppState, settings: AnimeSettings) -> CommandResult<()> {
-    let db = state.db.lock()?;
-    let empty = settings.display_title.is_empty()
-        && settings.folder.is_empty()
-        && settings.synonyms.is_empty();
-    if empty {
-        anime_settings::delete(&db, settings.id)?;
-    } else {
-        anime_settings::upsert(&db, &settings)?;
+    {
+        let db = state.db.lock()?;
+        let empty = settings.display_title.is_empty()
+            && settings.folder.is_empty()
+            && settings.synonyms.is_empty();
+        if empty {
+            anime_settings::delete(&db, settings.id)?;
+        } else {
+            anime_settings::upsert(&db, &settings)?;
+        }
     }
-    // Alternative titles are recognition titles.
+    // Alternative titles are recognition titles, and display titles affect sharing.
     state.recognition.invalidate();
+    if let Some(app) = state.app() {
+        crate::torrents::refilter(&app);
+        crate::available::schedule(&app);
+        crate::sharing::schedule_update(&app);
+    }
     Ok(())
 }
 

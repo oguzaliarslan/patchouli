@@ -1,13 +1,14 @@
 //! Seasons: every anime of a season, grouped like Taiga's season window.
 
-use std::collections::{HashMap, HashSet};
+use std::cell::{Ref, RefCell};
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use chrono::Datelike;
 use iced::widget::{Space, button, column, container, mouse_area, row, text};
 use iced::{Alignment, Color, Element, Length, Task};
 use patchouli_core::SeasonName;
-use patchouli_core::anime::{Anime, Status as AiringStatus, Type as AnimeType};
+use patchouli_core::anime::{Anime, Status as AiringStatus, TitleLanguage, Type as AnimeType};
 use patchouli_core::list::{ListEntry, ListStatus};
 use patchouli_core::service::ServiceId;
 use serde::{Deserialize, Serialize};
@@ -123,24 +124,51 @@ pub enum Msg {
     Name(Choice<usize>),
     Year(Year),
     Refresh,
-    Loaded(Season, Result<Vec<Anime>, CommandError>),
+    Loaded(ServiceId, Season, u64, Result<Vec<Anime>, CommandError>),
     Filter(String),
     GroupBy(Choice<GroupBy>),
     Sort(Choice<Sort>),
     HideListed(bool),
     View(View),
     Toggle(String),
+    Menu(i32),
 }
 
 fn wrap(msg: Msg) -> Message {
     Message::Page(super::Msg::Seasons(msg))
 }
 
+#[derive(PartialEq, Eq)]
+struct CacheKey {
+    service: ServiceId,
+    season: Season,
+    loaded_rev: u64,
+    list_rev: u64,
+    filter: String,
+    sort: Sort,
+    group_by: GroupBy,
+    hide_listed: bool,
+    hide_nsfw: bool,
+    title_language: TitleLanguage,
+}
+
+struct CachedGroups {
+    key: CacheKey,
+    groups: Vec<(String, Vec<usize>)>,
+}
+
+type LoadedSeason = (Instant, Result<Vec<Anime>, CommandError>);
+
 #[derive(Default)]
 pub struct State {
-    loaded: HashMap<Season, (Instant, Result<Vec<Anime>, CommandError>)>,
-    loading: HashSet<Season>,
+    service: Option<ServiceId>,
+    loaded: HashMap<(ServiceId, Season), LoadedSeason>,
+    loading: HashMap<(ServiceId, Season), u64>,
+    request_id: u64,
+    loaded_rev: u64,
+    list_rev: u64,
     filter: String,
+    cache: RefCell<Option<CachedGroups>>,
 }
 
 fn season(data: &Data) -> Season {
@@ -275,46 +303,86 @@ fn airing_color(status: AiringStatus) -> fn(&theme::Tokens) -> Color {
 }
 
 impl State {
-    fn load(&mut self, app: &AppHandle, season: Season, force: bool) -> Task<Message> {
+    fn sync_service(&mut self, data: &Data) {
+        let current = data.settings.sync_service;
+        if self.service != Some(current) {
+            if self.service.is_some() {
+                self.loading.clear();
+            }
+            self.service = Some(current);
+        }
+    }
+
+    fn load(
+        &mut self,
+        app: &AppHandle,
+        service: ServiceId,
+        season: Season,
+        force: bool,
+    ) -> Task<Message> {
+        let key = (service, season);
         let fresh = self
             .loaded
-            .get(&season)
+            .get(&key)
             .is_some_and(|(at, result)| result.is_ok() && at.elapsed() < STALE);
-        if (fresh && !force) || self.loading.contains(&season) {
+        if (fresh && !force) || self.loading.contains_key(&key) {
             return Task::none();
         }
-        self.loading.insert(season);
+        self.request_id += 1;
+        let req_id = self.request_id;
+        self.loading.insert(key, req_id);
         future(
             app,
             move |app| async move {
                 crate::stats::season_get(app.state(), season.name(), season.year).await
             },
-            move |r| wrap(Msg::Loaded(season, r)),
+            move |r| wrap(Msg::Loaded(service, season, req_id, r)),
         )
     }
 
     pub fn open(&mut self, app: &AppHandle, data: &Data) -> Task<Message> {
+        self.sync_service(data);
+        self.list_rev += 1;
         if data.connected().is_none() {
             return Task::none();
         }
-        self.load(app, season(data), false)
+        self.load(app, data.settings.sync_service, season(data), false)
     }
 
     pub fn changed(&mut self, what: Changed, app: &AppHandle, data: &Data) -> Task<Message> {
-        if what == Changed::Settings {
-            return self.open(app, data);
+        match what {
+            Changed::Settings => self.open(app, data),
+            Changed::List => {
+                self.list_rev += 1;
+                Task::none()
+            }
+            _ => Task::none(),
         }
-        Task::none()
     }
 
     fn anime<'a>(&'a self, data: &Data) -> Option<&'a Vec<Anime>> {
-        match self.loaded.get(&season(data)) {
+        match self.loaded.get(&(data.settings.sync_service, season(data))) {
             Some((_, Ok(anime))) => Some(anime),
             _ => None,
         }
     }
 
-    fn groups<'a>(&'a self, data: &Data) -> Vec<(String, Vec<&'a Anime>)> {
+    fn cache_key(&self, data: &Data) -> CacheKey {
+        CacheKey {
+            service: data.settings.sync_service,
+            season: season(data),
+            loaded_rev: self.loaded_rev,
+            list_rev: self.list_rev,
+            filter: self.filter.clone(),
+            sort: sort(data),
+            group_by: group_by(data),
+            hide_listed: hide_listed(data),
+            hide_nsfw: data.settings.app_hide_nsfw,
+            title_language: data.settings.app_title_language,
+        }
+    }
+
+    fn compute_groups(&self, data: &Data) -> Vec<(String, Vec<usize>)> {
         let Some(all) = self.anime(data) else {
             return Vec::new();
         };
@@ -332,31 +400,35 @@ impl State {
             .collect();
         let hide = data.settings.app_hide_nsfw;
         let hide_listed = hide_listed(data);
-        let mut items: Vec<&Anime> = all
+        let mut items: Vec<usize> = all
             .iter()
-            .filter(|a| {
+            .enumerate()
+            .filter(|(_, a)| {
                 !(hide && format::is_nsfw(Some(a)))
                     && !(hide_listed && entries.contains_key(&a.id))
                     && matches(a, &words)
             })
+            .map(|(i, _)| i)
             .collect();
         match sort(data) {
             // As the service returns them, most popular first.
             Sort::Popularity => {}
-            Sort::Score => items.sort_by(|a, b| {
-                b.score
-                    .partial_cmp(&a.score)
+            Sort::Score => items.sort_by(|&a, &b| {
+                all[b]
+                    .score
+                    .partial_cmp(&all[a].score)
                     .unwrap_or(std::cmp::Ordering::Equal)
             }),
-            Sort::Title => items.sort_by_cached_key(|a| data.anime_title(a).to_lowercase()),
-            Sort::Date => items.sort_by_key(|a| {
+            Sort::Title => items.sort_by_cached_key(|&i| data.anime_title(&all[i]).to_lowercase()),
+            Sort::Date => items.sort_by_key(|&i| {
+                let a = &all[i];
                 (
                     a.date_started.year,
                     a.date_started.month,
                     a.date_started.day,
                 )
             }),
-            Sort::Episodes => items.sort_by_key(|a| std::cmp::Reverse(a.episode_count)),
+            Sort::Episodes => items.sort_by_key(|&i| std::cmp::Reverse(all[i].episode_count)),
         }
         type Test<'b> = Box<dyn Fn(&Anime) -> bool + 'b>;
         let groups: Vec<(String, Test<'_>)> = match group_by(data) {
@@ -417,33 +489,53 @@ impl State {
                     items
                         .iter()
                         .copied()
-                        .filter(|a| test(a))
+                        .filter(|&i| test(&all[i]))
                         .collect::<Vec<_>>(),
                 )
             })
-            .filter(|(_, anime)| !anime.is_empty())
+            .filter(|(_, indices)| !indices.is_empty())
             .collect()
     }
 
+    fn cached_groups(&self, data: &Data) -> Ref<'_, [(String, Vec<usize>)]> {
+        let key = self.cache_key(data);
+        let hit = self.cache.borrow().as_ref().is_some_and(|c| c.key == key);
+        if !hit {
+            let groups = self.compute_groups(data);
+            *self.cache.borrow_mut() = Some(CachedGroups { key, groups });
+        }
+        Ref::map(self.cache.borrow(), |c| {
+            c.as_ref().map_or(&[][..], |c| c.groups.as_slice())
+        })
+    }
+
     pub fn posters(&self, data: &Data, out: &mut Vec<String>) {
+        let Some(all) = self.anime(data) else {
+            return;
+        };
         let collapsed = collapsed(data);
         let group_by = group_by(data);
-        for (label, anime) in self.groups(data) {
+        let groups = self.cached_groups(data);
+        for (label, indices) in groups.iter() {
             if collapsed.contains(&format!("{}:{label}", group_key(group_by))) {
                 continue;
             }
-            out.extend(anime.iter().map(|a| a.image_url.clone()));
+            out.extend(indices.iter().map(|&i| all[i].image_url.clone()));
         }
     }
 
     pub fn update(&mut self, msg: Msg, app: &AppHandle, data: &Data) -> Task<Message> {
+        self.sync_service(data);
+        let service = data.settings.sync_service;
         let current = season(data);
         let go = |state: &mut Self, next: Season| {
             state.filter.clear();
-            Task::batch([
-                Task::done(save_pref("ui.seasons.last", next)),
-                state.load(app, next, false),
-            ])
+            let load = if data.connected().is_some() {
+                state.load(app, service, next, false)
+            } else {
+                Task::none()
+            };
+            Task::batch([Task::done(save_pref("ui.seasons.last", next)), load])
         };
         match msg {
             Msg::Step(by) => go(self, current.step(by)),
@@ -451,10 +543,20 @@ impl State {
             Msg::Name(Choice(Some(index), _)) => go(self, Season { index, ..current }),
             Msg::Name(_) => Task::none(),
             Msg::Year(Year(year)) => go(self, Season { year, ..current }),
-            Msg::Refresh => self.load(app, current, true),
-            Msg::Loaded(season, result) => {
-                self.loading.remove(&season);
-                self.loaded.insert(season, (Instant::now(), result));
+            Msg::Refresh => {
+                if data.connected().is_none() {
+                    return Task::none();
+                }
+                self.load(app, service, current, true)
+            }
+            Msg::Loaded(loaded_service, season, req_id, result) => {
+                let key = (loaded_service, season);
+                if self.loading.get(&key) != Some(&req_id) || loaded_service != service {
+                    return Task::none();
+                }
+                self.loading.remove(&key);
+                self.loaded.insert(key, (Instant::now(), result));
+                self.loaded_rev += 1;
                 Task::none()
             }
             Msg::Filter(filter) => {
@@ -475,14 +577,25 @@ impl State {
                 }
                 Task::done(save_pref("ui.seasons.collapsed", folded))
             }
+            Msg::Menu(anime_id) => {
+                let Some(anime) = self
+                    .anime(data)
+                    .and_then(|all| all.iter().find(|a| a.id == anime_id))
+                else {
+                    return Task::none();
+                };
+                Task::done(anime_menu(&Target::from_anime(anime, data), data))
+            }
         }
     }
 
     pub fn view<'a>(&'a self, data: &'a Data) -> Element<'a, Message> {
+        let service = data.settings.sync_service;
         let current = season(data);
+        let key = (service, current);
         let this_year = chrono::Local::now().year();
         let years: Vec<Year> = (FIRST_YEAR..=this_year + 1).rev().map(Year).collect();
-        let loading = self.loading.contains(&current);
+        let loading = self.loading.contains_key(&key);
         let nav = row![
             widgets::tip_over(
                 widgets::btn("‹", Some(wrap(Msg::Step(-1)))),
@@ -502,7 +615,7 @@ impl State {
         .align_y(Alignment::Center);
         let refresh = widgets::btn_icon(
             Icon::Refresh,
-            if loading && self.loaded.contains_key(&current) {
+            if loading && self.loaded.contains_key(&key) {
                 "Refreshing…"
             } else {
                 "Refresh"
@@ -570,7 +683,7 @@ impl State {
             );
             return widgets::page(page);
         }
-        match self.loaded.get(&current) {
+        let all = match self.loaded.get(&key) {
             None => return widgets::page(page.push(widgets::empty(&format!("Loading {label}…")))),
             Some((_, Err(e))) => {
                 return widgets::page(page.push(widgets::error_notice(&e.message)));
@@ -580,10 +693,10 @@ impl State {
                     page.push(widgets::empty(&format!("No anime found for {label}."))),
                 );
             }
-            Some(_) => {}
-        }
-        let groups = self.groups(data);
-        let total = self.anime(data).map_or(0, Vec::len);
+            Some((_, Ok(all))) => all,
+        };
+        let groups = self.cached_groups(data);
+        let total = all.len();
         if groups.is_empty() {
             let message = if self.filter.trim().is_empty() {
                 "Every anime of this season is hidden.".to_owned()
@@ -594,8 +707,8 @@ impl State {
         }
         let folded = collapsed(data);
         let mut shown = 0;
-        for (label, anime) in groups {
-            shown += anime.len();
+        for (label, indices) in groups.iter() {
+            shown += indices.len();
             let key = format!("{}:{label}", group_key(group_by));
             let is_folded = folded.contains(&key);
             page = page.push(
@@ -603,7 +716,7 @@ impl State {
                     row![
                         text(if is_folded { "▸" } else { "▾" }).size(14),
                         widgets::h2(label.clone()),
-                        text(anime.len().to_string()).style(theme::muted),
+                        text(indices.len().to_string()).style(theme::muted),
                     ]
                     .spacing(8)
                     .align_y(Alignment::Center),
@@ -615,11 +728,11 @@ impl State {
             if is_folded {
                 continue;
             }
-            let cards = anime
-                .into_iter()
-                .map(|a| match view {
-                    View::Details => tile(a, data),
-                    View::Images => image_card(a, data),
+            let cards = indices
+                .iter()
+                .map(|&i| match view {
+                    View::Details => tile(&all[i], data),
+                    View::Images => image_card(&all[i], data),
                 })
                 .collect();
             page = page.push(match view {
@@ -666,7 +779,7 @@ fn interactive<'a>(
             .style(theme::bare)
             .on_press(Message::OpenAnime(anime.id, DialogTab::Details)),
     )
-    .on_right_press(anime_menu(&Target::from_anime(anime, data), data));
+    .on_right_press(wrap(Msg::Menu(anime.id)));
     if let Some(url) = format::page_url(data.settings.sync_service, anime.id) {
         area = area.on_middle_press(Message::OpenUrl(url));
     }

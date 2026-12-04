@@ -70,6 +70,9 @@ impl State {
     pub fn update(&mut self, msg: Msg, app: &AppHandle, _data: &Data) -> Task<Message> {
         match msg {
             Msg::Scan => {
+                if self.scanning {
+                    return Task::none();
+                }
                 self.scanning = true;
                 future(
                     app,
@@ -100,9 +103,14 @@ impl State {
         } else {
             "Scan folders"
         };
+        let can_scan = !folders.is_empty() && !self.scanning;
         let scan = button(
             row![
-                icons::colored(Icon::Refresh, 16.0, |t| t.accent_text),
+                if can_scan {
+                    icons::colored(Icon::Refresh, 16.0, |t| t.accent_text)
+                } else {
+                    icons::icon_disabled(Icon::Refresh, 16.0)
+                },
                 text(label)
             ]
             .spacing(6)
@@ -110,7 +118,7 @@ impl State {
         )
         .padding([5, 14])
         .style(theme::primary)
-        .on_press_maybe((!folders.is_empty() && !self.scanning).then_some(wrap(Msg::Scan)));
+        .on_press_maybe(can_scan.then_some(wrap(Msg::Scan)));
         let mut page = column![widgets::header("Library", vec![scan.into()])].spacing(14);
 
         if folders.is_empty() {

@@ -17,14 +17,16 @@ use super::icons::{self, Icon};
 use super::theme;
 use super::{Message, Posters};
 
+pub const FONT: Font = Font::with_name("Segoe UI");
+
 pub const BOLD: Font = Font {
     weight: iced::font::Weight::Semibold,
-    ..Font::DEFAULT
+    ..FONT
 };
 
 pub const HEAVY: Font = Font {
     weight: iced::font::Weight::Bold,
-    ..Font::DEFAULT
+    ..FONT
 };
 
 pub const MONO: Font = Font::MONOSPACE;
@@ -272,19 +274,31 @@ pub fn badge_styled<'a>(
 
 // --- Buttons -------------------------------------------------------------------
 
-fn labelled<'a>(icon: Option<Icon>, label: &str, size: f32) -> Element<'a, Message> {
+fn labelled<'a>(
+    icon: Option<Icon>,
+    label: &str,
+    size: f32,
+    disabled: bool,
+) -> Element<'a, Message> {
     match icon {
-        Some(i) => row![icons::icon(i, size), text(label.to_owned())]
-            .spacing(6)
-            .align_y(Alignment::Center)
-            .into(),
+        Some(i) => {
+            let glyph = if disabled {
+                icons::icon_disabled(i, size)
+            } else {
+                icons::icon(i, size)
+            };
+            row![glyph, text(label.to_owned())]
+                .spacing(6)
+                .align_y(Alignment::Center)
+                .into()
+        }
         None => text(label.to_owned()).into(),
     }
 }
 
 /// The default bordered button.
 pub fn btn<'a>(label: &str, on_press: Option<Message>) -> button::Button<'a, Message> {
-    button(labelled(None, label, 16.0))
+    button(labelled(None, label, 16.0, on_press.is_none()))
         .padding([5, 12])
         .style(theme::secondary)
         .on_press_maybe(on_press)
@@ -295,28 +309,28 @@ pub fn btn_icon<'a>(
     label: &str,
     on_press: Option<Message>,
 ) -> button::Button<'a, Message> {
-    button(labelled(Some(icon), label, 15.0))
+    button(labelled(Some(icon), label, 15.0, on_press.is_none()))
         .padding([5, 12])
         .style(theme::secondary)
         .on_press_maybe(on_press)
 }
 
 pub fn primary<'a>(label: &str, on_press: Option<Message>) -> button::Button<'a, Message> {
-    button(labelled(None, label, 16.0))
+    button(labelled(None, label, 16.0, on_press.is_none()))
         .padding([5, 14])
         .style(theme::primary)
         .on_press_maybe(on_press)
 }
 
 pub fn ghost<'a>(label: &str, on_press: Option<Message>) -> button::Button<'a, Message> {
-    button(labelled(None, label, 16.0))
+    button(labelled(None, label, 16.0, on_press.is_none()))
         .padding([5, 10])
         .style(theme::ghost)
         .on_press_maybe(on_press)
 }
 
 pub fn danger<'a>(label: &str, on_press: Option<Message>) -> button::Button<'a, Message> {
-    button(labelled(None, label, 16.0))
+    button(labelled(None, label, 16.0, on_press.is_none()))
         .padding([5, 12])
         .style(theme::danger_button)
         .on_press_maybe(on_press)
@@ -331,7 +345,12 @@ pub fn link<'a>(label: &str, on_press: Message) -> button::Button<'a, Message> {
 
 /// A square icon-only button with a tooltip.
 pub fn icon_button<'a>(icon: Icon, tip: &str, on_press: Option<Message>) -> Element<'a, Message> {
-    let button = button(icons::icon(icon, 16.0))
+    let glyph = if on_press.is_none() {
+        icons::icon_disabled(icon, 16.0)
+    } else {
+        icons::icon(icon, 16.0)
+    };
+    let button = button(glyph)
         .padding(6)
         .style(theme::ghost)
         .on_press_maybe(on_press);
@@ -377,7 +396,7 @@ pub fn tabs<'a, T: Copy + PartialEq + 'a>(
 ) -> Element<'a, Message> {
     let buttons = options.into_iter().map(|(value, label, count)| {
         let active = value == selected;
-        let mut content = row![text(label).font(if active { BOLD } else { Font::DEFAULT })]
+        let mut content = row![text(label).font(if active { BOLD } else { FONT })]
             .spacing(6)
             .align_y(Alignment::Center);
         if let Some(count) = count {
@@ -450,13 +469,24 @@ pub fn toggle<'a>(
     checked: bool,
     on_toggle: Option<Box<dyn Fn(bool) -> Message + 'a>>,
 ) -> Element<'a, Message> {
+    let disabled = on_toggle.is_none();
     let mut switch = toggler(checked).size(18).style(theme::switch);
     if let Some(f) = on_toggle {
         switch = switch.on_toggle(f);
     }
-    let mut words = column![text(label.to_owned())].spacing(2);
+    let title = if disabled {
+        text(label.to_owned()).style(theme::faint)
+    } else {
+        text(label.to_owned())
+    };
+    let mut words = column![title].spacing(2);
     if let Some(d) = description {
-        words = words.push(small(d.to_owned()));
+        let desc = if disabled {
+            text(d.to_owned()).size(12).style(theme::faint)
+        } else {
+            small(d.to_owned())
+        };
+        words = words.push(desc);
     }
     row![switch, words.width(Length::Fill)]
         .spacing(10)

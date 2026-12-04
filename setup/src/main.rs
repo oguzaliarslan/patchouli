@@ -41,9 +41,10 @@ const LEAF: &[u8] = include_bytes!("../leaf.png");
 const WIDTH: f32 = 560.0;
 const HEIGHT: f32 = 400.0;
 
+const FONT: Font = Font::with_name("Segoe UI");
 const BOLD: Font = Font {
     weight: iced::font::Weight::Semibold,
-    ..Font::DEFAULT
+    ..FONT
 };
 
 // --- Install -------------------------------------------------------------------
@@ -254,6 +255,7 @@ struct Setup {
     action: &'static str,
     note: Option<(String, bool)>,
     updating: bool,
+    downgrade: bool,
     started: Instant,
     now: Instant,
     leaf: image::Handle,
@@ -283,6 +285,7 @@ impl Setup {
             action: "Install",
             note: None,
             updating: false,
+            downgrade: false,
             started: Instant::now(),
             now: Instant::now(),
             leaf: image::Handle::from_bytes(LEAF),
@@ -321,7 +324,7 @@ impl Setup {
                     ));
                 }
                 std::cmp::Ordering::Less => {
-                    setup.action = "Install anyway";
+                    setup.downgrade = true;
                     setup.note = Some((
                         format!(
                             "A newer version ({}) is already installed. Setup won't replace it with an older one.",
@@ -342,7 +345,7 @@ impl Setup {
     }
 
     fn close(&self) -> Task<Message> {
-        self.window.map_or_else(iced::exit, window::close)
+        iced::exit()
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
@@ -356,7 +359,8 @@ impl Setup {
                     .window
                     .map_or_else(Task::none, |id| window::minimize(id, true));
             }
-            Message::Close => return self.close(),
+            Message::Close if !self.installing => return self.close(),
+            Message::Close => {}
             Message::Escape if !self.installing => return self.close(),
             Message::Escape => {}
             Message::Back => self.screen = Screen::Welcome,
@@ -389,6 +393,13 @@ impl Setup {
             }
             Message::Install => {
                 if self.installing {
+                    return Task::none();
+                }
+                if self.downgrade {
+                    self.fail(
+                        "A newer version is already installed. Uninstall it first if you want an older version."
+                            .into(),
+                    );
                     return Task::none();
                 }
                 let dir = self.dir.trim().to_owned();
@@ -449,6 +460,7 @@ impl Setup {
     fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
             window::frames().map(Message::Frame),
+            window::close_requests().map(|_| Message::Close),
             iced::system::theme_changes().map(Message::Mode),
             keyboard::listen().filter_map(|event| match event {
                 keyboard::Event::KeyPressed {
@@ -568,7 +580,7 @@ impl Setup {
 
     fn card(&self) -> Element<'_, Message> {
         let c = self.colors();
-        let compact = self.options && self.screen == Screen::Welcome;
+        let compact = self.options && !self.downgrade && self.screen == Screen::Welcome;
         let logo_size = if compact { 32.0 } else { 64.0 };
         let logo = image(self.leaf.clone())
             .width(logo_size)
@@ -591,37 +603,41 @@ impl Setup {
                             .align_x(Alignment::Center),
                     );
                 }
-                col = col.push(primary(c, self.action, Message::Install)).push(
-                    button(text(if self.options { "Hide options" } else { "Options" }).size(12))
-                        .style(move |_, _| button::Style {
-                            text_color: c.text_soft,
-                            ..button::Style::default()
-                        })
-                        .on_press(Message::ToggleOptions),
-                );
-                if self.options {
-                    col = col.push(
-                        column![
-                            text("Install folder").size(12).color(c.text_soft),
-                            row![
-                                text_input("", &self.dir)
-                                    .size(12)
-                                    .padding([6, 8])
-                                    .on_input(Message::Dir)
-                                    .style(move |_, status| field(c, status)),
-                                secondary(c, "Browse", Message::Browse).padding([4, 10]),
+                if self.downgrade {
+                    col = col.push(secondary(c, "Close", Message::Close));
+                } else {
+                    col = col.push(primary(c, self.action, Message::Install)).push(
+                        button(text(if self.options { "Hide options" } else { "Options" }).size(12))
+                            .style(move |_, _| button::Style {
+                                text_color: c.text_soft,
+                                ..button::Style::default()
+                            })
+                            .on_press(Message::ToggleOptions),
+                    );
+                    if self.options {
+                        col = col.push(
+                            column![
+                                text("Install folder").size(12).color(c.text_soft),
+                                row![
+                                    text_input("", &self.dir)
+                                        .size(12)
+                                        .padding([6, 8])
+                                        .on_input(Message::Dir)
+                                        .style(move |_, status| field(c, status)),
+                                    secondary(c, "Browse", Message::Browse).padding([4, 10]),
+                                ]
+                                .spacing(6)
+                                .align_y(Alignment::Center),
+                                checkbox(self.desktop)
+                                    .label("Desktop shortcut")
+                                    .on_toggle(Message::Desktop)
+                                    .size(15)
+                                    .style(move |_, status| check(c, status)),
                             ]
                             .spacing(6)
-                            .align_y(Alignment::Center),
-                            checkbox(self.desktop)
-                                .label("Desktop shortcut")
-                                .on_toggle(Message::Desktop)
-                                .size(15)
-                                .style(move |_, status| check(c, status)),
-                        ]
-                        .spacing(6)
-                        .width(Length::Fill),
-                    );
+                            .width(Length::Fill),
+                        );
+                    }
                 }
                 col.into()
             }
@@ -843,9 +859,10 @@ fn main() -> iced::Result {
             decorations: false,
             position: window::Position::Centered,
             icon,
+            exit_on_close_request: false,
             ..window::Settings::default()
         })
-        .default_font(Font::with_name("Segoe UI"))
+        .default_font(FONT)
         .settings(iced::Settings {
             default_text_size: iced::Pixels(13.0),
             ..iced::Settings::default()

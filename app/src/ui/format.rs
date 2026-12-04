@@ -363,7 +363,7 @@ pub fn format_score(value: i32, format: Option<&str>) -> String {
             _ => ":)",
         }
         .into(),
-        _ => (value / 10).to_string(),
+        _ => ((value + 5) / 10).clamp(1, 10).to_string(),
     }
 }
 
@@ -371,7 +371,7 @@ pub fn format_score(value: i32, format: Option<&str>) -> String {
 pub fn nearest_option(options: &[ScoreOption], value: i32) -> Option<ScoreOption> {
     options
         .iter()
-        .min_by_key(|o| (o.value - value).abs())
+        .min_by_key(|o| ((o.value - value).abs(), std::cmp::Reverse(o.value)))
         .cloned()
 }
 
@@ -607,9 +607,13 @@ mod tests {
     #[test]
     fn scores() {
         assert_eq!(format_score(85, Some("POINT_10_DECIMAL")), "8.5");
-        assert_eq!(format_score(85, None), "8");
+        assert_eq!(format_score(84, None), "8");
+        assert_eq!(format_score(85, None), "9");
+        assert_eq!(format_score(87, None), "9");
+        assert_eq!(format_score(4, None), "1");
         assert_eq!(format_score(60, Some("POINT_3")), ":|");
         assert_eq!(score_options(Some("POINT_5")).len(), 6);
+        assert_eq!(nearest_option(&score_options(None), 85).unwrap().value, 90);
         assert_eq!(nearest_option(&score_options(None), 87).unwrap().value, 90);
     }
 

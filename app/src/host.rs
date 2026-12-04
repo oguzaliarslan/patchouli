@@ -7,7 +7,8 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use tokio::sync::mpsc;
 
@@ -15,7 +16,7 @@ use crate::AppState;
 
 pub const PRODUCT: &str = "Patchouli";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-/// Used for the data folder and keyring entries (Tauri's `identifier`).
+/// Legacy app identifier kept stable for the data folder and keyring entries.
 pub const IDENTIFIER: &str = "app.tracker.desktop";
 
 /// Something the UI should react to.
@@ -52,6 +53,22 @@ struct Inner {
 #[derive(Clone)]
 pub struct AppHandle(Arc<Inner>);
 
+#[derive(Clone)]
+pub struct WeakAppHandle(Weak<Inner>);
+
+impl WeakAppHandle {
+    pub fn upgrade(&self) -> Option<AppHandle> {
+        self.0.upgrade().map(AppHandle)
+    }
+}
+
+static RESTART_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// Returns whether a restart was requested, clearing the flag.
+pub fn take_restart_requested() -> bool {
+    RESTART_REQUESTED.swap(false, Ordering::AcqRel)
+}
+
 impl AppHandle {
     pub fn new() -> Self {
         let (events, receiver) = mpsc::unbounded_channel();
@@ -60,6 +77,10 @@ impl AppHandle {
             events,
             receiver: Mutex::new(Some(receiver)),
         }))
+    }
+
+    pub fn downgrade(&self) -> WeakAppHandle {
+        WeakAppHandle(Arc::downgrade(&self.0))
     }
 
     pub fn manage(&self, state: AppState) {
@@ -90,22 +111,29 @@ impl AppHandle {
             .take()
     }
 
-    /// Bundled resources (`resources/` next to the executable).
+    /// Bundled resources (`resources/` next to the executable, or the
+    /// executable's folder itself when bundled files are installed directly
+    /// into `$INSTDIR`).
     pub fn resource_dir(&self) -> Option<PathBuf> {
         let exe = std::env::current_exe().ok()?;
-        let dir = exe.parent()?.join("resources");
-        dir.is_dir().then_some(dir)
+        let parent = exe.parent()?;
+        let nested = parent.join("resources");
+        if nested.is_dir() {
+            return Some(nested);
+        }
+        if parent.join(crate::resources::RELATIONS).is_file()
+            || parent.join("players.anisthesia").is_file()
+        {
+            return Some(parent.to_path_buf());
+        }
+        None
     }
 
-    /// Restarts the app: starts a new instance and exits this one.
-    pub fn restart(&self) -> ! {
-        // Give up the instance port first, so the new copy doesn't hand over to this one.
-        crate::instance::release();
-        if let Ok(exe) = std::env::current_exe() {
-            let args: Vec<String> = std::env::args().skip(1).collect();
-            let _ = std::process::Command::new(exe).args(args).spawn();
-        }
-        std::process::exit(0);
+    /// Requests a clean restart: exits the UI loop so the tray, database and
+    /// single-instance lock close before the new copy starts.
+    pub fn restart(&self) {
+        RESTART_REQUESTED.store(true, Ordering::Release);
+        self.emit(Event::Quit);
     }
 }
 
@@ -116,8 +144,12 @@ pub fn set_runtime(handle: tokio::runtime::Handle) {
     let _ = RUNTIME.set(handle);
 }
 
-fn runtime() -> &'static tokio::runtime::Handle {
-    RUNTIME.get().expect("runtime isn't set")
+fn runtime() -> tokio::runtime::Handle {
+    RUNTIME
+        .get()
+        .cloned()
+        .or_else(|| tokio::runtime::Handle::try_current().ok())
+        .expect("runtime isn't set")
 }
 
 pub fn spawn<F>(future: F) -> tokio::task::JoinHandle<F::Output>

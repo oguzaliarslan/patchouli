@@ -1,13 +1,16 @@
 //! Right-click menus at the mouse position, with one level of submenus.
 
 use iced::widget::{Space, button, column, container, mouse_area, pin, row, stack, text};
-use iced::{Alignment, Element, Length, Point};
+use iced::{Alignment, Element, Length, Point, Size};
 
 use super::icons::{self, Icon};
 use super::{Message, theme, widgets};
 
 const WIDTH: f32 = 230.0;
 const ITEM_HEIGHT: f32 = 30.0;
+const MARGIN: f32 = 8.0;
+/// Top/bottom padding (4 px each) plus 1 px borders.
+const MENU_CHROME: f32 = 10.0;
 
 #[derive(Debug, Clone)]
 pub enum MenuEntry {
@@ -114,7 +117,7 @@ impl State {
         }
     }
 
-    pub fn view(&self) -> Element<'_, Message> {
+    pub fn view(&self, window: Size) -> Element<'_, Message> {
         let close = mouse_area(
             container(Space::new())
                 .width(Length::Fill)
@@ -123,19 +126,39 @@ impl State {
         .on_press(Message::Menu(Msg::Close))
         .on_right_press(Message::Menu(Msg::Close));
 
+        let main_height = menu_height(&self.items);
+        let max_x = (window.width - WIDTH - MARGIN).max(MARGIN);
+        let max_y = (window.height - main_height - MARGIN).max(MARGIN);
+        let main_pos = Point::new(
+            self.position.x.clamp(MARGIN, max_x),
+            self.position.y.clamp(MARGIN, max_y),
+        );
+
         let main = list(&self.items, Some(self.open), true);
-        let mut layers = stack![close, pin(main).position(self.position)];
+        let mut layers = stack![close, pin(main).position(main_pos)];
 
         if let Some(index) = self.open
             && let Some(MenuEntry::Item { items, .. }) = self.items.get(index)
             && !items.is_empty()
         {
             let offset: f32 = self.items[..index].iter().map(MenuEntry::height).sum();
-            let position = Point::new(self.position.x + WIDTH - 4.0, self.position.y + offset);
-            layers = layers.push(pin(list(items, None, false)).position(position));
+            let sub_height = menu_height(items);
+            let right_x = main_pos.x + WIDTH - 4.0;
+            let sub_x = if right_x + WIDTH + MARGIN > window.width {
+                (main_pos.x - WIDTH + 4.0).max(MARGIN)
+            } else {
+                right_x
+            };
+            let sub_max_y = (window.height - sub_height - MARGIN).max(MARGIN);
+            let sub_y = (main_pos.y + offset).clamp(MARGIN, sub_max_y);
+            layers = layers.push(pin(list(items, None, false)).position(Point::new(sub_x, sub_y)));
         }
         layers.into()
     }
+}
+
+fn menu_height(items: &[MenuEntry]) -> f32 {
+    items.iter().map(MenuEntry::height).sum::<f32>() + MENU_CHROME
 }
 
 fn list(items: &[MenuEntry], open: Option<Option<usize>>, top: bool) -> Element<'_, Message> {
@@ -152,9 +175,14 @@ fn list(items: &[MenuEntry], open: Option<Option<usize>>, top: bool) -> Element<
                 danger,
                 items: children,
             } => {
+                let disabled = action.is_none();
                 let mut content = row![
                     container(if *checked {
-                        Element::from(icons::icon(Icon::Check, 14.0))
+                        Element::from(if disabled {
+                            icons::icon_disabled(Icon::Check, 14.0)
+                        } else {
+                            icons::icon(Icon::Check, 14.0)
+                        })
                     } else {
                         Space::new().width(14).into()
                     })
@@ -163,7 +191,11 @@ fn list(items: &[MenuEntry], open: Option<Option<usize>>, top: bool) -> Element<
                 ]
                 .align_y(Alignment::Center);
                 if !children.is_empty() {
-                    content = content.push(icons::icon(Icon::ChevronRight, 14.0));
+                    content = content.push(if disabled {
+                        icons::icon_disabled(Icon::ChevronRight, 14.0)
+                    } else {
+                        icons::icon(Icon::ChevronRight, 14.0)
+                    });
                 }
                 let selected = open.flatten() == Some(index) && !children.is_empty();
                 let on_press = match action {

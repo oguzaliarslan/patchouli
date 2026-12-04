@@ -63,12 +63,18 @@ async fn download(url: &str, path: &Path) -> Result<Vec<u8>, String> {
         return Err("image too large".into());
     }
     // Written beside the target and renamed, so a half-written file is never served.
-    let dir = path.parent().ok_or("no folder")?;
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
-    std::io::Write::write_all(&mut file, &bytes).map_err(|e| e.to_string())?;
-    file.persist(path).map_err(|e| e.to_string())?;
-    Ok(bytes.to_vec())
+    let data = bytes.to_vec();
+    let path = path.to_path_buf();
+    crate::host::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        let dir = path.parent().ok_or("no folder")?;
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+        std::io::Write::write_all(&mut file, &data).map_err(|e| e.to_string())?;
+        file.persist(&path).map_err(|e| e.to_string())?;
+        Ok(data)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// A poster's bytes: from disk, or downloaded and saved first. `None` if it
@@ -160,17 +166,21 @@ pub async fn local_data_get(state: &AppState) -> CommandResult<LocalData> {
 /// Deletes the cached posters; they're downloaded again when shown.
 pub async fn posters_clear(state: &AppState) -> CommandResult<usize> {
     let dir = images_dir(&state.data_dir);
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return Ok(0);
-    };
-    let mut removed = 0;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_file() && std::fs::remove_file(&path).is_ok() {
-            removed += 1;
+    crate::host::spawn_blocking(move || {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            return 0;
+        };
+        let mut removed = 0;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() && std::fs::remove_file(&path).is_ok() {
+                removed += 1;
+            }
         }
-    }
-    Ok(removed)
+        removed
+    })
+    .await
+    .map_err(|e| crate::error::CommandError::new(e.to_string()))
 }
 
 #[cfg(test)]

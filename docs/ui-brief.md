@@ -130,4 +130,4 @@ What was deliberately left out, because it is decoration that hurts a dense ever
 | Decorative sparklines and badges such as "Top 8%" or "+3 this wk" in stat tiles | Invented metrics with no source |
 | A badge on every row ("AIRING", "DISK") | Badge overload; badges are used only where they change a decision |
 | Rainbow stacked bars without labels | Unreadable; breakdowns use labelled single-colour bars |
-| Web fonts from Google Fonts | Needs the network and the app's content policy blocks it; system fonts are used |
+| Web fonts from Google Fonts | Needs the network and extra bundling; system fonts are used |

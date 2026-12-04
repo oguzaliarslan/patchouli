@@ -76,9 +76,11 @@ pub async fn read(source: Source, settings: &Settings) -> Option<Progress> {
             parse_vlc(&response.json().await.ok()?)
         }
         Source::Mpv => {
-            let name = settings.position_mpv_ipc.clone();
-            let task = crate::host::spawn_blocking(move || read_mpv(&name));
-            tokio::time::timeout(TIMEOUT, task).await.ok()?.ok()?
+            let name = settings.position_mpv_ipc.trim();
+            if name.is_empty() {
+                return None;
+            }
+            tokio::time::timeout(TIMEOUT, read_mpv(name)).await.ok()?
         }
     }
 }
@@ -125,67 +127,125 @@ const MPV_REQUEST: &str = concat!(
     "\n",
 );
 
-/// Reads replies to [`MPV_REQUEST`], skipping events, until all three came.
-fn parse_mpv(lines: impl Iterator<Item = String>) -> Option<Progress> {
-    let (mut position, mut duration, mut paused) = (None, None, None);
-    for line in lines {
-        let Ok(reply) = serde_json::from_str::<Value>(&line) else {
-            continue;
+#[derive(Default)]
+struct MpvParser {
+    position: Option<f64>,
+    duration: Option<f64>,
+    paused: Option<bool>,
+}
+
+enum ParseStep {
+    Continue,
+    Done(Option<Progress>),
+}
+
+impl MpvParser {
+    /// Feeds one JSON IPC line from mpv, skipping events until all three
+    /// requested properties arrive or one reports unavailable.
+    fn feed(&mut self, line: &str) -> ParseStep {
+        let Ok(reply) = serde_json::from_str::<Value>(line) else {
+            return ParseStep::Continue;
         };
         match reply["request_id"].as_i64() {
-            Some(1) => position = Some(reply["data"].as_f64()?),
-            Some(2) => duration = Some(reply["data"].as_f64()?),
-            Some(3) => paused = Some(reply["data"].as_bool()?),
-            _ => continue,
+            Some(1) => match reply["data"].as_f64() {
+                Some(v) => self.position = Some(v),
+                None => return ParseStep::Done(None),
+            },
+            Some(2) => match reply["data"].as_f64() {
+                Some(v) => self.duration = Some(v),
+                None => return ParseStep::Done(None),
+            },
+            Some(3) => match reply["data"].as_bool() {
+                Some(v) => self.paused = Some(v),
+                None => return ParseStep::Done(None),
+            },
+            _ => return ParseStep::Continue,
         }
-        if let (Some(position), Some(duration), Some(paused)) = (position, duration, paused) {
-            return (duration > 0.0).then_some(Progress {
+        if let (Some(position), Some(duration), Some(paused)) =
+            (self.position, self.duration, self.paused)
+        {
+            ParseStep::Done((duration > 0.0).then_some(Progress {
                 position_secs: position,
                 duration_secs: duration,
                 playing: !paused,
-            });
+            }))
+        } else {
+            ParseStep::Continue
+        }
+    }
+}
+
+/// Reads replies to [`MPV_REQUEST`], skipping events, until all three came.
+#[cfg(test)]
+fn parse_mpv(lines: impl Iterator<Item = String>) -> Option<Progress> {
+    let mut parser = MpvParser::default();
+    for line in lines {
+        if let ParseStep::Done(progress) = parser.feed(&line) {
+            return progress;
         }
     }
     None
 }
 
-fn read_mpv(name: &str) -> Option<Progress> {
-    use std::io::{BufRead, BufReader, Write};
+#[cfg(any(windows, unix))]
+async fn exchange_mpv<S>(mut stream: S) -> Option<Progress>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+    stream.write_all(MPV_REQUEST.as_bytes()).await.ok()?;
+    stream.flush().await.ok()?;
+    let mut lines = BufReader::new(stream).lines();
+    let mut parser = MpvParser::default();
+    for _ in 0..50 {
+        let line = lines.next_line().await.ok()??;
+        if let ParseStep::Done(progress) = parser.feed(&line) {
+            return progress;
+        }
+    }
+    None
+}
+
+/// Talks to mpv's IPC pipe/socket asynchronously so a timed-out read cancels
+/// cleanly instead of leaking a blocking-pool thread.
+async fn read_mpv(name: &str) -> Option<Progress> {
     #[cfg(windows)]
-    let mut stream = {
+    {
+        use tokio::net::windows::named_pipe::ClientOptions;
+
+        const ERROR_PIPE_BUSY: i32 = 231;
         let path = if name.starts_with(r"\\") {
             name.to_owned()
         } else {
             format!(r"\\.\pipe\{name}")
         };
-        std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(path)
-            .ok()?
-    };
+        let client = loop {
+            match ClientOptions::new().open(&path) {
+                Ok(client) => break client,
+                Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                Err(_) => return None,
+            }
+        };
+        exchange_mpv(client).await
+    }
     #[cfg(unix)]
-    let mut stream = {
+    {
         let path = if name.starts_with('/') {
             name.to_owned()
         } else {
             format!("/tmp/{name}")
         };
-        let stream = std::os::unix::net::UnixStream::connect(path).ok()?;
-        stream.set_read_timeout(Some(TIMEOUT)).ok()?;
-        stream
-    };
+        let stream = tokio::net::UnixStream::connect(path).await.ok()?;
+        exchange_mpv(stream).await
+    }
     #[cfg(not(any(windows, unix)))]
     {
         let _ = name;
-        return None;
+        None
     }
-
-    stream.write_all(MPV_REQUEST.as_bytes()).ok()?;
-    stream.flush().ok()?;
-    let reader = BufReader::new(stream);
-    parse_mpv(reader.lines().map_while(Result::ok).take(50))
 }
 
 #[cfg(test)]

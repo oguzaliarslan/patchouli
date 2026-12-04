@@ -20,6 +20,8 @@ use crate::ui::{
 
 const MIN_WIDTH: f32 = 48.0;
 const ROW_HEIGHT: f32 = 34.0;
+const HEAD_SCROLL_ID: &str = "torrents-head-scroll";
+const BODY_SCROLL_ID: &str = "torrents-body-scroll";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -87,12 +89,12 @@ pub struct Sort {
 pub enum Msg {
     Query(String),
     Check,
-    Checked(Result<Feed, CommandError>),
+    Checked(u64, Result<Feed, CommandError>),
     ShowHidden(bool),
     Select(String, bool),
-    SelectedSet(Option<Feed>),
+    SelectedSet(u64, Option<Feed>),
     Download(Vec<String>),
-    Downloaded(Result<DownloadResult, CommandError>),
+    Downloaded(u64, Result<DownloadResult, CommandError>),
     Header(ColumnId),
     HeaderMenu,
     ToggleColumn(ColumnId),
@@ -104,10 +106,22 @@ pub enum Msg {
     DragMove(f32),
     DragEnd,
     ResetWidth(ColumnId),
+    ResizerHover(ColumnId),
+    ResizerLeave(ColumnId),
+    BodyScrolled(scrollable::Viewport),
+    HeadScrolled(scrollable::Viewport),
 }
 
 fn wrap(msg: Msg) -> Message {
     Message::Page(super::Msg::Torrents(msg))
+}
+
+#[derive(Clone, Copy)]
+struct Drag {
+    column: ColumnId,
+    start_x: f32,
+    start_width: f32,
+    moved: bool,
 }
 
 #[derive(Default)]
@@ -115,11 +129,16 @@ pub struct State {
     query: String,
     show_hidden: bool,
     checking: bool,
+    check_id: u64,
     downloading: bool,
-    /// The column being resized, the pointer's x and its width when the drag began.
-    drag: Option<(ColumnId, f32, f32)>,
+    download_id: u64,
+    select_id: u64,
+    /// Active column divider resize drag.
+    drag: Option<Drag>,
     /// Widths while dragging, saved when it ends.
     live_widths: Option<HashMap<ColumnId, f32>>,
+    hovered_resizer: Option<ColumnId>,
+    scroll_x: f32,
 }
 
 /// `1.4 GiB` from bytes.
@@ -237,7 +256,10 @@ impl State {
         Task::none()
     }
 
-    pub fn changed(&mut self, _what: Changed, _app: &AppHandle, _data: &Data) -> Task<Message> {
+    pub fn changed(&mut self, what: Changed, _app: &AppHandle, _data: &Data) -> Task<Message> {
+        if matches!(what, Changed::Torrents) {
+            self.select_id = self.select_id.wrapping_add(1);
+        }
         Task::none()
     }
 
@@ -246,6 +268,13 @@ impl State {
     /// Whether a column divider is being dragged (the app then follows the mouse).
     pub fn dragging(&self) -> bool {
         self.drag.is_some()
+    }
+
+    /// Cancels any active column resize drag when leaving the Torrents page.
+    pub fn on_leave(&mut self) {
+        self.drag = None;
+        self.live_widths = None;
+        self.hovered_resizer = None;
     }
 
     fn widths(&self, data: &Data) -> HashMap<ColumnId, f32> {
@@ -299,7 +328,13 @@ impl State {
         match msg {
             Msg::Query(query) => self.query = query,
             Msg::Check => {
+                if self.checking {
+                    return Task::none();
+                }
                 self.checking = true;
+                self.check_id = self.check_id.wrapping_add(1);
+                self.select_id = self.select_id.wrapping_add(1);
+                let id = self.check_id;
                 let text = self.query.trim().to_owned();
                 return future(
                     app,
@@ -310,10 +345,13 @@ impl State {
                             crate::torrents::torrents_search(app.clone(), app.state(), text).await
                         }
                     },
-                    |r| wrap(Msg::Checked(r)),
+                    move |r| wrap(Msg::Checked(id, r)),
                 );
             }
-            Msg::Checked(result) => {
+            Msg::Checked(id, result) => {
+                if id != self.check_id {
+                    return Task::none();
+                }
                 self.checking = false;
                 return match result {
                     Ok(feed) => Task::done(Message::Torrents(Some(feed))),
@@ -322,6 +360,8 @@ impl State {
             }
             Msg::ShowHidden(on) => self.show_hidden = on,
             Msg::Select(link, selected) => {
+                self.select_id = self.select_id.wrapping_add(1);
+                let id = self.select_id;
                 let handle = app.clone();
                 return blocking(
                     app,
@@ -330,25 +370,33 @@ impl State {
                             handle, s, link, selected,
                         ))
                     },
-                    |r| wrap(Msg::SelectedSet(r.ok().flatten())),
+                    move |r| wrap(Msg::SelectedSet(id, r.ok().flatten())),
                 );
             }
-            Msg::SelectedSet(feed) => {
-                if feed.is_some() {
+            Msg::SelectedSet(id, feed) => {
+                if id == self.select_id && feed.is_some() {
                     return Task::done(Message::Torrents(feed));
                 }
             }
             Msg::Download(links) => {
+                if self.downloading {
+                    return Task::none();
+                }
                 self.downloading = true;
+                self.download_id = self.download_id.wrapping_add(1);
+                let id = self.download_id;
                 return future(
                     app,
                     move |app| async move {
                         crate::torrents::torrents_download(app.clone(), app.state(), links).await
                     },
-                    |r| wrap(Msg::Downloaded(r)),
+                    move |r| wrap(Msg::Downloaded(id, r)),
                 );
             }
-            Msg::Downloaded(result) => {
+            Msg::Downloaded(id, result) => {
+                if id != self.download_id {
+                    return Task::none();
+                }
                 self.downloading = false;
                 return match result {
                     Ok(result) => {
@@ -419,12 +467,16 @@ impl State {
             }
             Msg::FeedOrder => return Task::done(save_pref("ui.torrents.sort", None::<Sort>)),
             Msg::ResetWidths => {
+                self.drag = None;
+                self.live_widths = None;
                 return Task::done(save_pref(
                     "ui.torrents.widths",
                     HashMap::<ColumnId, f32>::new(),
                 ));
             }
             Msg::ResetWidth(id) => {
+                self.drag = None;
+                self.live_widths = None;
                 let mut widths = saved_widths(data);
                 widths.remove(&id);
                 return Task::done(save_pref("ui.torrents.widths", widths));
@@ -465,21 +517,63 @@ impl State {
             Msg::DragStart(id) => {
                 let widths = saved_widths(data);
                 if let Some(column) = COLUMNS.iter().find(|c| c.id == id) {
-                    self.drag = Some((id, widgets::cursor().x, self.width_of(column, &widths)));
+                    self.drag = Some(Drag {
+                        column: id,
+                        start_x: widgets::cursor().x,
+                        start_width: self.width_of(column, &widths),
+                        moved: false,
+                    });
                     self.live_widths = Some(widths);
                 }
             }
             Msg::DragMove(x) => {
-                if let (Some((id, start_x, start_width)), Some(widths)) =
-                    (self.drag, &mut self.live_widths)
+                if let (Some(drag), Some(widths)) = (&mut self.drag, &mut self.live_widths)
+                    && (x - drag.start_x).abs() >= 1.0
                 {
-                    widths.insert(id, (start_width + x - start_x).round().max(MIN_WIDTH));
+                    drag.moved = true;
+                    widths.insert(
+                        drag.column,
+                        (drag.start_width + x - drag.start_x).round().max(MIN_WIDTH),
+                    );
                 }
             }
             Msg::DragEnd => {
-                self.drag = None;
-                if let Some(widths) = self.live_widths.take() {
+                let moved = self.drag.take().is_some_and(|d| d.moved);
+                let widths = self.live_widths.take();
+                if moved && let Some(widths) = widths {
                     return Task::done(save_pref("ui.torrents.widths", widths));
+                }
+            }
+            Msg::ResizerHover(id) => self.hovered_resizer = Some(id),
+            Msg::ResizerLeave(id) => {
+                if self.hovered_resizer == Some(id) {
+                    self.hovered_resizer = None;
+                }
+            }
+            Msg::BodyScrolled(viewport) => {
+                let x = viewport.absolute_offset().x;
+                if (x - self.scroll_x).abs() > 0.5 {
+                    self.scroll_x = x;
+                    return iced::widget::operation::scroll_to(
+                        HEAD_SCROLL_ID,
+                        scrollable::AbsoluteOffset {
+                            x: Some(x),
+                            y: None,
+                        },
+                    );
+                }
+            }
+            Msg::HeadScrolled(viewport) => {
+                let x = viewport.absolute_offset().x;
+                if (x - self.scroll_x).abs() > 0.5 {
+                    self.scroll_x = x;
+                    return iced::widget::operation::scroll_to(
+                        BODY_SCROLL_ID,
+                        scrollable::AbsoluteOffset {
+                            x: Some(x),
+                            y: None,
+                        },
+                    );
                 }
             }
         }
@@ -493,7 +587,12 @@ impl State {
             .iter()
             .filter(|i| i.state == ItemState::Selected)
             .count();
-        let hidden = feed.map_or(0, |f| f.items.len()) - items.len();
+        let hidden = feed.map_or(0, |f| {
+            f.items
+                .iter()
+                .filter(|i| i.state == ItemState::DiscardedHidden)
+                .count()
+        });
 
         let download = widgets::btn(
             &if self.downloading {
@@ -523,7 +622,7 @@ impl State {
         ]
         .spacing(8)
         .align_y(Alignment::Center);
-        if hidden > 0 {
+        if hidden > 0 || self.show_hidden {
             toolbar = toolbar.push(widgets::check(
                 &format!("Show {hidden} hidden"),
                 self.show_hidden,
@@ -582,27 +681,61 @@ impl State {
             .width(Length::Fill)
             .style(theme::tab(active.is_some_and(|s| s.column == column.id)))
             .on_press(wrap(Msg::Header(column.id)));
+            let dragging = self.drag.is_some_and(|d| d.column == column.id);
+            let hovered = self.hovered_resizer == Some(column.id);
+            let active_resizer = dragging || hovered;
             let resizer = mouse_area(
                 container(
-                    container(Space::new().width(1).height(16))
-                        .style(theme::fill(iced::Color::TRANSPARENT)),
+                    container(
+                        Space::new()
+                            .width(if active_resizer { 2 } else { 1 })
+                            .height(if active_resizer { 20 } else { 16 }),
+                    )
+                    .style(move |theme: &iced::Theme| {
+                        let t = theme::tokens(theme);
+                        let color = if dragging {
+                            t.accent
+                        } else if hovered {
+                            t.border_strong
+                        } else {
+                            t.border
+                        };
+                        container::Style {
+                            background: Some(color.into()),
+                            border: iced::border::rounded(1),
+                            ..Default::default()
+                        }
+                    }),
                 )
                 .width(6)
                 .height(32)
-                .center_y(32)
-                .style(|theme: &iced::Theme| container::Style {
-                    background: Some(theme::tokens(theme).border.into()),
-                    ..Default::default()
-                }),
+                .center_x(6)
+                .center_y(32),
             )
             .interaction(iced::mouse::Interaction::ResizingHorizontally)
+            .on_enter(wrap(Msg::ResizerHover(column.id)))
+            .on_exit(wrap(Msg::ResizerLeave(column.id)))
             .on_press(wrap(Msg::DragStart(column.id)))
             .on_double_click(wrap(Msg::ResetWidth(column.id)));
             head = head.push(row![sort_button, resizer].width(width));
         }
+        let total_width: f32 = columns.iter().map(|(_, w)| w).sum::<f32>() + 20.0;
+        let table_width = total_width.max(600.0);
         let head = widgets::tip_over(
-            mouse_area(container(head).style(theme::row_header))
-                .on_right_press(wrap(Msg::HeaderMenu)),
+            mouse_area(
+                container(
+                    scrollable(container(head).width(Length::Fixed(table_width)))
+                        .id(HEAD_SCROLL_ID)
+                        .direction(scrollable::Direction::Horizontal(
+                            scrollable::Scrollbar::new().width(0).scroller_width(0),
+                        ))
+                        .width(Length::Fill)
+                        .on_scroll(|v| wrap(Msg::HeadScrolled(v))),
+                )
+                .width(Length::Fill)
+                .style(theme::row_header),
+            )
+            .on_right_press(wrap(Msg::HeaderMenu)),
             "Click to sort; right-click to choose columns",
         );
 
@@ -610,23 +743,23 @@ impl State {
         for item in items {
             body = body.push(self.row(item, &columns, data));
         }
-        let total_width: f32 = columns.iter().map(|(_, w)| w).sum::<f32>() + 20.0;
-        let table = column![
-            head,
-            widgets::divider(),
-            scrollable(body)
-                .height(Length::Fill)
-                .style(theme::scrollbar),
-        ]
-        .width(Length::Fixed(total_width.max(600.0)));
+        let body = scrollable(body.width(Length::Fixed(table_width)))
+            .id(BODY_SCROLL_ID)
+            .direction(scrollable::Direction::Both {
+                vertical: scrollable::Scrollbar::new(),
+                horizontal: scrollable::Scrollbar::new(),
+            })
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .on_scroll(|v| wrap(Msg::BodyScrolled(v)))
+            .style(theme::scrollbar);
         container(
-            scrollable(table)
-                .direction(scrollable::Direction::Horizontal(
-                    scrollable::Scrollbar::new(),
-                ))
-                .style(theme::scrollbar),
+            column![head, widgets::divider(), body]
+                .width(Length::Fill)
+                .height(Length::Fill),
         )
         .style(theme::panel)
+        .width(Length::Fill)
         .height(Length::Fill)
         .clip(true)
         .into()
@@ -737,11 +870,6 @@ impl State {
             }
             style
         });
-        let mut tip = item.title.clone();
-        if !item.description.is_empty() {
-            tip.push('\n');
-            tip.push_str(&item.description);
-        }
         mouse_area(column![styled, widgets::divider()])
             .on_double_click(wrap(Msg::Download(vec![item.link.clone()])))
             .on_right_press(wrap(Msg::Menu(item.link.clone())))

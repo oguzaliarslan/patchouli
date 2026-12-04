@@ -4,8 +4,8 @@ use iced::widget::{column, row, text};
 use iced::{Alignment, Element, Task};
 use patchouli_core::anime::Status as AiringStatus;
 
-use super::Changed;
 use super::home::{self, airing_text, suggestion_card};
+use super::{Changed, Target, anime_menu};
 use crate::discover::Suggestion;
 use crate::error::CommandError;
 use crate::host::AppHandle;
@@ -14,9 +14,10 @@ use crate::ui::{Data, Message, blocking, future, notify, theme, widgets};
 
 #[derive(Debug, Clone)]
 pub enum Msg {
-    Loaded(Result<Vec<Suggestion>, CommandError>),
+    Loaded(u64, Result<Vec<Suggestion>, CommandError>),
+    Retry,
     Refresh,
-    Refreshed(Result<usize, CommandError>),
+    Refreshed(u64, Result<usize, CommandError>),
     /// Suggestion card actions (shared with Home).
     Card(home::Msg),
 }
@@ -32,21 +33,28 @@ fn wrap_card(msg: home::Msg) -> Message {
 #[derive(Default)]
 pub struct State {
     sequels: Option<Vec<Suggestion>>,
+    error: Option<CommandError>,
+    load_id: u64,
+    refresh_id: u64,
     refreshing: bool,
 }
 
-fn load(app: &AppHandle) -> Task<Message> {
-    blocking(app, crate::discover::sequels_get, |r| wrap(Msg::Loaded(r)))
-}
-
 impl State {
+    fn load(&mut self, app: &AppHandle) -> Task<Message> {
+        self.load_id += 1;
+        let id = self.load_id;
+        blocking(app, crate::discover::sequels_get, move |r| {
+            wrap(Msg::Loaded(id, r))
+        })
+    }
+
     pub fn open(&mut self, app: &AppHandle, _data: &Data) -> Task<Message> {
-        load(app)
+        self.load(app)
     }
 
     pub fn changed(&mut self, what: Changed, app: &AppHandle, _data: &Data) -> Task<Message> {
         match what {
-            Changed::Discover | Changed::List => load(app),
+            Changed::Discover | Changed::List => self.load(app),
             _ => Task::none(),
         }
     }
@@ -66,24 +74,56 @@ impl State {
 
     pub fn update(&mut self, msg: Msg, app: &AppHandle, data: &Data) -> Task<Message> {
         match msg {
-            Msg::Loaded(result) => {
-                self.sequels = result.ok();
+            Msg::Loaded(id, result) => {
+                if id != self.load_id {
+                    return Task::none();
+                }
+                match result {
+                    Ok(sequels) => {
+                        self.sequels = Some(sequels);
+                        self.error = None;
+                    }
+                    Err(e) => self.error = Some(e),
+                }
                 Task::none()
             }
+            Msg::Retry => {
+                self.error = None;
+                self.load(app)
+            }
             Msg::Refresh => {
+                if self.refreshing {
+                    return Task::none();
+                }
                 self.refreshing = true;
-                future(app, crate::discover::discover_refresh, |r| {
-                    wrap(Msg::Refreshed(r))
+                self.refresh_id += 1;
+                let id = self.refresh_id;
+                future(app, crate::discover::discover_refresh, move |r| {
+                    wrap(Msg::Refreshed(id, r))
                 })
             }
-            Msg::Refreshed(result) => {
+            Msg::Refreshed(id, result) => {
+                if id != self.refresh_id {
+                    return Task::none();
+                }
                 self.refreshing = false;
                 let message = match result {
                     Ok(0) => "Nothing to check. Log in first.".to_owned(),
                     Ok(count) => format!("Checked {count} anime."),
                     Err(e) => e.message,
                 };
-                Task::batch([notify(message), load(app)])
+                Task::batch([notify(message), self.load(app)])
+            }
+            Msg::Card(home::Msg::Menu(anime_id)) => {
+                let Some(anime) = self
+                    .sequels
+                    .as_ref()
+                    .and_then(|list| list.iter().find(|s| s.anime.id == anime_id))
+                    .map(|s| &s.anime)
+                else {
+                    return Task::none();
+                };
+                Task::done(anime_menu(&Target::from_anime(anime, data), data))
             }
             Msg::Card(msg) => {
                 // Cards on this page act like Home's.
@@ -113,9 +153,21 @@ impl State {
             widgets::muted("Sequels of anime you've completed that aren't in your list.")
         ]
         .spacing(14);
+        if let Some(error) = &self.error {
+            page = page.push(
+                row![
+                    widgets::error_notice(&error.message),
+                    widgets::btn("Try again", Some(wrap(Msg::Retry))),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            );
+        }
         let sequels = self.visible(data);
         if self.sequels.is_none() {
-            page = page.push(widgets::empty("Loading…"));
+            if self.error.is_none() {
+                page = page.push(widgets::empty("Loading…"));
+            }
         } else if sequels.is_empty() {
             page = page.push(widgets::empty(
                 "No sequels missing. Your completed anime are checked in the background, which takes a while after you first log in.",

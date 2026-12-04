@@ -34,6 +34,7 @@ pub enum Msg {
     View(View),
     Offset(i32),
     Today,
+    Menu(i32),
 }
 
 fn wrap(msg: Msg) -> Message {
@@ -158,7 +159,7 @@ impl State {
         }
     }
 
-    pub fn update(&mut self, msg: Msg, _app: &AppHandle, _data: &Data) -> Task<Message> {
+    pub fn update(&mut self, msg: Msg, _app: &AppHandle, data: &Data) -> Task<Message> {
         match msg {
             Msg::Scope(scope) => Task::done(save_pref("ui.schedule.scope", scope)),
             Msg::View(view) => {
@@ -173,6 +174,10 @@ impl State {
                 self.offset = 0;
                 Task::none()
             }
+            Msg::Menu(anime_id) => match data.item(anime_id) {
+                Some(item) => Task::done(anime_menu(&Target::from_item(item, data), data)),
+                None => Task::none(),
+            },
         }
     }
 
@@ -324,15 +329,10 @@ fn status_badge<'a>(time: i64, now: i64) -> Element<'a, Message> {
     }
 }
 
-fn with_menu<'a>(
-    content: impl Into<Element<'a, Message>>,
-    item: &ListItem,
-    data: &Data,
-) -> Element<'a, Message> {
-    let id = item.entry.anime_id;
+fn with_menu<'a>(content: impl Into<Element<'a, Message>>, anime_id: i32) -> Element<'a, Message> {
     mouse_area(content)
-        .on_double_click(Message::OpenAnime(id, DialogTab::Details))
-        .on_right_press(anime_menu(&Target::from_item(item, data), data))
+        .on_double_click(Message::OpenAnime(anime_id, DialogTab::Details))
+        .on_right_press(wrap(Msg::Menu(anime_id)))
         .into()
 }
 
@@ -446,7 +446,7 @@ fn week_slot<'a>(slot: &Slot<'a>, data: &'a Data) -> Element<'a, Message> {
         }),
         &slot_tip(slot, &title),
     );
-    with_menu(tipped, item, data)
+    with_menu(tipped, item.entry.anime_id)
 }
 
 fn month_view<'a>(
@@ -492,13 +492,22 @@ fn month_view<'a>(
                     row![
                         text(format::format_clock(slot.time))
                             .size(11)
+                            .wrapping(text::Wrapping::None)
                             .style(theme::muted),
-                        text(title.clone())
-                            .size(11.5)
-                            .wrapping(text::Wrapping::None),
-                        text(slot.episode.to_string()).size(11).style(theme::muted),
+                        container(
+                            text(title.clone())
+                                .size(11.5)
+                                .wrapping(text::Wrapping::None)
+                        )
+                        .width(Length::Fill)
+                        .clip(true),
+                        text(slot.episode.to_string())
+                            .size(11)
+                            .wrapping(text::Wrapping::None)
+                            .style(theme::muted),
                     ]
-                    .spacing(4),
+                    .spacing(4)
+                    .align_y(Alignment::Center),
                 )
                 .padding([1, 4])
                 .width(Length::Fill)
@@ -509,8 +518,7 @@ fn month_view<'a>(
                 ));
                 list = list.push(with_menu(
                     widgets::tip_over(chip, &slot_tip(slot, &title)),
-                    slot.item,
-                    data,
+                    slot.item.entry.anime_id,
                 ));
             }
             container(list)
@@ -598,7 +606,10 @@ fn list_view<'a>(rows: &[Row<'a>], data: &'a Data) -> Element<'a, Message> {
             ]
             .spacing(12)
             .align_y(Alignment::Center);
-            list = list.push(with_menu(container(line).padding([6, 4]), item, data));
+            list = list.push(with_menu(
+                container(line).padding([6, 4]),
+                item.entry.anime_id,
+            ));
         }
         page = page.push(column![widgets::h2(label), list].spacing(8));
     }

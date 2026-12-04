@@ -1,8 +1,9 @@
 //! The anime list: status tabs, a sortable table or cards, multi-select and
 //! a quick inspector.
 
+use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use iced::widget::{
     Space, button, column, container, mouse_area, row, scrollable, text, text_editor,
@@ -21,7 +22,8 @@ use crate::ui::dialog::StatusChoice;
 use crate::ui::format::{self, LIST_STATUSES, list_status};
 use crate::ui::icons::Icon;
 use crate::ui::{
-    Data, DialogTab, MenuEntry, Message, blocking, confirm, notify, pref, save_pref, theme, widgets,
+    Data, DialogTab, MenuEntry, Message, blocking, confirm, notify, pref, save_pref, set, theme,
+    widgets,
 };
 
 const ROW_HEIGHT: f32 = 44.0;
@@ -135,6 +137,29 @@ fn wrap(msg: Msg) -> Message {
     Message::Page(super::Msg::List(msg))
 }
 
+struct CacheKey {
+    list_gen: u64,
+    list_ptr: usize,
+    list_len: usize,
+    tab: Tab,
+    filter: String,
+    kind: Option<AnimeType>,
+    primary: Sort,
+    secondary: Option<Sort>,
+    hide_nsfw: bool,
+    title_language: patchouli_core::TitleLanguage,
+    new_first: bool,
+    available_hash: u64,
+}
+
+#[derive(Default)]
+struct RowCache {
+    key: Option<CacheKey>,
+    indices: Vec<usize>,
+    visible_count: usize,
+    status_counts: [usize; 5],
+}
+
 pub struct State {
     filter: String,
     kind: Option<AnimeType>,
@@ -150,6 +175,10 @@ pub struct State {
     draft_base: Option<ListEntry>,
     notes: text_editor::Content,
     episodes: String,
+    /// Bumped whenever `data.list` reloads or the page opens.
+    list_gen: u64,
+    /// Cached filtered & sorted indices into `data.list`, plus tab counts.
+    cache: RefCell<RowCache>,
 }
 
 impl Default for State {
@@ -166,6 +195,8 @@ impl Default for State {
             draft_base: None,
             notes: text_editor::Content::new(),
             episodes: String::new(),
+            list_gen: 0,
+            cache: RefCell::new(RowCache::default()),
         }
     }
 }
@@ -214,49 +245,104 @@ fn compare_dates(a: &FuzzyDate, b: &FuzzyDate) -> Ordering {
     Ordering::Equal
 }
 
-fn visible(data: &Data) -> Vec<&ListItem> {
-    let hide = data.settings.app_hide_nsfw;
-    data.list
-        .iter()
-        .filter(|i| !(hide && format::is_nsfw(i.anime.as_ref())))
-        .collect()
+/// Order-independent fingerprint of `data.available` for cache invalidation.
+fn available_hash(available: &HashMap<i32, Vec<i32>>) -> u64 {
+    let mut hash = available.len() as u64;
+    for (&id, eps) in available {
+        let mut entry = (id as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        entry ^= (eps.len() as u64).rotate_left(17);
+        for &ep in eps {
+            entry = entry.wrapping_add((ep as u64).wrapping_mul(0x517c_c1b7_2722_0a95));
+        }
+        hash ^= entry;
+    }
+    hash
 }
 
 impl State {
-    /// The rows shown, filtered and sorted.
-    fn rows<'a>(&self, data: &'a Data) -> Vec<&'a ListItem> {
+    fn ensure_cache(&self, data: &Data) {
         let tab = tab(data);
+        let primary = sort(data);
+        let second = secondary(data);
+        let hide_nsfw = data.settings.app_hide_nsfw;
+        let title_language = data.settings.app_title_language;
+        let new_first =
+            data.settings.list_highlight_new_episodes && data.settings.list_new_episodes_first;
+        let avail_hash = if new_first {
+            available_hash(&data.available)
+        } else {
+            0
+        };
+        let list_ptr = data.list.as_ptr() as usize;
+        let list_len = data.list.len();
+
+        {
+            let cache = self.cache.borrow();
+            if let Some(k) = &cache.key
+                && k.list_gen == self.list_gen
+                && k.list_ptr == list_ptr
+                && k.list_len == list_len
+                && k.tab == tab
+                && k.filter == self.filter
+                && k.kind == self.kind
+                && k.primary == primary
+                && k.secondary == second
+                && k.hide_nsfw == hide_nsfw
+                && k.title_language == title_language
+                && k.new_first == new_first
+                && k.available_hash == avail_hash
+            {
+                return;
+            }
+        }
+
+        let mut visible_count = 0usize;
+        let mut status_counts = [0usize; 5];
         let needle = self.filter.trim().to_lowercase();
-        let mut rows: Vec<(&ListItem, String)> = visible(data)
-            .into_iter()
-            .filter(|i| match tab {
+        let mut rows: Vec<(usize, &ListItem, String)> = Vec::new();
+        for (idx, item) in data.list.iter().enumerate() {
+            if hide_nsfw && format::is_nsfw(item.anime.as_ref()) {
+                continue;
+            }
+            visible_count += 1;
+            let st = list_status(&item.entry);
+            if let Some(pos) = LIST_STATUSES.iter().position(|&s| s == st) {
+                status_counts[pos] += 1;
+            }
+            let tab_ok = match tab {
                 Tab::All => true,
-                Tab::Status(s) => list_status(&i.entry) == s,
-            })
-            .filter(|i| self.kind.is_none() || i.anime.as_ref().map(|a| a.r#type) == self.kind)
-            .filter(|i| {
-                if needle.is_empty() {
-                    return true;
+                Tab::Status(s) => st == s,
+            };
+            if !tab_ok {
+                continue;
+            }
+            if self.kind.is_some() && item.anime.as_ref().map(|a| a.r#type) != self.kind {
+                continue;
+            }
+            if !needle.is_empty() {
+                let mut matched = item
+                    .display_title
+                    .as_deref()
+                    .is_some_and(|t| t.to_lowercase().contains(&needle));
+                if !matched && let Some(a) = &item.anime {
+                    matched = a.titles.romaji.to_lowercase().contains(&needle)
+                        || a.titles.english.to_lowercase().contains(&needle)
+                        || a.titles.japanese.to_lowercase().contains(&needle)
+                        || a.titles
+                            .synonyms
+                            .iter()
+                            .any(|s| s.to_lowercase().contains(&needle));
                 }
-                let mut haystack: Vec<&str> = Vec::new();
-                if let Some(title) = &i.display_title {
-                    haystack.push(title);
+                if !matched {
+                    continue;
                 }
-                if let Some(a) = &i.anime {
-                    haystack.extend([
-                        a.titles.romaji.as_str(),
-                        &a.titles.english,
-                        &a.titles.japanese,
-                    ]);
-                    haystack.extend(a.titles.synonyms.iter().map(String::as_str));
-                }
-                haystack.iter().any(|s| s.to_lowercase().contains(&needle))
-            })
-            .map(|i| (i, data.title(i).to_lowercase()))
-            .collect();
+            }
+            rows.push((idx, item, data.title(item).to_lowercase()));
+        }
+
         let sorts: Vec<Sort> = [
-            Some(sort(data)),
-            secondary(data),
+            Some(primary),
+            second,
             Some(Sort {
                 column: Column::Title,
                 descending: false,
@@ -265,40 +351,40 @@ impl State {
         .into_iter()
         .flatten()
         .collect();
-        let new_first =
-            data.settings.list_highlight_new_episodes && data.settings.list_new_episodes_first;
         let has_new = |i: &ListItem| format::availability(i, &data.available).next.is_some();
-        let compare =
-            |a: &(&ListItem, String), b: &(&ListItem, String), column: Column| -> Ordering {
-                let (x, y) = (a.0, b.0);
-                match column {
-                    Column::Title => a.1.cmp(&b.1),
-                    Column::Progress => format::progress_ratio(x)
-                        .partial_cmp(&format::progress_ratio(y))
-                        .unwrap_or(Ordering::Equal)
-                        .then(x.entry.watched_episodes.cmp(&y.entry.watched_episodes)),
-                    Column::Score => x.entry.score.cmp(&y.entry.score),
-                    Column::Type => format::type_label(
-                        x.anime.as_ref().map_or(AnimeType::Unknown, |a| a.r#type),
-                    )
-                    .cmp(format::type_label(
-                        y.anime.as_ref().map_or(AnimeType::Unknown, |a| a.r#type),
-                    )),
-                    Column::Season => compare_dates(
-                        &x.anime.as_ref().map(|a| a.date_started).unwrap_or_default(),
-                        &y.anime.as_ref().map(|a| a.date_started).unwrap_or_default(),
-                    ),
-                    Column::Started => compare_dates(&x.entry.date_started, &y.entry.date_started),
-                    Column::Completed => {
-                        compare_dates(&x.entry.date_completed, &y.entry.date_completed)
-                    }
-                    Column::Updated => x.entry.last_updated.cmp(&y.entry.last_updated),
+        let compare = |a: &(usize, &ListItem, String),
+                       b: &(usize, &ListItem, String),
+                       column: Column|
+         -> Ordering {
+            let (x, y) = (a.1, b.1);
+            match column {
+                Column::Title => a.2.cmp(&b.2),
+                Column::Progress => format::progress_ratio(x)
+                    .partial_cmp(&format::progress_ratio(y))
+                    .unwrap_or(Ordering::Equal)
+                    .then(x.entry.watched_episodes.cmp(&y.entry.watched_episodes)),
+                Column::Score => x.entry.score.cmp(&y.entry.score),
+                Column::Type => {
+                    format::type_label(x.anime.as_ref().map_or(AnimeType::Unknown, |a| a.r#type))
+                        .cmp(format::type_label(
+                            y.anime.as_ref().map_or(AnimeType::Unknown, |a| a.r#type),
+                        ))
                 }
-            };
+                Column::Season => compare_dates(
+                    &x.anime.as_ref().map(|a| a.date_started).unwrap_or_default(),
+                    &y.anime.as_ref().map(|a| a.date_started).unwrap_or_default(),
+                ),
+                Column::Started => compare_dates(&x.entry.date_started, &y.entry.date_started),
+                Column::Completed => {
+                    compare_dates(&x.entry.date_completed, &y.entry.date_completed)
+                }
+                Column::Updated => x.entry.last_updated.cmp(&y.entry.last_updated),
+            }
+        };
         rows.sort_by(|a, b| {
             // Taiga v1's "display highlighted anime on top".
             if new_first {
-                let first = has_new(b.0).cmp(&has_new(a.0));
+                let first = has_new(b.1).cmp(&has_new(a.1));
                 if first != Ordering::Equal {
                     return first;
                 }
@@ -315,7 +401,41 @@ impl State {
             }
             Ordering::Equal
         });
-        rows.into_iter().map(|(i, _)| i).collect()
+
+        let mut cache = self.cache.borrow_mut();
+        cache.indices = rows.into_iter().map(|(idx, _, _)| idx).collect();
+        cache.visible_count = visible_count;
+        cache.status_counts = status_counts;
+        cache.key = Some(CacheKey {
+            list_gen: self.list_gen,
+            list_ptr,
+            list_len,
+            tab,
+            filter: self.filter.clone(),
+            kind: self.kind,
+            primary,
+            secondary: second,
+            hide_nsfw,
+            title_language,
+            new_first,
+            available_hash: avail_hash,
+        });
+    }
+
+    /// The rows shown, filtered and sorted (served from cache when inputs are unchanged).
+    fn rows<'a>(&self, data: &'a Data) -> Vec<&'a ListItem> {
+        self.ensure_cache(data);
+        self.cache
+            .borrow()
+            .indices
+            .iter()
+            .filter_map(|&idx| data.list.get(idx))
+            .collect()
+    }
+
+    fn reset_scroll(&mut self) -> Task<Message> {
+        self.scroll = 0.0;
+        iced::widget::operation::snap_to(SCROLL_ID, scrollable::RelativeOffset::START)
     }
 
     /// The selection, without rows hidden by a filter or tab.
@@ -397,11 +517,15 @@ impl State {
     }
 
     pub fn open(&mut self, _app: &AppHandle, data: &Data) -> Task<Message> {
+        self.list_gen = self.list_gen.wrapping_add(1);
         self.sync_draft(data);
         Task::none()
     }
 
     pub fn changed(&mut self, what: Changed, _app: &AppHandle, data: &Data) -> Task<Message> {
+        if matches!(what, Changed::List) {
+            self.list_gen = self.list_gen.wrapping_add(1);
+        }
         if matches!(what, Changed::List | Changed::Settings) {
             self.sync_draft(data);
         }
@@ -441,10 +565,21 @@ impl State {
     pub fn key(&mut self, key: keyboard::Key, modifiers: keyboard::Modifiers) -> Task<Message> {
         use keyboard::key::Named;
         let action = match key.as_ref() {
-            keyboard::Key::Named(Named::ArrowDown) => Some(KeyAction::Move(1, modifiers.shift())),
-            keyboard::Key::Named(Named::ArrowUp) => Some(KeyAction::Move(-1, modifiers.shift())),
-            keyboard::Key::Named(Named::Enter) => Some(KeyAction::Open),
-            keyboard::Key::Character("a") if modifiers.command() => Some(KeyAction::SelectAll),
+            keyboard::Key::Named(Named::ArrowDown) if !modifiers.command() && !modifiers.alt() => {
+                Some(KeyAction::Move(1, modifiers.shift()))
+            }
+            keyboard::Key::Named(Named::ArrowUp) if !modifiers.command() && !modifiers.alt() => {
+                Some(KeyAction::Move(-1, modifiers.shift()))
+            }
+            keyboard::Key::Named(Named::Enter) if modifiers.is_empty() => Some(KeyAction::Open),
+            keyboard::Key::Character(c)
+                if c.eq_ignore_ascii_case("a")
+                    && modifiers.command()
+                    && !modifiers.alt()
+                    && !modifiers.shift() =>
+            {
+                Some(KeyAction::SelectAll)
+            }
             _ => None,
         };
         match action {
@@ -454,26 +589,30 @@ impl State {
     }
 
     pub fn update(&mut self, msg: Msg, app: &AppHandle, data: &Data) -> Task<Message> {
-        let rows = self.rows(data);
         match msg {
-            Msg::Tab(tab) => {
-                self.scroll = 0.0;
-                Task::batch([
-                    Task::done(save_pref("ui.list.status", tab)),
-                    iced::widget::operation::snap_to(SCROLL_ID, scrollable::RelativeOffset::START),
-                ])
-            }
-            Msg::View(view) => Task::done(save_pref("ui.list.view", view)),
+            Msg::Tab(tab) => Task::batch([
+                Task::done(save_pref("ui.list.status", tab)),
+                self.reset_scroll(),
+            ]),
+            Msg::View(view) => Task::batch([
+                Task::done(save_pref("ui.list.view", view)),
+                self.reset_scroll(),
+            ]),
             Msg::Inspector => Task::done(save_pref("ui.list.inspector", !inspector(data))),
             Msg::Filter(filter) => {
                 self.filter = filter;
-                Task::none()
+                self.sync_draft(data);
+                self.reset_scroll()
             }
             Msg::Type(TypeChoice(kind)) => {
                 self.kind = kind;
-                Task::none()
+                self.sync_draft(data);
+                self.reset_scroll()
             }
-            Msg::SortBy(SortChoice(sort)) => Task::done(save_pref("ui.list.sort", sort)),
+            Msg::SortBy(SortChoice(sort)) => Task::batch([
+                Task::done(save_pref("ui.list.sort", sort)),
+                self.reset_scroll(),
+            ]),
             Msg::Header(column) => {
                 let primary = sort(data);
                 let second = secondary(data);
@@ -492,7 +631,10 @@ impl State {
                             descending: false,
                         },
                     };
-                    return Task::done(save_pref("ui.list.sort2", Some(next)));
+                    return Task::batch([
+                        Task::done(save_pref("ui.list.sort2", Some(next))),
+                        self.reset_scroll(),
+                    ]);
                 }
                 let next = if column == primary.column {
                     Sort {
@@ -505,19 +647,28 @@ impl State {
                         descending: matches!(column, Column::Score | Column::Updated),
                     }
                 };
-                let mut tasks = vec![Task::done(save_pref("ui.list.sort", next))];
-                if second.is_some_and(|s| s.column == column) {
-                    tasks.push(Task::done(save_pref("ui.list.sort2", None::<Sort>)));
-                }
-                Task::batch(tasks)
+                let clear_second = second.is_some_and(|s| s.column == column);
+                let primary_val = serde_json::to_value(next).unwrap_or_default();
+                let save = set(move |s| {
+                    s.extra.insert("ui.list.sort".into(), primary_val.clone());
+                    if clear_second {
+                        s.extra
+                            .insert("ui.list.sort2".into(), serde_json::Value::Null);
+                    }
+                });
+                Task::batch([Task::done(save), self.reset_scroll()])
             }
-            Msg::ClearSecondary => Task::done(save_pref("ui.list.sort2", None::<Sort>)),
+            Msg::ClearSecondary => Task::batch([
+                Task::done(save_pref("ui.list.sort2", None::<Sort>)),
+                self.reset_scroll(),
+            ]),
             Msg::Scrolled(viewport) => {
                 self.scroll = viewport.absolute_offset().y;
                 self.viewport_height = viewport.bounds().height;
                 Task::none()
             }
             Msg::Click(id) => {
+                let rows = self.rows(data);
                 let m = widgets::modifiers();
                 self.select(id, &rows, m.command(), m.shift());
                 self.sync_draft(data);
@@ -532,6 +683,7 @@ impl State {
                 if m.command() || m.shift() {
                     return Task::none();
                 }
+                let rows = self.rows(data);
                 match rows.iter().find(|r| r.entry.anime_id == id) {
                     Some(item) => {
                         Task::done(list_action(true, &Target::from_item(item, data), data))
@@ -539,11 +691,17 @@ impl State {
                     None => Task::none(),
                 }
             }
-            Msg::MiddleClick(id) => match rows.iter().find(|r| r.entry.anime_id == id) {
-                Some(item) => Task::done(list_action(false, &Target::from_item(item, data), data)),
-                None => Task::none(),
-            },
+            Msg::MiddleClick(id) => {
+                let rows = self.rows(data);
+                match rows.iter().find(|r| r.entry.anime_id == id) {
+                    Some(item) => {
+                        Task::done(list_action(false, &Target::from_item(item, data), data))
+                    }
+                    None => Task::none(),
+                }
+            }
             Msg::RightClick(id) => {
+                let rows = self.rows(data);
                 let selected = self.selected(&rows);
                 if selected.len() > 1 && selected.contains(&id) {
                     let targets: Vec<Target> = rows
@@ -565,8 +723,12 @@ impl State {
                 self.anchor = None;
                 Task::none()
             }
-            Msg::KeyAction(action) => self.on_key(action, &rows, data),
+            Msg::KeyAction(action) => {
+                let rows = self.rows(data);
+                self.on_key(action, &rows, data)
+            }
             Msg::Step(id, delta) => {
+                let rows = self.rows(data);
                 let Some(item) = rows.iter().find(|r| r.entry.anime_id == id) else {
                     return Task::none();
                 };
@@ -640,6 +802,7 @@ impl State {
                 )
             }
             Msg::DraftStatus(StatusChoice(status)) => {
+                let rows = self.rows(data);
                 let total = self.total(&rows);
                 if let Some(draft) = self.draft_with_notes() {
                     let notes = draft.notes.clone();
@@ -651,32 +814,55 @@ impl State {
                 Task::none()
             }
             Msg::DraftStep(delta) => {
+                let rows = self.rows(data);
                 let item = self.inspected(&rows);
+                let total = item
+                    .and_then(|i| i.anime.as_ref())
+                    .map_or(0, |a| a.episode_count);
                 if let Some(draft) = self.draft_with_notes() {
-                    let episode = (draft.watched_episodes + delta).max(0);
-                    let mut next = format::with_episode_watched(
-                        item.and_then(|i| i.anime.as_ref()),
-                        Some(&draft),
-                        draft.anime_id,
-                        episode,
-                    );
-                    next.notes = draft.notes;
+                    let episode = draft.watched_episodes + delta;
+                    if episode < 0 || (total > 0 && episode > total) {
+                        return Task::none();
+                    }
+                    let next = if delta > 0 {
+                        let mut updated = format::with_episode_watched(
+                            item.and_then(|i| i.anime.as_ref()),
+                            Some(&draft),
+                            draft.anime_id,
+                            episode,
+                        );
+                        updated.notes = draft.notes;
+                        updated
+                    } else {
+                        let mut updated = draft;
+                        updated.watched_episodes = episode;
+                        updated
+                    };
                     self.episodes = next.watched_episodes.to_string();
                     self.draft = Some(next);
                 }
                 Task::none()
             }
             Msg::DraftEpisodes(value) => {
+                let rows = self.rows(data);
                 let total = self.total(&rows);
                 let digits: String = value.chars().filter(char::is_ascii_digit).collect();
                 if let Some(draft) = &mut self.draft {
-                    let mut episodes = digits.parse::<i32>().unwrap_or(0);
+                    let mut episodes = if digits.is_empty() {
+                        0
+                    } else {
+                        digits.parse::<i32>().unwrap_or(i32::MAX)
+                    };
                     if total > 0 {
                         episodes = episodes.min(total);
                     }
                     draft.watched_episodes = episodes;
+                    self.episodes = if digits.is_empty() {
+                        String::new()
+                    } else {
+                        episodes.to_string()
+                    };
                 }
-                self.episodes = digits;
                 Task::none()
             }
             Msg::DraftScore(option) => {
@@ -779,22 +965,21 @@ impl State {
         }
         actions.push(view_switch(view));
 
-        let all = visible(data);
+        let rows = self.rows(data);
+        let (visible_count, status_counts) = {
+            let cache = self.cache.borrow();
+            (cache.visible_count, cache.status_counts)
+        };
         let tab = tab(data);
-        let mut tabs = vec![(Tab::All, "All".to_owned(), Some(all.len()))];
-        for status in LIST_STATUSES {
-            let count = all
-                .iter()
-                .filter(|i| list_status(&i.entry) == status)
-                .count();
+        let mut tabs = vec![(Tab::All, "All".to_owned(), Some(visible_count))];
+        for (i, status) in LIST_STATUSES.iter().copied().enumerate() {
             tabs.push((
                 Tab::Status(status),
                 format::status_label(status).to_owned(),
-                Some(count),
+                Some(status_counts[i]),
             ));
         }
 
-        let rows = self.rows(data);
         let selected = self.selected(&rows);
         let types: Vec<TypeChoice> = std::iter::once(TypeChoice(None))
             .chain(
@@ -840,7 +1025,11 @@ impl State {
                 .push(widgets::link("clear", wrap(Msg::ClearSelection)))
                 .push(widgets::small("·"));
         }
-        count = count.push(widgets::small(format!("{} of {}", rows.len(), all.len())));
+        count = count.push(widgets::small(format!(
+            "{} of {}",
+            rows.len(),
+            visible_count
+        )));
         if let Some(second) = secondary(data).filter(|_| view == View::Table) {
             let label = COLUMNS
                 .iter()
@@ -1197,6 +1386,7 @@ impl State {
                         .placeholder("Add a note…")
                         .height(80)
                         .padding(8)
+                        .style(theme::text_editor)
                         .on_action(|a| wrap(Msg::DraftNotes(a))),
                 ]
                 .spacing(4),
@@ -1260,10 +1450,13 @@ fn per_row(data: &Data) -> usize {
 
 /// The rows (with a margin) inside the visible part of a list.
 fn visible_range(scroll: f32, height: f32, row_height: f32, count: usize) -> (usize, usize) {
+    let height = height.max(200.0);
+    let max_scroll = (count as f32 * row_height - height).max(0.0);
+    let scroll = scroll.clamp(0.0, max_scroll);
     let first = ((scroll / row_height).floor() as usize)
         .saturating_sub(8)
         .min(count);
-    let last = (((scroll + height.max(200.0)) / row_height).ceil() as usize + 8).min(count);
+    let last = (((scroll + height) / row_height).ceil() as usize + 8).min(count);
     (first, last.max(first))
 }
 

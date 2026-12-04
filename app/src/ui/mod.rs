@@ -15,10 +15,10 @@ mod shelf;
 mod theme;
 mod widgets;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use iced::widget::{Space, button, column, container, image, mouse_area, opaque, row, stack, text};
 use iced::{
@@ -51,13 +51,19 @@ pub fn run(app: AppHandle) -> iced::Result {
     let visible = crate::window::show_on_start(app.state());
     let icon = crate::window::icon_rgba()
         .and_then(|(rgba, w, h)| window::icon::from_rgba(rgba, w, h).ok());
-    let settings = window::Settings {
-        size: Size::new(saved.width.max(800.0), saved.height.max(500.0)),
-        min_size: Some(Size::new(800.0, 500.0)),
-        position: match (saved.x, saved.y) {
-            (Some(x), Some(y)) => window::Position::Specific(Point::new(x, y)),
-            _ => window::Position::Centered,
+    let width = saved.width.max(800.0);
+    let height = saved.height.max(500.0);
+    let position = match (saved.x, saved.y) {
+        (Some(x), Some(y)) => match crate::window::clamp_position(x, y, width, height) {
+            Some((cx, cy)) => window::Position::Specific(Point::new(cx, cy)),
+            None => window::Position::Centered,
         },
+        _ => window::Position::Centered,
+    };
+    let settings = window::Settings {
+        size: Size::new(width, height),
+        min_size: Some(Size::new(800.0, 500.0)),
+        position,
         visible,
         maximized: saved.maximized,
         icon,
@@ -73,7 +79,7 @@ pub fn run(app: AppHandle) -> iced::Result {
     .theme(App::theme)
     .subscription(App::subscription)
     .window(settings)
-    .default_font(iced::Font::with_name("Segoe UI"))
+    .default_font(widgets::FONT)
     .settings(iced::Settings {
         default_text_size: iced::Pixels(13.5),
         ..iced::Settings::default()
@@ -126,12 +132,13 @@ pub enum Message {
     WindowOpened(window::Id),
     CloseRequested,
     WindowMoved(Point),
+    WindowMovedChecked(Point, bool),
     WindowResized(Size),
+    WindowResizedChecked(Size, bool),
     Minimized(Option<bool>),
-    Maximized(bool),
     SystemTheme(iced::theme::Mode),
     Tick,
-    Key(keyboard::Key, keyboard::Modifiers),
+    Key(keyboard::Key, keyboard::Modifiers, bool),
     Noop,
     /// Several messages, handled in order.
     Batch(Vec<Message>),
@@ -162,6 +169,7 @@ pub enum Message {
     OpenUrl(String),
     Copy(String, String),
     Poster(String, Option<image::Handle>),
+    ClearPosterCache,
 
     OpenAnime(i32, DialogTab),
     CloseDialog,
@@ -198,16 +206,94 @@ pub struct SyncUi {
     pub unauthorized: bool,
 }
 
+const POSTER_CACHE_LIMIT: usize = 250;
+const POSTER_MAX_RETRIES: u8 = 3;
+const POSTER_RETRY_COOLDOWN: Duration = Duration::from_secs(30);
+const POSTER_FAILED_LIMIT: usize = 500;
+
 /// Poster images that have been loaded.
 #[derive(Default)]
 pub struct Posters {
     loaded: HashMap<String, image::Handle>,
+    /// Most-recently-used order for bounded LRU eviction (oldest at front).
+    order: VecDeque<String>,
     requested: HashSet<String>,
+    /// Failed loads: `(attempts, last_failed_at)`.
+    failed: HashMap<String, (u8, Instant)>,
 }
 
 impl Posters {
     pub fn get(&self, url: &str) -> Option<image::Handle> {
         self.loaded.get(url).cloned()
+    }
+
+    fn insert(&mut self, url: String, handle: image::Handle) {
+        self.failed.remove(&url);
+        if self.loaded.contains_key(&url) {
+            self.order.retain(|u| u != &url);
+        }
+        self.loaded.insert(url.clone(), handle);
+        self.order.push_back(url);
+        while self.loaded.len() > POSTER_CACHE_LIMIT {
+            if let Some(oldest) = self.order.pop_front() {
+                self.loaded.remove(&oldest);
+                self.requested.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn mark_failed(&mut self, url: String) {
+        self.requested.remove(&url);
+        let now = Instant::now();
+        if self.failed.len() >= POSTER_FAILED_LIMIT && !self.failed.contains_key(&url) {
+            self.failed.retain(|_, &mut (attempts, last)| {
+                attempts >= POSTER_MAX_RETRIES || now.duration_since(last) < POSTER_RETRY_COOLDOWN
+            });
+            if self.failed.len() >= POSTER_FAILED_LIMIT {
+                self.failed.clear();
+            }
+        }
+        let entry = self.failed.entry(url).or_insert((0, now));
+        entry.0 = entry.0.saturating_add(1);
+        entry.1 = now;
+    }
+
+    fn can_request(&self, url: &str, now: Instant) -> bool {
+        if url.is_empty() || self.requested.contains(url) {
+            return false;
+        }
+        match self.failed.get(url) {
+            Some(&(attempts, last)) => {
+                attempts < POSTER_MAX_RETRIES && now.duration_since(last) >= POSTER_RETRY_COOLDOWN
+            }
+            None => true,
+        }
+    }
+
+    fn touch_visible(&mut self, visible: &[String]) {
+        if visible.is_empty() || self.order.is_empty() {
+            return;
+        }
+        let set: HashSet<&str> = visible.iter().map(String::as_str).collect();
+        let mut kept = Vec::new();
+        self.order.retain(|u| {
+            if set.contains(u.as_str()) {
+                kept.push(u.clone());
+                false
+            } else {
+                true
+            }
+        });
+        self.order.extend(kept);
+    }
+
+    fn clear(&mut self) {
+        self.loaded.clear();
+        self.order.clear();
+        self.requested.clear();
+        self.failed.clear();
     }
 }
 
@@ -290,8 +376,11 @@ pub struct App {
     app: AppHandle,
     window: Option<window::Id>,
     window_state: WindowState,
+    window_size: Size,
     hidden: bool,
     system_dark: bool,
+    settings_saving: bool,
+    settings_dirty: bool,
     pub data: Data,
     page: Page,
     pages: pages::Pages,
@@ -401,11 +490,18 @@ impl App {
         };
         let page = pages::Page::from_slug(settings.extra.get("ui.page").and_then(|v| v.as_str()))
             .unwrap_or(Page::Home);
+        let initial_size = Size::new(
+            window_state.width.max(800.0),
+            window_state.height.max(500.0),
+        );
         let mut this = Self {
             window: None,
             window_state,
+            window_size: initial_size,
             hidden: !crate::window::show_on_start(app.state()),
             system_dark: false,
+            settings_saving: false,
+            settings_dirty: false,
             data: Data {
                 settings,
                 accounts: crate::sync::accounts_get(app.state()),
@@ -420,7 +516,7 @@ impl App {
                 posters: Posters::default(),
                 now: format::now_secs(),
                 dark: false,
-                width: 900.0,
+                width: (initial_size.width - 224.0).max(300.0),
             },
             page,
             pages: pages::Pages::default(),
@@ -464,12 +560,15 @@ impl App {
                 Some((Message::Backend(event), Some(receiver)))
             })
         });
-        let window_events = iced::event::listen_with(|event, _status, _id| match event {
+        let ui_events = iced::event::listen_with(|event, status, _id| match event {
             iced::Event::Window(window::Event::Moved(point)) => Some(Message::WindowMoved(point)),
             iced::Event::Window(window::Event::Resized(size)) => Some(Message::WindowResized(size)),
+            iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => Some(
+                Message::Key(key, modifiers, status == iced::event::Status::Captured),
+            ),
             _ => None,
         });
-        let drag = if self.pages.dragging() {
+        let drag = if self.page == Page::Torrents && self.pages.dragging() {
             iced::event::listen_with(|event, _, _| match event {
                 iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
                     Some(Message::Page(pages::Msg::Torrents(
@@ -478,9 +577,10 @@ impl App {
                 }
                 iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
                     iced::mouse::Button::Left,
-                )) => Some(Message::Page(pages::Msg::Torrents(
-                    pages::torrents::Msg::DragEnd,
-                ))),
+                ))
+                | iced::Event::Window(window::Event::Unfocused) => Some(Message::Page(
+                    pages::Msg::Torrents(pages::torrents::Msg::DragEnd),
+                )),
                 _ => None,
             })
         } else {
@@ -503,16 +603,10 @@ impl App {
             drag,
             glide,
             events,
-            window_events,
+            ui_events,
             window::close_requests().map(|_| Message::CloseRequested),
             iced::system::theme_changes().map(Message::SystemTheme),
             iced::time::every(Duration::from_secs(30)).map(|_| Message::Tick),
-            keyboard::listen().filter_map(|event| match event {
-                keyboard::Event::KeyPressed { key, modifiers, .. } => {
-                    Some(Message::Key(key, modifiers))
-                }
-                _ => None,
-            }),
         ])
     }
 
@@ -540,11 +634,9 @@ impl App {
         let Some(id) = self.window else {
             return Task::none();
         };
-        Task::batch([
-            window::set_mode(id, window::Mode::Windowed),
-            window::minimize(id, false),
-            window::gain_focus(id),
-        ])
+        window::set_mode(id, window::Mode::Windowed)
+            .chain(window::minimize(id, false))
+            .chain(window::gain_focus(id))
     }
 
     fn hide_window(&mut self) -> Task<Message> {
@@ -556,19 +648,41 @@ impl App {
 
     fn quit(&mut self) -> Task<Message> {
         self.window_state.save(&self.app.state().data_dir);
+        self._tray = None;
         iced::exit()
     }
 
+    /// Persists `self.data.settings` asynchronously, at most one save in flight.
+    fn save_settings(&mut self) -> Task<Message> {
+        if self.settings_saving {
+            self.settings_dirty = true;
+            return Task::none();
+        }
+        self.settings_saving = true;
+        self.settings_dirty = false;
+        let settings = self.data.settings.clone();
+        blocking(
+            &self.app,
+            move |s| crate::settings_set(s, settings).map(|_| ()),
+            Message::SettingsSaved,
+        )
+    }
+
     fn navigate(&mut self, page: Page) -> Task<Message> {
+        let prev = self.page;
+        if prev != page {
+            self.pages.on_leave(prev);
+        }
         self.page = page;
         self.menu = None;
         // Remembered like the web UI's `page` preference.
-        let slug = page.slug().to_owned();
-        let _ = self.app.state().settings.update(|s| {
-            s.extra
-                .insert("ui.page".into(), serde_json::Value::String(slug.clone()));
-        });
+        self.data.settings.extra.insert(
+            "ui.page".into(),
+            serde_json::Value::String(page.slug().to_owned()),
+        );
+        let save = self.save_settings();
         Task::batch([
+            save,
             iced::widget::operation::snap_to(
                 widgets::PAGE_SCROLL,
                 iced::widget::scrollable::RelativeOffset::START,
@@ -586,9 +700,11 @@ impl App {
                 dialog.posters(&mut wanted);
             }
         }
+        self.data.posters.touch_visible(&wanted);
+        let now = Instant::now();
         let tasks: Vec<_> = wanted
             .into_iter()
-            .filter(|url| !url.is_empty() && !self.data.posters.requested.contains(url))
+            .filter(|url| self.data.posters.can_request(url, now))
             .collect::<HashSet<_>>()
             .into_iter()
             .map(|url| {
@@ -599,9 +715,57 @@ impl App {
         Task::batch(tasks)
     }
 
+    /// Whether handling `message` can change which posters are visible.
+    fn needs_posters(message: &Message) -> bool {
+        match message {
+            Message::Batch(messages) => messages.iter().any(Self::needs_posters),
+            Message::Backend(event) => matches!(
+                event,
+                Event::ShowWindow
+                    | Event::SettingsChanged(_)
+                    | Event::Sync(_)
+                    | Event::DiscoverChanged
+                    | Event::Tracking
+            ),
+            Message::WindowOpened(_)
+            | Message::WindowResized(_)
+            | Message::Navigate(_)
+            | Message::Settings(_)
+            | Message::SettingsLoaded(_)
+            | Message::List(_)
+            | Message::Tracking(_)
+            | Message::OpenAnime(_, _)
+            | Message::ListAction(_, _, _)
+            | Message::ClearPosterCache => true,
+            Message::Played(_, Err(_)) => true,
+            Message::Dialog(msg) => {
+                matches!(msg, dialog::Msg::Loaded(..) | dialog::Msg::Refreshed(..))
+            }
+            Message::Menu(menu::Msg::Select(inner)) => Self::needs_posters(inner),
+            Message::Palette(palette::Msg::Submit | palette::Msg::Run(_)) => true,
+            Message::Page(msg) => !matches!(
+                msg,
+                pages::Msg::Torrents(_)
+                    | pages::Msg::Settings(_)
+                    | pages::Msg::Taiga(_)
+                    | pages::Msg::Home(
+                        pages::home::Msg::Frame(_)
+                            | pages::home::Msg::Liked(_)
+                            | pages::home::Msg::Seasons(_)
+                    )
+            ),
+            _ => false,
+        }
+    }
+
     fn update(&mut self, message: Message) -> Task<Message> {
+        let check_posters = Self::needs_posters(&message);
         let task = self.handle(message);
-        Task::batch([task, self.request_posters()])
+        if check_posters {
+            Task::batch([task, self.request_posters()])
+        } else {
+            task
+        }
     }
 
     fn handle(&mut self, message: Message) -> Task<Message> {
@@ -629,28 +793,46 @@ impl App {
             }
             Message::WindowMoved(point) => {
                 if point.x > -10_000.0 && point.y > -10_000.0 {
+                    if let Some(id) = self.window {
+                        return window::is_maximized(id)
+                            .map(move |maximized| Message::WindowMovedChecked(point, maximized));
+                    }
+                    if !self.window_state.maximized {
+                        self.window_state.x = Some(point.x);
+                        self.window_state.y = Some(point.y);
+                    }
+                }
+                Task::none()
+            }
+            Message::WindowMovedChecked(point, maximized) => {
+                self.window_state.maximized = maximized;
+                if !maximized && point.x > -10_000.0 && point.y > -10_000.0 {
                     self.window_state.x = Some(point.x);
                     self.window_state.y = Some(point.y);
                 }
                 Task::none()
             }
             Message::WindowResized(size) => {
-                self.data.width = (size.width - 224.0).max(300.0);
+                if size.width > 0.0 && size.height > 0.0 {
+                    self.window_size = size;
+                    self.data.width = (size.width - 224.0).max(300.0);
+                }
                 self.menu = None;
                 let Some(id) = self.window else {
                     return Task::none();
                 };
-                if size.width > 0.0 && size.height > 0.0 {
+                Task::batch([
+                    window::is_minimized(id).map(Message::Minimized),
+                    window::is_maximized(id)
+                        .map(move |maximized| Message::WindowResizedChecked(size, maximized)),
+                ])
+            }
+            Message::WindowResizedChecked(size, maximized) => {
+                self.window_state.maximized = maximized;
+                if !maximized && size.width > 0.0 && size.height > 0.0 {
                     self.window_state.width = size.width;
                     self.window_state.height = size.height;
                 }
-                Task::batch([
-                    window::is_minimized(id).map(Message::Minimized),
-                    window::is_maximized(id).map(Message::Maximized),
-                ])
-            }
-            Message::Maximized(maximized) => {
-                self.window_state.maximized = maximized;
                 Task::none()
             }
             Message::Minimized(minimized) => {
@@ -669,7 +851,7 @@ impl App {
                 self.data.now = format::now_secs();
                 Task::none()
             }
-            Message::Key(key, modifiers) => self.on_key(key, modifiers),
+            Message::Key(key, modifiers, captured) => self.on_key(key, modifiers, captured),
 
             Message::Navigate(page) => self.navigate(page),
             Message::ToggleTheme => {
@@ -683,26 +865,36 @@ impl App {
                 }))
             }
             Message::Settings(Edit(edit)) => {
-                let mut settings = self.data.settings.clone();
-                edit(&mut settings);
-                self.data.settings = settings.clone();
+                edit(&mut self.data.settings);
                 self.data.dark = self.resolve_dark();
-                blocking(
-                    &self.app,
-                    move |s| crate::settings_set(s, settings).map(|_| ()),
-                    Message::SettingsSaved,
-                )
+                self.save_settings()
             }
-            Message::SettingsSaved(result) => match result {
-                Ok(()) => Task::none(),
-                Err(e) => {
-                    self.data.settings = self.app.state().settings.get();
-                    notify(e.message)
+            Message::SettingsSaved(result) => {
+                self.settings_saving = false;
+                match result {
+                    Ok(()) => {
+                        if self.settings_dirty {
+                            self.save_settings()
+                        } else {
+                            Task::none()
+                        }
+                    }
+                    Err(e) => {
+                        if self.settings_dirty {
+                            Task::batch([notify(e.message), self.save_settings()])
+                        } else {
+                            self.data.settings = self.app.state().settings.get();
+                            self.data.dark = self.resolve_dark();
+                            notify(e.message)
+                        }
+                    }
                 }
-            },
+            }
             Message::SettingsLoaded(settings) => {
-                self.data.settings = settings;
-                self.data.dark = self.resolve_dark();
+                if !self.settings_saving && !self.settings_dirty {
+                    self.data.settings = settings;
+                    self.data.dark = self.resolve_dark();
+                }
                 Task::none()
             }
             Message::Accounts(accounts) => {
@@ -821,9 +1013,14 @@ impl App {
                 Task::batch([iced::clipboard::write(value), notify(confirmation)])
             }
             Message::Poster(url, handle) => {
-                if let Some(handle) = handle {
-                    self.data.posters.loaded.insert(url, handle);
+                match handle {
+                    Some(handle) => self.data.posters.insert(url, handle),
+                    None => self.data.posters.mark_failed(url),
                 }
+                Task::none()
+            }
+            Message::ClearPosterCache => {
+                self.data.posters.clear();
                 Task::none()
             }
 
@@ -1010,12 +1207,14 @@ impl App {
             Event::ShowWindow => self.show_window(),
             Event::Quit => self.quit(),
             Event::SettingsChanged(keys) => {
-                let settings = self.app.state().settings.get();
-                if keys.iter().any(|k| k.starts_with("app.hotkeys.")) {
-                    crate::hotkeys::apply(&settings);
+                if !self.settings_saving && !self.settings_dirty {
+                    let settings = self.app.state().settings.get();
+                    self.data.settings = settings;
+                    self.data.dark = self.resolve_dark();
                 }
-                self.data.settings = settings;
-                self.data.dark = self.resolve_dark();
+                if keys.iter().any(|k| k.starts_with("app.hotkeys.")) {
+                    crate::hotkeys::apply(&self.data.settings);
+                }
                 let mut tasks = vec![self.pages.changed(
                     self.page,
                     pages::Changed::Settings,
@@ -1078,8 +1277,21 @@ impl App {
         }
     }
 
-    fn on_key(&mut self, key: keyboard::Key, modifiers: keyboard::Modifiers) -> Task<Message> {
+    fn on_key(
+        &mut self,
+        key: keyboard::Key,
+        modifiers: keyboard::Modifiers,
+        captured: bool,
+    ) -> Task<Message> {
         use keyboard::key::Named;
+        let overlay_open = self.menu.is_some() || self.palette.is_some() || self.dialog.is_some();
+
+        // When recording a shortcut on Settings with no overlay open, forward
+        // every key (including Escape and Ctrl+K) straight to the recorder.
+        if !overlay_open && self.pages.is_recording_hotkey(self.page) {
+            return self.pages.key(self.page, key, modifiers);
+        }
+
         match key.as_ref() {
             keyboard::Key::Character("k") if modifiers.command() && !modifiers.alt() => {
                 self.handle(Message::TogglePalette)
@@ -1094,16 +1306,19 @@ impl App {
                 }
                 Task::none()
             }
-            keyboard::Key::Named(Named::ArrowDown | Named::ArrowUp | Named::Enter)
-                if self.palette.is_some() =>
-            {
-                let msg = match key.as_ref() {
-                    keyboard::Key::Named(Named::ArrowDown) => palette::Msg::Down,
-                    keyboard::Key::Named(Named::ArrowUp) => palette::Msg::Up,
-                    _ => palette::Msg::Submit,
-                };
-                self.handle(Message::Palette(msg))
-            }
+            _ if self.palette.is_some() => match key.as_ref() {
+                keyboard::Key::Named(Named::ArrowDown) => {
+                    Task::done(Message::Palette(palette::Msg::Down))
+                }
+                keyboard::Key::Named(Named::ArrowUp) => {
+                    Task::done(Message::Palette(palette::Msg::Up))
+                }
+                keyboard::Key::Named(Named::Enter) if !captured => {
+                    Task::done(Message::Palette(palette::Msg::Submit))
+                }
+                _ => Task::none(),
+            },
+            _ if overlay_open || captured => Task::none(),
             _ => self.pages.key(self.page, key, modifiers),
         }
     }
@@ -1125,7 +1340,7 @@ impl App {
             layers = layers.push(modal(palette.view(&self.data), Message::TogglePalette));
         }
         if let Some(menu) = &self.menu {
-            layers = layers.push(menu.view());
+            layers = layers.push(menu.view(self.window_size));
         }
         if let Some((_, message)) = &self.toast {
             layers = layers.push(

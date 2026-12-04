@@ -43,6 +43,8 @@ try {
         Remove-Item Env:CARGO_PACKAGER_SIGN_PRIVATE_KEY, Env:CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
     }
     $started = [DateTime]::UtcNow
+    # Build once for x86_64-pc-windows-msvc; app/Cargo.toml intentionally omits
+    # before-packaging-command so cargo-packager packages this binary directly.
     & cargo build -p patchouli --release --target x86_64-pc-windows-msvc
     if ($LASTEXITCODE -ne 0) { throw "App build failed ($LASTEXITCODE)." }
     & cargo packager -p patchouli --release --target x86_64-pc-windows-msvc --formats ($bundleTypes -join ',')
@@ -54,7 +56,7 @@ try {
     $release = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc/release'
     $platforms = @{}
     foreach ($type in $bundleTypes) {
-        $pattern = if ($type -eq 'nsis') { "Patchouli_${version}_*-setup.exe" } else { "Patchouli_${version}_*.msi" }
+        $pattern = if ($type -eq 'nsis') { "patchouli_${version}_*-setup.exe" } else { "patchouli_${version}_*.msi" }
         $asset = Get-ChildItem -LiteralPath 'target/release/bundle' -Filter $pattern -File -Recurse |
             Where-Object { $_.LastWriteTimeUtc -ge $started } | Select-Object -First 1
         if (-not $asset) { throw "The build did not produce a fresh $type installer." }
@@ -62,17 +64,25 @@ try {
         if ($SignedUpdates) {
             $signature = Get-Item -LiteralPath "$($asset.FullName).sig"
             if ($signature.LastWriteTimeUtc -lt $started) { throw "The $type signature is stale." }
+            $sigText = (Get-Content -Raw -LiteralPath $signature.FullName).Trim()
+            $decodedSig = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($sigText))
+            # cargo-packager embeds `timestamp:<ts>\tfile:<filename>` in the minisign
+            # trusted comment, binding the signature to the artifact version.
+            if ($decodedSig -notmatch "(?m)^trusted comment:.*\sfile:$([regex]::Escape($asset.Name))(?:\s|$)") {
+                throw "The $type signature trusted comment does not bind $($asset.Name)."
+            }
             Copy-Item -LiteralPath $signature.FullName -Destination $output.FullName
             $platforms["windows-x86_64-$type"] = @{
                 url = "https://github.com/$Repository/releases/download/v$version/$($asset.Name)"
-                signature = (Get-Content -Raw -LiteralPath $signature.FullName).Trim()
+                signature = $sigText
             }
         }
     }
 
     # The custom setup window (setup/) embeds the NSIS installer built above and
     # runs it silently. The NSIS installer stays in the release for the updater.
-    $nsis = Get-ChildItem -LiteralPath $output.FullName -Filter "Patchouli_${version}_*-setup.exe" -File | Select-Object -First 1
+    $nsis = Get-ChildItem -LiteralPath $output.FullName -Filter "patchouli_${version}_*-setup.exe" -File | Select-Object -First 1
+    if (-not $nsis) { throw "The build did not copy an NSIS installer to $($output.FullName)." }
     $payloadBytes = (Get-Item -LiteralPath (Join-Path $release 'patchouli.exe')).Length +
         (Get-ChildItem -LiteralPath 'app/resources' -Recurse -File | Measure-Object -Property Length -Sum).Sum
     $env:PATCHOULI_NSIS_SETUP = $nsis.FullName

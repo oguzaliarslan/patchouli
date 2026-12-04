@@ -81,15 +81,18 @@ fn as_json(map: &EpisodeMap) -> HashMap<i32, Vec<i32>> {
 pub async fn rescan(app: &AppHandle) -> CommandResult<Arc<LibraryScan>> {
     let state = app.state();
     let _scanning = state.available.scanning.lock().await;
-    let settings = state.settings.get();
-    let recognizer = state.recognition.get(state)?;
-    let folders = settings.library_folders.clone();
-    let min_size = u64::from(settings.library_min_file_size_mb) * 1024 * 1024;
-    let search = Arc::clone(&recognizer);
-    let scan =
-        crate::host::spawn_blocking(move || scanner::scan_library(&folders, &search, min_size))
-            .await?;
-    let map = episode_map(&scan, &recognizer);
+    let handle = app.clone();
+    let (scan, map) = crate::host::spawn_blocking(move || -> CommandResult<_> {
+        let state = handle.state();
+        let settings = state.settings.get();
+        let recognizer = state.recognition.get(state)?;
+        let folders = settings.library_folders;
+        let min_size = u64::from(settings.library_min_file_size_mb) * 1024 * 1024;
+        let scan = scanner::scan_library(&folders, &recognizer, min_size);
+        let map = episode_map(&scan, &recognizer);
+        Ok((scan, map))
+    })
+    .await??;
     log::debug!(
         "Library: {} files, {} anime with episodes",
         scan.files_scanned,
@@ -101,13 +104,22 @@ pub async fn rescan(app: &AppHandle) -> CommandResult<Arc<LibraryScan>> {
         .scan
         .write()
         .unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&scan));
-    app.emit(Event::LibraryAvailable);
     *state
         .available
         .episodes
         .write()
         .unwrap_or_else(|e| e.into_inner()) = Arc::new(map);
+    app.emit(Event::LibraryAvailable);
     Ok(scan)
+}
+
+/// Stops watching library folders on exit.
+pub fn shutdown(state: &AppState) {
+    *state
+        .available
+        .watcher
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 /// Asks for a scan soon (after the debounce).

@@ -1,7 +1,7 @@
 use serde::Serialize;
 
-/// Error returned by commands. The frontend receives `{ code, message }`;
-/// `code` is set for errors it handles specially.
+/// Error returned by backend commands; `code` is set for errors the UI
+/// handles specially (such as `"unauthorized"` or `"replace-local-data"`).
 #[derive(Clone, Debug, Serialize)]
 pub struct CommandError {
     pub code: Option<&'static str>,
@@ -20,6 +20,16 @@ impl CommandError {
         Self {
             code: Some(code),
             message: message.into(),
+        }
+    }
+
+    /// Maps a sync error, tagging 401/unauthorized responses so the UI prompts
+    /// the user to log in again.
+    pub fn from_sync(e: patchouli_sync::Error) -> Self {
+        if e.is_unauthorized() {
+            Self::with_code("unauthorized", e.to_string())
+        } else {
+            Self::new(e.to_string())
         }
     }
 }
