@@ -61,17 +61,17 @@ fn aired(
 }
 
 fn notification_text(episodes: &[(String, i32)]) -> (String, String) {
-    match episodes {
-        [(title, episode)] => (format!("Episode {episode} of {title} aired"), String::new()),
-        _ => (
-            format!("{} new episodes aired", episodes.len()),
-            episodes
-                .iter()
-                .map(|(title, episode)| format!("{title} #{episode}"))
-                .collect::<Vec<_>>()
-                .join("\n"),
-        ),
-    }
+    let heading = if episodes.len() == 1 {
+        "New episode aired".to_owned()
+    } else {
+        format!("{} new episodes aired", episodes.len())
+    };
+    let body = episodes
+        .iter()
+        .map(|(title, episode)| format!("{title} #{episode}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    (heading, body)
 }
 
 fn load_notified(db: &patchouli_db::Connection) -> HashMap<i32, i32> {
@@ -259,7 +259,7 @@ mod tests {
     fn notification_texts() {
         assert_eq!(
             notification_text(&[("Frieren".into(), 7)]),
-            ("Episode 7 of Frieren aired".into(), String::new())
+            ("New episode aired".into(), "Frieren #7".into())
         );
         assert_eq!(
             notification_text(&[("Frieren".into(), 7), ("Dandadan".into(), 3)]),

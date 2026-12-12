@@ -31,7 +31,7 @@ pub enum Msg {
 }
 
 fn wrap(msg: Msg) -> Message {
-    Message::Page(super::Msg::Compare(msg))
+    Message::Page(super::Msg::Profile(super::profile::Msg::Compare(msg)))
 }
 
 pub struct State {
@@ -219,7 +219,12 @@ impl State {
             },
             (!busy).then_some(wrap(Msg::Compare)),
         );
-        let mut page = column![widgets::header("Compare lists", vec![action.into()])].spacing(14);
+        let mut page = column![
+            row![widgets::h2("Compare lists"), widgets::spacer(), action]
+                .spacing(10)
+                .align_y(Alignment::Center)
+        ]
+        .spacing(14);
         if let Some(error) = &self.error {
             if error.code == Some("other-not-logged-in") {
                 page = page.push(widgets::notice(
@@ -237,7 +242,7 @@ impl State {
             page = page.push(widgets::empty(
                 "Fetches your AniList and MyAnimeList lists and shows where they differ. You need to be logged in to both.",
             ));
-            return widgets::page(page);
+            return page.into();
         };
         let main = comparison.main_name;
         let other = comparison.other_name;
@@ -295,7 +300,7 @@ impl State {
             } else {
                 "None."
             }));
-            return widgets::page(page);
+            return page.into();
         }
         if let Some(bulk) = self.bulk(&rows, main, other) {
             page = page.push(bulk);
@@ -353,7 +358,7 @@ impl State {
         if rows.len() > SHOWN {
             page = page.push(widgets::small(format!("…and {} more.", rows.len() - SHOWN)));
         }
-        widgets::page(page)
+        page.into()
     }
 
     fn actions<'a>(

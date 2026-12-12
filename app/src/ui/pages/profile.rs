@@ -4,11 +4,9 @@
 use std::collections::{BTreeSet, HashMap};
 
 use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone};
-use iced::widget::{Space, button, column, container, image, row, text};
+use iced::widget::{Space, button, column, container, row, text};
 use iced::{Alignment, Color, Element, Length, Task};
 use patchouli_core::list::ListStatus;
-use patchouli_core::service::ServiceId;
-use reqwest::header;
 
 use super::Changed;
 use crate::error::CommandError;
@@ -16,7 +14,6 @@ use crate::host::AppHandle;
 use crate::library::HistoryView;
 use crate::posters::{FileCount, LocalData};
 use crate::stats::Stats;
-use crate::sync::AccountStatus;
 use crate::ui::format::{self, LIST_STATUSES};
 use crate::ui::{Data, DialogTab, Message, blocking, future, notify, theme, widgets};
 
@@ -27,13 +24,20 @@ const LEVELS: [i64; 3] = [30, 60, 120];
 const CELL: f32 = 11.0;
 const GAP: f32 = 3.0;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tab {
+    #[default]
+    Overview,
+    Compare,
+}
+
 #[derive(Debug, Clone)]
 pub enum Msg {
+    Tab(Tab),
+    Compare(super::compare::Msg),
     Stats(u64, Result<Stats, CommandError>),
     History(u64, Result<HistoryView, CommandError>),
     LocalData(u64, Result<LocalData, CommandError>),
-    Avatar(String, Option<image::Handle>),
-    Refreshed(Result<Vec<AccountStatus>, CommandError>),
     Retry,
     Year(YearChoice),
     ClearPosters,
@@ -55,14 +59,13 @@ impl std::fmt::Display for YearChoice {
 
 #[derive(Default)]
 pub struct State {
+    tab: Tab,
+    compare: super::compare::State,
     stats: Option<Result<Stats, CommandError>>,
     history: Option<Result<HistoryView, CommandError>>,
     local: Option<Result<LocalData, CommandError>>,
     load_id: u64,
-    avatar: Option<(String, image::Handle)>,
-    avatar_url: Option<String>,
     year: Option<i32>,
-    refreshed_service: Option<ServiceId>,
     clearing: bool,
 }
 
@@ -236,6 +239,10 @@ fn error_retry<'a>(message: &str) -> Element<'a, Message> {
 }
 
 impl State {
+    pub fn set_tab(&mut self, tab: Tab) {
+        self.tab = tab;
+    }
+
     fn load(&mut self, app: &AppHandle) -> Task<Message> {
         self.load_id += 1;
         let id = self.load_id;
@@ -255,98 +262,38 @@ impl State {
     }
 
     pub fn open(&mut self, app: &AppHandle, data: &Data) -> Task<Message> {
-        if data.connected().is_none() {
-            self.refreshed_service = None;
-        }
-        let mut tasks = vec![self.load(app), self.load_avatar(data)];
-        // Accounts saved before pictures were stored have none; fetch it once.
-        let service = data.settings.sync_service;
-        if data.connected().is_some()
-            && data.account().is_some_and(|a| a.avatar_url.is_none())
-            && self.refreshed_service != Some(service)
-        {
-            self.refreshed_service = Some(service);
-            tasks.push(future(
-                app,
-                |app| async move {
-                    let _ = crate::sync::profile_refresh(app.state()).await?;
-                    Ok(crate::sync::accounts_get(app.state()))
-                },
-                |r| wrap(Msg::Refreshed(r)),
-            ));
+        let mut tasks = vec![self.load(app)];
+        if self.tab == Tab::Compare {
+            tasks.push(self.compare.open(app, data));
         }
         Task::batch(tasks)
     }
 
-    fn load_avatar(&mut self, data: &Data) -> Task<Message> {
-        let url = data
-            .account()
-            .filter(|a| a.username.is_some())
-            .and_then(|a| a.avatar_url.clone());
-        self.load_avatar_url(url)
-    }
-
-    fn load_avatar_url(&mut self, url: Option<String>) -> Task<Message> {
-        let Some(url) = url else {
-            self.avatar = None;
-            self.avatar_url = None;
-            return Task::none();
-        };
-        if self.avatar.as_ref().is_some_and(|(u, _)| *u == url) {
-            self.avatar_url = Some(url);
-            return Task::none();
-        }
-        if self.avatar_url.as_deref() == Some(url.as_str()) {
-            return Task::none();
-        }
-        self.avatar = None;
-        self.avatar_url = Some(url.clone());
-        let req_url = url.clone();
-        Task::perform(
-            async move {
-                if !(req_url.starts_with("https://") || req_url.starts_with("http://")) {
-                    return None;
-                }
-                let resp = patchouli_sync::http::client()
-                    .get(&req_url)
-                    .send()
-                    .await
-                    .and_then(reqwest::Response::error_for_status)
-                    .ok()?;
-                let is_image = resp
-                    .headers()
-                    .get(header::CONTENT_TYPE)
-                    .and_then(|v| v.to_str().ok())
-                    .is_some_and(|v| v.to_ascii_lowercase().starts_with("image/"));
-                if !is_image {
-                    return None;
-                }
-                let bytes = resp.bytes().await.ok()?;
-                if bytes.is_empty() || bytes.len() > 10 * 1024 * 1024 {
-                    return None;
-                }
-                Some(image::Handle::from_bytes(bytes.to_vec()))
-            },
-            move |handle| wrap(Msg::Avatar(url.clone(), handle)),
-        )
-    }
-
     pub fn changed(&mut self, what: Changed, app: &AppHandle, data: &Data) -> Task<Message> {
-        match what {
-            Changed::List | Changed::Settings => {
-                if data.connected().is_none() {
-                    self.refreshed_service = None;
-                }
-                Task::batch([self.load(app), self.load_avatar(data)])
-            }
+        let own = match what {
+            Changed::List | Changed::Settings => self.load(app),
             _ => Task::none(),
-        }
+        };
+        Task::batch([own, self.compare.changed(what, app, data)])
     }
 
-    pub fn posters(&self, _data: &Data, _out: &mut Vec<String>) {}
+    pub fn posters(&self, data: &Data, out: &mut Vec<String>) {
+        if self.tab == Tab::Compare {
+            self.compare.posters(data, out);
+        }
+    }
 
     pub fn update(&mut self, msg: Msg, app: &AppHandle, data: &Data) -> Task<Message> {
         match msg {
+            Msg::Tab(tab) => {
+                if self.tab != tab {
+                    self.tab = tab;
+                    if tab == Tab::Compare {
+                        return self.compare.open(app, data);
+                    }
+                }
+            }
+            Msg::Compare(m) => return self.compare.update(m, app, data),
             Msg::Stats(id, result) => {
                 if id == self.load_id {
                     self.stats = Some(result);
@@ -368,38 +315,6 @@ impl State {
             Msg::LocalData(id, result) => {
                 if id == self.load_id {
                     self.local = Some(result);
-                }
-            }
-            Msg::Avatar(url, handle) => {
-                let current_url = data
-                    .account()
-                    .filter(|a| a.username.is_some())
-                    .and_then(|a| a.avatar_url.as_deref());
-                if current_url != Some(url.as_str())
-                    || self.avatar_url.as_deref() != Some(url.as_str())
-                {
-                    return Task::none();
-                }
-                match handle {
-                    Some(handle) => self.avatar = Some((url, handle)),
-                    None => {
-                        self.avatar = None;
-                        self.avatar_url = None;
-                    }
-                }
-            }
-            Msg::Refreshed(result) => {
-                if let Ok(accounts) = result {
-                    let url = accounts
-                        .iter()
-                        .find(|a| {
-                            a.current
-                                && a.service == data.settings.sync_service
-                                && a.username.is_some()
-                        })
-                        .and_then(|a| a.avatar_url.clone());
-                    let load_av = self.load_avatar_url(url);
-                    return Task::batch([Task::done(Message::Accounts(accounts)), load_av]);
                 }
             }
             Msg::Retry => {
@@ -453,18 +368,8 @@ impl State {
     pub fn view<'a>(&'a self, data: &'a Data) -> Element<'a, Message> {
         let account = data.account();
         let username = account.and_then(|a| a.username.clone());
-        let current_avatar_url = account
-            .filter(|a| a.username.is_some())
-            .and_then(|a| a.avatar_url.as_deref());
-        let avatar: Element<'a, Message> = match &self.avatar {
-            Some((url, handle)) if current_avatar_url == Some(url.as_str()) => {
-                container(image(handle.clone()).width(56).height(56).border_radius(28))
-                    .width(56)
-                    .height(56)
-                    .into()
-            }
-            _ => widgets::avatar(username.as_deref().unwrap_or("?"), 56.0),
-        };
+        let display_name = username.as_deref().unwrap_or("?");
+        let avatar = widgets::avatar(display_name, data.avatar_handle(), 64.0);
         let subtitle = match (account, &username) {
             (Some(a), Some(_)) => format!(
                 "{}{}",
@@ -505,64 +410,80 @@ impl State {
         .spacing(14)
         .align_y(Alignment::Center);
 
-        let mut page = column![header].spacing(20);
-        match &self.stats {
-            None => page = page.push(widgets::empty("Loading…")),
-            Some(Err(e)) => page = page.push(error_retry(&e.message)),
-            Some(Ok(stats)) if stats.anime_count == 0 => {
-                page = page.push(widgets::empty(
-                    "Statistics appear once your list has anime.",
-                ));
-            }
-            Some(Ok(stats)) => {
-                page = page.push(self.stats_view(stats, data));
-                match &self.history {
-                    Some(Ok(history)) => page = page.push(self.watch_year(history, data)),
+        let tabs = widgets::tabs(
+            vec![
+                (Tab::Overview, "Overview".into(), None),
+                (Tab::Compare, "Compare lists".into(), None),
+            ],
+            self.tab,
+            |t| wrap(Msg::Tab(t)),
+        );
+
+        let mut page = column![header, tabs].spacing(20);
+        match self.tab {
+            Tab::Overview => {
+                match &self.stats {
+                    None => page = page.push(widgets::empty("Loading…")),
                     Some(Err(e)) => page = page.push(error_retry(&e.message)),
+                    Some(Ok(stats)) if stats.anime_count == 0 => {
+                        page = page.push(widgets::empty(
+                            "Statistics appear once your list has anime.",
+                        ));
+                    }
+                    Some(Ok(stats)) => {
+                        page = page.push(self.stats_view(stats, data));
+                        match &self.history {
+                            Some(Ok(history)) => page = page.push(self.watch_year(history, data)),
+                            Some(Err(e)) => page = page.push(error_retry(&e.message)),
+                            None => {}
+                        }
+                    }
+                }
+                match &self.local {
+                    Some(Ok(local)) => {
+                        page = page.push(widgets::section(
+                            "Local data",
+                            column![
+                                row![
+                                    container(widgets::small("Posters")).width(90),
+                                    widgets::tip_over(
+                                        text(files_text(&local.posters, "image")),
+                                        &local.posters_folder
+                                    ),
+                                    widgets::tip_over(
+                                        button(text("Clear").size(12))
+                                            .padding(0)
+                                            .style(theme::link)
+                                            .on_press_maybe(
+                                                (local.posters.count > 0 && !self.clearing)
+                                                    .then(|| wrap(Msg::ClearPosters))
+                                            ),
+                                        "They download again when shown",
+                                    ),
+                                ]
+                                .spacing(10)
+                                .align_y(Alignment::Center),
+                                row![
+                                    container(widgets::small("Torrents")).width(90),
+                                    widgets::tip_over(
+                                        text(files_text(&local.torrents, "file")),
+                                        &local.torrents_folder
+                                    ),
+                                ]
+                                .spacing(10),
+                            ]
+                            .spacing(6),
+                        ));
+                    }
+                    Some(Err(e)) => {
+                        page = page.push(widgets::section("Local data", error_retry(&e.message)));
+                    }
                     None => {}
                 }
             }
-        }
-        match &self.local {
-            Some(Ok(local)) => {
-                page = page.push(widgets::section(
-                    "Local data",
-                    column![
-                        row![
-                            container(widgets::small("Posters")).width(90),
-                            widgets::tip_over(
-                                text(files_text(&local.posters, "image")),
-                                &local.posters_folder
-                            ),
-                            widgets::tip_over(
-                                button(text("Clear").size(12))
-                                    .padding(0)
-                                    .style(theme::link)
-                                    .on_press_maybe(
-                                        (local.posters.count > 0 && !self.clearing)
-                                            .then(|| wrap(Msg::ClearPosters))
-                                    ),
-                                "They download again when shown",
-                            ),
-                        ]
-                        .spacing(10)
-                        .align_y(Alignment::Center),
-                        row![
-                            container(widgets::small("Torrents")).width(90),
-                            widgets::tip_over(
-                                text(files_text(&local.torrents, "file")),
-                                &local.torrents_folder
-                            ),
-                        ]
-                        .spacing(10),
-                    ]
-                    .spacing(6),
-                ));
+            Tab::Compare => {
+                page = page.push(self.compare.view(data));
             }
-            Some(Err(e)) => {
-                page = page.push(widgets::section("Local data", error_retry(&e.message)));
-            }
-            None => {}
         }
         widgets::page(page)
     }

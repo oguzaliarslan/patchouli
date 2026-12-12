@@ -5,6 +5,7 @@
 //! suggestions are worked out from them and the list when asked.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::host::{AppHandle, Event};
@@ -28,6 +29,7 @@ const START_DELAY: Duration = Duration::from_secs(60);
 const INTERVAL: Duration = Duration::from_secs(30 * 60);
 /// A score of 7/10 or more counts as liked.
 const LIKED_SCORE: i32 = 70;
+const SIMILAR_MATCH_LIMIT: usize = 8;
 
 #[derive(Default)]
 pub struct Discover {
@@ -155,6 +157,14 @@ pub struct Suggestion {
 pub struct RecommendationGroup {
     pub because_id: i32,
     pub because_title: String,
+    pub items: Vec<Anime>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SimilarResult {
+    pub matches: Vec<Anime>,
+    pub seed: Anime,
     pub items: Vec<Anime>,
 }
 
@@ -310,6 +320,223 @@ pub async fn discover_refresh(app: AppHandle) -> CommandResult<usize> {
     refresh(&app, true).await.map_err(CommandError::from_sync)
 }
 
+/// Best match tier for `anime` against a lowercased, non-empty `needle`:
+/// `0` for exact, `1` for prefix, `2` for substring.
+fn title_match_rank(anime: &Anime, display_title: Option<&str>, needle: &str) -> Option<u8> {
+    let candidates = display_title
+        .into_iter()
+        .chain([
+            anime.titles.romaji.as_str(),
+            anime.titles.english.as_str(),
+            anime.titles.japanese.as_str(),
+        ])
+        .chain(anime.titles.synonyms.iter().map(String::as_str))
+        .filter(|s| !s.is_empty());
+
+    let mut best: Option<u8> = None;
+    for title in candidates {
+        let lower = title.to_lowercase();
+        let rank = if lower == needle {
+            0
+        } else if lower.starts_with(needle) {
+            1
+        } else if lower.contains(needle) {
+            2
+        } else {
+            continue;
+        };
+        best = Some(best.map_or(rank, |prev| prev.min(rank)));
+        if best == Some(0) {
+            break;
+        }
+    }
+    best
+}
+
+fn match_local_anime(
+    all: Vec<Anime>,
+    display_titles: &HashMap<i32, String>,
+    query: &str,
+    limit: usize,
+) -> Vec<Anime> {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() || limit == 0 {
+        return Vec::new();
+    }
+    let mut ranked: Vec<(u8, Anime)> = all
+        .into_iter()
+        .filter_map(|anime| {
+            let display = display_titles.get(&anime.id).map(String::as_str);
+            let rank = title_match_rank(&anime, display, &needle)?;
+            Some((rank, anime))
+        })
+        .collect();
+    ranked.sort_by(|(rank_a, a), (rank_b, b)| {
+        rank_a
+            .cmp(rank_b)
+            .then_with(|| b.popularity_rank.cmp(&a.popularity_rank))
+            .then_with(|| b.score.total_cmp(&a.score))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    ranked.into_iter().take(limit).map(|(_, a)| a).collect()
+}
+
+/// Cached recommendation IDs for `anime_id` in rank order, excluding
+/// `anime_id` itself and deduplicating.
+fn cached_recommendation_ids(anime_id: i32, rows: &[related::Row]) -> Vec<i32> {
+    let mut recs: Vec<(i32, i32)> = rows
+        .iter()
+        .filter(|r| {
+            r.anime_id == anime_id
+                && r.kind == Kind::Recommendation
+                && r.related_id != anime_id
+        })
+        .map(|r| (r.rank, r.related_id))
+        .collect();
+    recs.sort_by_key(|&(rank, _)| rank);
+    let mut seen = HashSet::new();
+    recs.into_iter()
+        .map(|(_, id)| id)
+        .filter(|id| seen.insert(*id))
+        .collect()
+}
+
+async fn search_local(state: &AppState, query: String) -> CommandResult<Vec<Anime>> {
+    let db = Arc::clone(&state.db);
+    crate::host::spawn_blocking(move || -> CommandResult<Vec<Anime>> {
+        let db = db.lock()?;
+        let all = anime::all(&db)?;
+        let titles = crate::library::display_titles(&db)?;
+        Ok(match_local_anime(all, &titles, &query, SIMILAR_MATCH_LIMIT))
+    })
+    .await?
+}
+
+/// Searches for an anime by name and returns similar/recommended anime for the
+/// top match.
+pub async fn similar_search(app: AppHandle, query: String) -> CommandResult<Option<SimilarResult>> {
+    let query = query.trim().to_owned();
+    if query.is_empty() {
+        return Ok(None);
+    }
+    let state = app.state();
+    let matches = match state.sync.session() {
+        Some((client, _)) => {
+            if client.service() == ServiceId::MyAnimeList && query.chars().count() < 3 {
+                search_local(state, query).await?
+            } else {
+                let results = client
+                    .search(&patchouli_sync::SearchParams::text(query))
+                    .await
+                    .map_err(CommandError::from_sync)?;
+                let db = Arc::clone(&state.db);
+                let mut matches = crate::host::spawn_blocking(move || -> CommandResult<Vec<Anime>> {
+                    let db = db.lock()?;
+                    anime::upsert_many(&db, &results)?;
+                    Ok(results)
+                })
+                .await??;
+                matches.truncate(SIMILAR_MATCH_LIMIT);
+                matches
+            }
+        }
+        None => {
+            let matches = search_local(state, query).await?;
+            if matches.is_empty() {
+                return Err(CommandError::new(
+                    "Log in to AniList or MyAnimeList to search for similar anime.",
+                ));
+            }
+            matches
+        }
+    };
+    if matches.is_empty() {
+        return Ok(None);
+    }
+    let seed = matches[0].clone();
+    let items = similar_for_anime(app, seed.id).await?;
+    Ok(Some(SimilarResult {
+        matches,
+        seed,
+        items,
+    }))
+}
+
+/// Fetches similar/recommended anime for `anime_id`, using the local cache when
+/// fresh (within [`RECHECK`]) and falling back to the sync service otherwise.
+pub async fn similar_for_anime(app: AppHandle, anime_id: i32) -> CommandResult<Vec<Anime>> {
+    let state = app.state();
+    let now = now();
+    let db = Arc::clone(&state.db);
+    let cached = crate::host::spawn_blocking(
+        move || -> CommandResult<Option<(bool, Vec<Anime>)>> {
+            let db = db.lock()?;
+            let checked = related::checked(&db)?;
+            let Some(&checked_at) = checked.get(&anime_id) else {
+                return Ok(None);
+            };
+            let fresh = now - checked_at < RECHECK;
+            let rows = related::all(&db)?;
+            let ids = cached_recommendation_ids(anime_id, &rows);
+            let mut items = Vec::with_capacity(ids.len());
+            for id in ids {
+                if let Some(a) = anime::get(&db, id)? {
+                    items.push(a);
+                }
+            }
+            Ok(Some((fresh, items)))
+        },
+    )
+    .await??;
+
+    if let Some((true, items)) = cached {
+        return Ok(items);
+    }
+
+    let Some((client, _)) = state.sync.session() else {
+        return match cached {
+            Some((_, items)) => Ok(items),
+            None => Err(CommandError::new(
+                "Log in to AniList or MyAnimeList to find similar anime.",
+            )),
+        };
+    };
+
+    let found = client
+        .related(&[anime_id])
+        .await
+        .map_err(CommandError::from_sync)?;
+    let partial = client.service() == ServiceId::MyAnimeList;
+    let db = Arc::clone(&state.db);
+    crate::host::spawn_blocking(move || -> CommandResult<Vec<Anime>> {
+        let db = db.lock()?;
+        let Some(rel) = found.into_iter().find(|r| r.anime_id == anime_id) else {
+            related::replace(&db, anime_id, &[], &[], now)?;
+            return Ok(Vec::new());
+        };
+        anime::upsert_many(&db, &rel.sequels)?;
+        for rec in &rel.recommendations {
+            if !partial || anime::get(&db, rec.id)?.is_none() {
+                anime::upsert(&db, rec)?;
+            }
+        }
+        let sequels: Vec<i32> = rel.sequels.iter().map(|a| a.id).collect();
+        let recs: Vec<i32> = rel.recommendations.iter().map(|a| a.id).collect();
+        related::replace(&db, anime_id, &sequels, &recs, now)?;
+
+        let mut seen = HashSet::new();
+        let mut items = Vec::with_capacity(rel.recommendations.len());
+        for rec in rel.recommendations {
+            if rec.id == anime_id || !seen.insert(rec.id) {
+                continue;
+            }
+            items.push(anime::get(&db, rec.id)?.unwrap_or(rec));
+        }
+        Ok(items)
+    })
+    .await?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -424,5 +651,61 @@ mod tests {
         let checked = HashMap::from([(1, now - RECHECK), (5, now - DAY)]);
         assert_eq!(due(&entries, &checked, now, false), [2, 3, 1]);
         assert_eq!(due(&entries, &checked, now, true), [2, 3, 5, 1]);
+    }
+
+    fn named_anime(
+        id: i32,
+        romaji: &str,
+        english: &str,
+        synonyms: &[&str],
+        popularity: i32,
+        score: f32,
+    ) -> Anime {
+        Anime {
+            id,
+            popularity_rank: popularity,
+            score,
+            titles: patchouli_core::anime::Titles {
+                romaji: romaji.into(),
+                english: english.into(),
+                synonyms: synonyms.iter().map(|s| (*s).to_owned()).collect(),
+                ..Default::default()
+            },
+            ..Anime::default()
+        }
+    }
+
+    #[test]
+    fn ranks_local_anime_exact_prefix_contains_and_tiebreakers() {
+        let all = vec![
+            named_anime(1, "The Frieren Chronicles", "", &[], 500, 9.0), // contains (romaji)
+            named_anime(2, "Sousou no Frieren", "Frieren: Beyond Journey's End", &[], 200, 9.1), // prefix (english)
+            named_anime(3, "Frieren Mini", "", &[], 400, 8.0), // prefix (romaji, higher pop than 2)
+            named_anime(4, "Other Show", "", &["FRIEREN"], 10, 7.0), // exact (synonym, case-insensitive)
+            named_anime(5, "Custom Show", "", &[], 50, 8.5), // exact via display_title (higher pop than 4)
+            named_anime(6, "Frieren Extra", "", &[], 400, 8.5), // prefix, same pop as 3, higher score
+            named_anime(7, "Unrelated", "Nope", &[], 999, 9.9),
+        ];
+        let display_titles = HashMap::from([(5, "frieren".to_owned())]);
+        let matched = match_local_anime(all, &display_titles, "  Frieren ", 8);
+        let ids: Vec<i32> = matched.into_iter().map(|a| a.id).collect();
+        // Exact: 5 (pop 50) > 4 (pop 10)
+        // Prefix: 6 (pop 400, score 8.5) > 3 (pop 400, score 8.0) > 2 (pop 200)
+        // Contains: 1
+        assert_eq!(ids, [5, 4, 6, 3, 2, 1]);
+    }
+
+    #[test]
+    fn extracts_cached_recommendations_in_rank_order_deduped_without_self() {
+        let rows = [
+            row(10, 102, Kind::Recommendation, 2),
+            row(10, 100, Kind::Recommendation, 0),
+            row(10, 10, Kind::Recommendation, 0),  // self
+            row(10, 101, Kind::Sequel, 0),         // sequel, not recommendation
+            row(20, 200, Kind::Recommendation, 0), // different anime
+            row(10, 101, Kind::Recommendation, 1),
+            row(10, 100, Kind::Recommendation, 3), // duplicate with worse rank
+        ];
+        assert_eq!(cached_recommendation_ids(10, &rows), [100, 101, 102]);
     }
 }

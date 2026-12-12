@@ -62,11 +62,26 @@ fn commands(data: &Data) -> Vec<Command> {
         .map(|(page, label)| Command {
             label: label.into(),
             kind: "Page".into(),
-            keywords: String::new(),
+            keywords: match page {
+                Page::Discover => "sequels recommendations similar".into(),
+                _ => String::new(),
+            },
             action: Message::Navigate(page),
             anime: false,
         })
         .collect();
+    result.push(Command {
+        label: "Compare lists".into(),
+        kind: "Page".into(),
+        keywords: "profile".into(),
+        action: Message::Batch(vec![
+            Message::Navigate(Page::Profile),
+            Message::Page(super::pages::Msg::Profile(
+                super::pages::profile::Msg::Tab(super::pages::profile::Tab::Compare),
+            )),
+        ]),
+        anime: false,
+    });
     let detection = data.settings.detection_enabled;
     let action = |label: &str, keywords: &str, action: Message| Command {
         label: label.into(),
@@ -94,9 +109,9 @@ fn commands(data: &Data) -> Vec<Command> {
     ));
     result.push(action(
         "Check for sequels and recommendations",
-        "",
-        Message::Page(super::pages::Msg::Sequels(
-            super::pages::sequels::Msg::Refresh,
+        "discover",
+        Message::Page(super::pages::Msg::Discover(
+            super::pages::discover::Msg::Refresh,
         )),
     ));
     for item in &data.list {

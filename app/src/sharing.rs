@@ -101,7 +101,9 @@ pub fn preferred_title(item: &Anime, state: &AppState) -> String {
     match state.settings.get().app_title_language {
         TitleLanguage::English if !t.english.is_empty() => t.english.clone(),
         TitleLanguage::Native if !t.japanese.is_empty() => t.japanese.clone(),
-        _ => t.romaji.clone(),
+        _ if !t.romaji.is_empty() => t.romaji.clone(),
+        _ if !t.english.is_empty() => t.english.clone(),
+        _ => t.japanese.clone(),
     }
 }
 

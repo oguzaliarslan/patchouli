@@ -1,6 +1,7 @@
 //! The pages behind the sidebar, and the anime menus they share.
 
 pub mod compare;
+pub mod discover;
 pub mod history;
 pub mod home;
 pub mod library;
@@ -9,7 +10,6 @@ pub mod profile;
 pub mod schedule;
 pub mod search;
 pub mod seasons;
-pub mod sequels;
 pub mod settings;
 pub mod taiga;
 pub mod torrents;
@@ -31,8 +31,7 @@ pub enum Page {
     History,
     Search,
     Seasons,
-    Sequels,
-    Compare,
+    Discover,
     Library,
     Torrents,
     Profile,
@@ -48,8 +47,7 @@ impl Page {
             Page::History => "history",
             Page::Search => "search",
             Page::Seasons => "seasons",
-            Page::Sequels => "sequels",
-            Page::Compare => "compare",
+            Page::Discover => "discover",
             Page::Library => "library",
             Page::Torrents => "torrents",
             Page::Profile => "profile",
@@ -58,23 +56,20 @@ impl Page {
     }
 
     pub fn from_slug(slug: Option<&str>) -> Option<Self> {
-        let slug = slug?;
-        [
-            Page::Home,
-            Page::List,
-            Page::Schedule,
-            Page::History,
-            Page::Search,
-            Page::Seasons,
-            Page::Sequels,
-            Page::Compare,
-            Page::Library,
-            Page::Torrents,
-            Page::Profile,
-            Page::Settings,
-        ]
-        .into_iter()
-        .find(|p| p.slug() == slug)
+        match slug? {
+            "home" => Some(Page::Home),
+            "list" => Some(Page::List),
+            "schedule" => Some(Page::Schedule),
+            "history" => Some(Page::History),
+            "search" => Some(Page::Search),
+            "seasons" => Some(Page::Seasons),
+            "discover" | "sequels" => Some(Page::Discover),
+            "compare" | "profile" => Some(Page::Profile),
+            "library" => Some(Page::Library),
+            "torrents" => Some(Page::Torrents),
+            "settings" => Some(Page::Settings),
+            _ => None,
+        }
     }
 }
 
@@ -95,8 +90,7 @@ pub const NAV: &[NavGroup] = &[
         &[
             (Page::Search, "Search", Icon::Search),
             (Page::Seasons, "Seasons", Icon::Calendar),
-            (Page::Sequels, "Sequels", Icon::Layers),
-            (Page::Compare, "Compare lists", Icon::Compare),
+            (Page::Discover, "Discover", Icon::Layers),
             (Page::Library, "Library", Icon::Folder),
             (Page::Torrents, "Torrents", Icon::Download),
         ],
@@ -122,8 +116,7 @@ pub enum Msg {
     History(history::Msg),
     Search(search::Msg),
     Seasons(seasons::Msg),
-    Sequels(sequels::Msg),
-    Compare(compare::Msg),
+    Discover(discover::Msg),
     Library(library::Msg),
     Torrents(torrents::Msg),
     Profile(profile::Msg),
@@ -139,8 +132,7 @@ pub struct Pages {
     history: history::State,
     search: search::State,
     seasons: seasons::State,
-    sequels: sequels::State,
-    compare: compare::State,
+    discover: discover::State,
     library: library::State,
     torrents: torrents::State,
     profile: profile::State,
@@ -174,12 +166,8 @@ macro_rules! each {
                 let $state = &mut $self.seasons;
                 $body
             }
-            Page::Sequels => {
-                let $state = &mut $self.sequels;
-                $body
-            }
-            Page::Compare => {
-                let $state = &mut $self.compare;
+            Page::Discover => {
+                let $state = &mut $self.discover;
                 $body
             }
             Page::Library => {
@@ -229,12 +217,8 @@ macro_rules! each_ref {
                 let $state = &$self.seasons;
                 $body
             }
-            Page::Sequels => {
-                let $state = &$self.sequels;
-                $body
-            }
-            Page::Compare => {
-                let $state = &$self.compare;
+            Page::Discover => {
+                let $state = &$self.discover;
                 $body
             }
             Page::Library => {
@@ -281,9 +265,8 @@ impl Pages {
         each_ref!(self, page, |state| state.posters(data, out))
     }
 
-    /// A sideways shelf on the current page is gliding.
-    pub fn animating(&self, page: Page) -> bool {
-        page == Page::Home && self.home.animating()
+    pub fn open_profile_tab(&mut self, tab: profile::Tab) {
+        self.profile.set_tab(tab);
     }
 
     /// A torrent column divider is being dragged.
@@ -333,8 +316,7 @@ impl Pages {
             Msg::History(m) => self.history.update(m, app, data),
             Msg::Search(m) => self.search.update(m, app, data),
             Msg::Seasons(m) => self.seasons.update(m, app, data),
-            Msg::Sequels(m) => self.sequels.update(m, app, data),
-            Msg::Compare(m) => self.compare.update(m, app, data),
+            Msg::Discover(m) => self.discover.update(m, app, data),
             Msg::Library(m) => self.library.update(m, app, data),
             Msg::Torrents(m) => self.torrents.update(m, app, data),
             Msg::Profile(m) => self.profile.update(m, app, data),

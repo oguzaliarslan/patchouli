@@ -1,148 +1,48 @@
-//! Home: what's playing, continue watching and suggestions.
+//! Home: what's playing and continue watching.
 
 use iced::widget::{Space, button, column, container, mouse_area, row, text};
-use std::time::Instant;
 
 use iced::{Alignment, Element, Length, Task};
-use patchouli_core::anime::{Anime, Status as AiringStatus};
 use patchouli_track::{Phase, Reason, UpdateState};
 
 use super::{Changed, Target, anime_menu};
-use crate::discover::{RecommendationGroup, Suggestion};
 use crate::error::CommandError;
 use crate::host::AppHandle;
 use crate::taiga::Detection;
 use crate::ui::format::{self, list_status};
 use crate::ui::icons::{self, Icon};
-use crate::ui::shelf::{self, Shelf};
 use crate::ui::{Data, DialogTab, Message, blocking, notify, theme, widgets};
 
 #[derive(Debug, Clone)]
 pub enum Msg {
     Taiga(Result<Detection, CommandError>),
     TaigaDismissed,
-    Sequels(Result<Vec<Suggestion>, CommandError>),
-    Recommendations(Result<Vec<RecommendationGroup>, CommandError>),
-    Another,
     Answer(bool),
     Answered(Result<UpdateState, CommandError>),
     Increment(i32),
-    PlanToWatch(i32, String),
-    Dismiss(i32),
     Menu(i32),
-    Liked(shelf::Msg),
-    Seasons(shelf::Msg),
-    Frame(Instant),
 }
-
-/// The height of a suggestion card above its buttons: the poster plus two
-/// title lines and `detail_lines` lines of detail text.
-fn card_info_height(detail_lines: u8) -> f32 {
-    210.0 + 12.0 + 36.0 + 16.0 * f32::from(detail_lines)
-}
-
-/// How many cards each sideways shelf shows.
-const SHELF_ITEMS: usize = 20;
 
 fn wrap(msg: Msg) -> Message {
     Message::Page(super::Msg::Home(msg))
 }
 
+#[derive(Default)]
 pub struct State {
     taiga: Option<Detection>,
-    sequels: Vec<Suggestion>,
-    groups: Vec<RecommendationGroup>,
-    /// A different liked anime each day; "Another" moves on.
-    offset: usize,
     answering: bool,
-    liked: Shelf,
-    seasons: Shelf,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            taiga: None,
-            sequels: Vec::new(),
-            groups: Vec::new(),
-            offset: (format::now_secs() / 86_400) as usize,
-            answering: false,
-            liked: Shelf::new("home-liked"),
-            seasons: Shelf::new("home-seasons"),
-        }
-    }
-}
-
-/// "Airing now", "Starts Jan 4, 2027", "Winter 2024"…
-pub fn airing_text(anime: &Anime) -> String {
-    match anime.status {
-        AiringStatus::Airing => "Airing now".into(),
-        AiringStatus::NotYetAired if anime.date_started.is_empty() => "Coming soon".into(),
-        AiringStatus::NotYetAired => format!("Starts {}", format::format_date(&anime.date_started)),
-        _ if anime.date_started.is_empty() => String::new(),
-        _ => format::format_season(&anime.date_started),
-    }
-}
-
-/// Reloads sequels and recommendations.
-pub fn load_discover(app: &AppHandle, wrap: fn(Msg) -> Message) -> Task<Message> {
-    Task::batch([
-        blocking(app, crate::discover::sequels_get, move |r| {
-            wrap(Msg::Sequels(r))
-        }),
-        blocking(app, crate::discover::recommendations_get, move |r| {
-            wrap(Msg::Recommendations(r))
-        }),
-    ])
 }
 
 impl State {
     pub fn open(&mut self, app: &AppHandle, _data: &Data) -> Task<Message> {
-        Task::batch([
-            blocking(app, crate::taiga::taiga_detect, |r| wrap(Msg::Taiga(r))),
-            load_discover(app, wrap),
-        ])
+        blocking(app, crate::taiga::taiga_detect, |r| wrap(Msg::Taiga(r)))
     }
 
     pub fn changed(&mut self, what: Changed, app: &AppHandle, data: &Data) -> Task<Message> {
         match what {
             Changed::List => self.open(app, data),
-            Changed::Discover => load_discover(app, wrap),
             _ => Task::none(),
         }
-    }
-
-    pub fn animating(&self) -> bool {
-        self.liked.animating() || self.seasons.animating()
-    }
-
-    fn groups<'a>(&'a self, data: &Data) -> Vec<(&'a RecommendationGroup, Vec<&'a Anime>)> {
-        let hide = data.settings.app_hide_nsfw;
-        self.groups
-            .iter()
-            .map(|g| {
-                let items: Vec<&Anime> = g
-                    .items
-                    .iter()
-                    .filter(|a| !(hide && format::is_nsfw(Some(a))))
-                    .collect();
-                (g, items)
-            })
-            .filter(|(_, items)| items.len() >= 3)
-            .collect()
-    }
-
-    fn sequels<'a>(&'a self, data: &Data) -> Vec<&'a Suggestion> {
-        let hide = data.settings.app_hide_nsfw;
-        self.sequels
-            .iter()
-            .filter(|s| {
-                matches!(
-                    s.anime.status,
-                    AiringStatus::Airing | AiringStatus::NotYetAired
-                ) && !(hide && format::is_nsfw(Some(&s.anime)))
-            })
-            .collect()
     }
 
     pub fn posters(&self, data: &Data, out: &mut Vec<String>) {
@@ -151,17 +51,6 @@ impl State {
                 out.push(anime.image_url.clone());
             }
         }
-        let groups = self.groups(data);
-        if !groups.is_empty() {
-            let (_, items) = &groups[self.offset % groups.len()];
-            out.extend(items.iter().take(SHELF_ITEMS).map(|a| a.image_url.clone()));
-        }
-        out.extend(
-            self.sequels(data)
-                .iter()
-                .take(SHELF_ITEMS)
-                .map(|s| s.anime.image_url.clone()),
-        );
         if let Some(id) = data
             .tracking
             .as_ref()
@@ -185,28 +74,6 @@ impl State {
                 }
                 Task::none()
             }
-            Msg::Sequels(result) => {
-                if let Ok(sequels) = result {
-                    self.sequels = sequels;
-                }
-                Task::none()
-            }
-            Msg::Recommendations(result) => {
-                if let Ok(groups) = result {
-                    self.groups = groups;
-                }
-                Task::none()
-            }
-            Msg::Another => {
-                self.offset += 1;
-                self.liked.reset()
-            }
-            Msg::Liked(msg) => self.liked.update(msg),
-            Msg::Seasons(msg) => self.seasons.update(msg),
-            Msg::Frame(now) => Task::batch([
-                self.liked.update(shelf::Msg::Frame(now)),
-                self.seasons.update(shelf::Msg::Frame(now)),
-            ]),
             Msg::Answer(accept) => {
                 self.answering = true;
                 let handle = app.clone();
@@ -245,44 +112,11 @@ impl State {
                     next,
                 )))
             }
-            Msg::PlanToWatch(anime_id, title) => blocking(
-                app,
-                move |s| {
-                    crate::sync::list_save_entry(
-                        s,
-                        format::new_entry(anime_id, patchouli_core::list::ListStatus::PlanToWatch),
-                    )
-                },
-                move |r| match r {
-                    Ok(_) => Message::Batch(vec![
-                        Message::Notify(format!("Added {title} to Plan to watch.")),
-                        Message::Page(super::Msg::ReloadList),
-                    ]),
-                    Err(e) => Message::Notify(e.message),
-                },
-            ),
-            Msg::Dismiss(anime_id) => blocking(
-                app,
-                {
-                    let handle = app.clone();
-                    move |s| crate::discover::suggestion_dismiss(handle, s, anime_id)
-                },
-                Message::Done,
-            ),
             Msg::Menu(anime_id) => {
-                let target = if let Some(item) = data.item(anime_id) {
-                    Target::from_item(item, data)
-                } else if let Some(anime) = self
-                    .sequels
-                    .iter()
-                    .map(|s| &s.anime)
-                    .chain(self.groups.iter().flat_map(|g| g.items.iter()))
-                    .find(|a| a.id == anime_id)
-                {
-                    Target::from_anime(anime, data)
-                } else {
+                let Some(item) = data.item(anime_id) else {
                     return Task::none();
                 };
+                let target = Target::from_item(item, data);
                 Task::done(anime_menu(&target, data))
             }
         }
@@ -337,71 +171,27 @@ impl State {
             ));
         }
 
-        page = page.push(widgets::h2("Continue watching"));
         let watching = watching(data);
         if watching.is_empty() {
-            page = page.push(widgets::empty("Nothing in progress."));
+            page = page
+                .push(widgets::h2("Continue watching"))
+                .push(widgets::empty("Nothing in progress."));
         } else {
+            let heading = row![
+                widgets::h2("Continue watching"),
+                widgets::muted(watching.len().to_string()),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center);
             let cards = watching
                 .into_iter()
                 .map(|item| continue_card(item, data))
                 .collect();
-            page = page.push(widgets::grid(cards, data.width - 56.0, 320.0, 12.0));
+            page = page
+                .push(heading)
+                .push(widgets::grid(cards, data.width - 56.0, 320.0, 12.0));
         }
 
-        let groups = self.groups(data);
-        if !groups.is_empty() {
-            let (group, items) = &groups[self.offset % groups.len()];
-            let mut head = row![
-                widgets::h2("Because you liked"),
-                button(widgets::h2(group.because_title.clone()).style(theme::accent))
-                    .padding(0)
-                    .style(theme::link)
-                    .on_press(Message::OpenAnime(group.because_id, DialogTab::Details)),
-                widgets::spacer(),
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center);
-            if groups.len() > 1 {
-                head = head.push(widgets::link("Another", wrap(Msg::Another)));
-            }
-            head = head.push(self.liked.arrows(|m| wrap(Msg::Liked(m))));
-            page = page.push(head);
-            let cards = items
-                .iter()
-                .take(SHELF_ITEMS)
-                .map(|a| suggestion_card(a, airing_text(a), 1, data, wrap))
-                .collect();
-            page = page.push(self.liked.view(cards, 24.0, |m| wrap(Msg::Liked(m))));
-        }
-
-        let sequels = self.sequels(data);
-        if !sequels.is_empty() {
-            page = page.push(
-                row![
-                    widgets::h2("New seasons of what you finished"),
-                    widgets::spacer(),
-                    widgets::link("All sequels", Message::Navigate(super::Page::Sequels)),
-                    self.seasons.arrows(|m| wrap(Msg::Seasons(m))),
-                ]
-                .spacing(12)
-                .align_y(Alignment::Center),
-            );
-            let cards = sequels
-                .iter()
-                .take(SHELF_ITEMS)
-                .map(|s| {
-                    suggestion_card(
-                        &s.anime,
-                        format!("{} · after {}", airing_text(&s.anime), s.because_title),
-                        3,
-                        data,
-                        wrap,
-                    )
-                })
-                .collect();
-            page = page.push(self.seasons.view(cards, 24.0, |m| wrap(Msg::Seasons(m))));
-        }
         widgets::page(page)
     }
 }
@@ -413,7 +203,6 @@ fn watching(data: &Data) -> Vec<&crate::sync::ListItem> {
         .filter(|i| list_status(&i.entry) == patchouli_core::list::ListStatus::Watching)
         .collect();
     items.sort_by_key(|i| std::cmp::Reverse(i.entry.last_updated));
-    items.truncate(6);
     items
 }
 
@@ -506,58 +295,6 @@ fn card_style(theme: &iced::Theme, status: button::Status) -> button::Style {
         shadow: iced::Shadow::default(),
         snap: true,
     }
-}
-
-/// A suggested anime with buttons to add it to Plan to watch or hide it.
-pub fn suggestion_card<'a>(
-    anime: &'a Anime,
-    detail: String,
-    detail_lines: u8,
-    data: &'a Data,
-    wrap: fn(Msg) -> Message,
-) -> Element<'a, Message> {
-    let title = data.anime_title(anime);
-    // A fixed height keeps the buttons under every card on one line, however
-    // long the titles are.
-    let open = button(
-        container(
-            column![
-                widgets::poster(&data.posters, &anime.image_url, &title, 140.0),
-                text(title.clone()).font(widgets::BOLD).size(13),
-                widgets::small(detail),
-            ]
-            .spacing(6),
-        )
-        .width(140)
-        .height(card_info_height(detail_lines))
-        .clip(true),
-    )
-    .padding(0)
-    .style(theme::bare)
-    .on_press(Message::OpenAnime(anime.id, DialogTab::Details));
-    let actions = row![
-        widgets::btn_icon(
-            Icon::Plus,
-            "Plan to watch",
-            Some(wrap(Msg::PlanToWatch(anime.id, title.clone())))
-        )
-        .padding([3, 8]),
-        widgets::tip_over(
-            button(icons::icon(Icon::Close, 14.0))
-                .padding(5)
-                .style(theme::ghost)
-                .on_press(wrap(Msg::Dismiss(anime.id))),
-            "Don't suggest this",
-        ),
-    ]
-    .spacing(4)
-    .align_y(Alignment::Center);
-    column![
-        mouse_area(open).on_right_press(wrap(Msg::Menu(anime.id))),
-        actions
-    ]
-    .spacing(6)
-    .into()
 }
 
 fn reason_text(reason: Reason) -> &'static str {

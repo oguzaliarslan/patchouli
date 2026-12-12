@@ -203,12 +203,17 @@ fn list(items: &[MenuEntry], open: Option<Option<usize>>, top: bool) -> Element<
                     Some(action) => Some(Message::Menu(Msg::Select(action.clone()))),
                     None => None,
                 };
-                let button = button(content)
-                    .padding([0, 8])
-                    .height(ITEM_HEIGHT)
-                    .width(Length::Fill)
-                    .style(theme::menu_item(selected, *danger))
-                    .on_press_maybe(on_press);
+                let button = button(
+                    container(content)
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .align_y(Alignment::Center),
+                )
+                .padding([0, 8])
+                .height(ITEM_HEIGHT)
+                .width(Length::Fill)
+                .style(theme::menu_item(selected, *danger))
+                .on_press_maybe(on_press);
                 let hover_target = if top {
                     Some(if children.is_empty() || action.is_none() {
                         None

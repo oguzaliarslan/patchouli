@@ -707,7 +707,15 @@ pub fn stat<'a>(value: String, caption: &str) -> Element<'a, Message> {
         .into()
 }
 
-pub fn avatar<'a>(name: &str, size: f32) -> Element<'a, Message> {
+pub fn avatar<'a>(name: &str, handle: Option<image::Handle>, size: f32) -> Element<'a, Message> {
+    if let Some(h) = handle {
+        return image(h)
+            .width(size)
+            .height(size)
+            .content_fit(iced::ContentFit::Cover)
+            .border_radius(size / 2.0)
+            .into();
+    }
     let initial = name
         .chars()
         .next()

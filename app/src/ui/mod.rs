@@ -11,7 +11,6 @@ mod icons;
 mod menu;
 mod pages;
 mod palette;
-mod shelf;
 mod theme;
 mod widgets;
 
@@ -170,6 +169,8 @@ pub enum Message {
     Copy(String, String),
     Poster(String, Option<image::Handle>),
     ClearPosterCache,
+    Avatar(String, Option<image::Handle>),
+    ProfileRefreshed(Result<Vec<AccountStatus>, CommandError>),
 
     OpenAnime(i32, DialogTab),
     CloseDialog,
@@ -310,6 +311,7 @@ pub struct Data {
     pub update: crate::update::UpdateStatus,
     pub update_progress: Option<(u64, Option<u64>)>,
     pub posters: Posters,
+    pub avatar: Option<(String, image::Handle)>,
     /// Unix seconds, refreshed every 30 s.
     pub now: i64,
     pub dark: bool,
@@ -341,6 +343,14 @@ impl Data {
 
     pub fn anime_title(&self, anime: &patchouli_core::anime::Anime) -> String {
         format::anime_title(anime, &self.settings)
+    }
+
+    pub fn avatar_handle(&self) -> Option<image::Handle> {
+        let url = self.account().and_then(|a| a.avatar_url.as_deref())?;
+        self.avatar
+            .as_ref()
+            .filter(|(u, _)| u == url)
+            .map(|(_, h)| h.clone())
     }
 }
 
@@ -389,6 +399,8 @@ pub struct App {
     palette: Option<palette::State>,
     toast: Option<(u64, String)>,
     toast_id: u64,
+    avatar_loading: Option<String>,
+    profile_refreshed: HashSet<patchouli_core::ServiceId>,
     _tray: Option<tray_icon::TrayIcon>,
 }
 
@@ -476,6 +488,37 @@ fn load_poster(app: &AppHandle, url: String) -> Task<Message> {
     )
 }
 
+fn load_avatar(url: String) -> Task<Message> {
+    let key = url.clone();
+    Task::perform(
+        async move {
+            host::spawn(async move {
+                let response = patchouli_sync::http::client().get(&url).send().await.ok()?;
+                if !response.status().is_success() {
+                    return None;
+                }
+                let is_image = response
+                    .headers()
+                    .get(reqwest::header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok())
+                    .is_some_and(|v| v.to_ascii_lowercase().starts_with("image/"));
+                if !is_image {
+                    return None;
+                }
+                let bytes = response.bytes().await.ok()?;
+                if bytes.len() > 5 * 1024 * 1024 {
+                    return None;
+                }
+                Some(bytes.to_vec())
+            })
+            .await
+            .ok()
+            .flatten()
+        },
+        move |bytes| Message::Avatar(key.clone(), bytes.map(image::Handle::from_bytes)),
+    )
+}
+
 impl App {
     fn new(app: AppHandle, window_state: WindowState) -> (Self, Task<Message>) {
         let settings = app.state().settings.get();
@@ -488,8 +531,12 @@ impl App {
                 None
             }
         };
-        let page = pages::Page::from_slug(settings.extra.get("ui.page").and_then(|v| v.as_str()))
-            .unwrap_or(Page::Home);
+        let saved_page = settings
+            .extra
+            .get("ui.page")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned);
+        let page = pages::Page::from_slug(saved_page.as_deref()).unwrap_or(Page::Home);
         let initial_size = Size::new(
             window_state.width.max(800.0),
             window_state.height.max(500.0),
@@ -514,6 +561,7 @@ impl App {
                 update: crate::update::update_status(app.state()),
                 update_progress: None,
                 posters: Posters::default(),
+                avatar: None,
                 now: format::now_secs(),
                 dark: false,
                 width: (initial_size.width - 224.0).max(300.0),
@@ -525,16 +573,23 @@ impl App {
             palette: None,
             toast: None,
             toast_id: 0,
+            avatar_loading: None,
+            profile_refreshed: HashSet::new(),
             _tray: tray,
             app,
         };
         this.data.dark = this.resolve_dark();
+        if saved_page.as_deref() == Some("compare") {
+            this.pages.open_profile_tab(pages::profile::Tab::Compare);
+        }
         let open = this.pages.open(page, &this.app, &this.data);
+        let avatar = this.ensure_avatar();
         let tasks = Task::batch([
             window::oldest().and_then(|id| Task::done(Message::WindowOpened(id))),
             iced::system::theme().map(Message::SystemTheme),
             this.reload_list(),
             open,
+            avatar,
         ]);
         (this, tasks)
     }
@@ -592,16 +647,9 @@ impl App {
         } else {
             Subscription::none()
         };
-        let glide = if self.pages.animating(self.page) && !self.hidden {
-            window::frames()
-                .map(|now| Message::Page(pages::Msg::Home(pages::home::Msg::Frame(now))))
-        } else {
-            Subscription::none()
-        };
         Subscription::batch([
             poll,
             drag,
-            glide,
             events,
             ui_events,
             window::close_requests().map(|_| Message::CloseRequested),
@@ -627,6 +675,38 @@ impl App {
                 Err(_) => Message::Noop,
             },
         )
+    }
+
+    fn ensure_avatar(&mut self) -> Task<Message> {
+        let Some(account) = self.data.account().filter(|a| a.username.is_some()) else {
+            self.data.avatar = None;
+            self.avatar_loading = None;
+            return Task::none();
+        };
+        if let Some(url) = account.avatar_url.clone().filter(|u| !u.is_empty()) {
+            if self.data.avatar.as_ref().is_some_and(|(u, _)| u == &url)
+                || self.avatar_loading.as_deref() == Some(url.as_str())
+            {
+                return Task::none();
+            }
+            self.avatar_loading = Some(url.clone());
+            return load_avatar(url);
+        }
+        let service = account.service;
+        self.data.avatar = None;
+        self.avatar_loading = None;
+        if self.data.connected().is_some() && self.profile_refreshed.insert(service) {
+            return future(
+                &self.app,
+                |app| async move {
+                    let state = app.state();
+                    crate::sync::profile_refresh(state).await?;
+                    Ok(crate::sync::accounts_get(state))
+                },
+                Message::ProfileRefreshed,
+            );
+        }
+        Task::none()
     }
 
     fn show_window(&mut self) -> Task<Message> {
@@ -743,16 +823,10 @@ impl App {
             }
             Message::Menu(menu::Msg::Select(inner)) => Self::needs_posters(inner),
             Message::Palette(palette::Msg::Submit | palette::Msg::Run(_)) => true,
+            Message::Avatar(..) => false,
             Message::Page(msg) => !matches!(
                 msg,
-                pages::Msg::Torrents(_)
-                    | pages::Msg::Settings(_)
-                    | pages::Msg::Taiga(_)
-                    | pages::Msg::Home(
-                        pages::home::Msg::Frame(_)
-                            | pages::home::Msg::Liked(_)
-                            | pages::home::Msg::Seasons(_)
-                    )
+                pages::Msg::Torrents(_) | pages::Msg::Settings(_) | pages::Msg::Taiga(_)
             ),
             _ => false,
         }
@@ -894,12 +968,13 @@ impl App {
                 if !self.settings_saving && !self.settings_dirty {
                     self.data.settings = settings;
                     self.data.dark = self.resolve_dark();
+                    return self.ensure_avatar();
                 }
                 Task::none()
             }
             Message::Accounts(accounts) => {
                 self.data.accounts = accounts;
-                Task::none()
+                self.ensure_avatar()
             }
             Message::List(result) => match result {
                 Ok(list) => {
@@ -1021,6 +1096,24 @@ impl App {
             }
             Message::ClearPosterCache => {
                 self.data.posters.clear();
+                Task::none()
+            }
+            Message::Avatar(url, handle) => {
+                if self.avatar_loading.as_deref() == Some(url.as_str()) {
+                    self.avatar_loading = None;
+                }
+                if self.data.account().and_then(|a| a.avatar_url.as_deref()) == Some(url.as_str())
+                    && let Some(h) = handle
+                {
+                    self.data.avatar = Some((url, h));
+                }
+                Task::none()
+            }
+            Message::ProfileRefreshed(result) => {
+                if let Ok(accounts) = result {
+                    self.data.accounts = accounts;
+                    return self.ensure_avatar();
+                }
                 Task::none()
             }
 
@@ -1410,7 +1503,11 @@ impl App {
         };
         let chip = button(
             row![
-                widgets::avatar(username.as_deref().unwrap_or("?"), 28.0),
+                widgets::avatar(
+                    username.as_deref().unwrap_or("?"),
+                    self.data.avatar_handle(),
+                    28.0,
+                ),
                 column![
                     text(username.clone().unwrap_or_else(|| "Not logged in".into()))
                         .size(13)
@@ -1431,13 +1528,14 @@ impl App {
         } else {
             Page::Settings
         }));
-        let settings = button(icons::icon(Icon::Settings, 16.0))
-            .padding(8)
-            .style(theme::nav_item(self.page == Page::Settings))
-            .on_press(Message::Navigate(Page::Settings));
-        let footer = row![chip, widgets::tip_over(settings, "Settings")]
-            .spacing(4)
-            .align_y(Alignment::Center);
+        let settings = nav_button(
+            Page::Settings,
+            "Settings",
+            Icon::Settings,
+            None,
+            self.page == Page::Settings,
+        );
+        let footer = column![settings, chip].spacing(4);
 
         container(column![
             iced::widget::scrollable(nav)

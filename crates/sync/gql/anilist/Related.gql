@@ -11,7 +11,7 @@ query ($ids: [Int]) {
           }
         }
       }
-      recommendations(sort: RATING_DESC, perPage: 8) {
+      recommendations(sort: RATING_DESC, perPage: 16) {
         nodes {
           rating
           mediaRecommendation {
