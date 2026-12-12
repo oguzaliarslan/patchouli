@@ -147,7 +147,10 @@ pub fn is_supported_image_name(name: &str) -> bool {
         None => return false,
     };
 
-    matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp")
+    matches!(
+        ext.as_str(),
+        "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp"
+    )
 }
 
 /// Returns `true` if `name` refers to a `ComicInfo.xml` metadata file.
@@ -167,14 +170,12 @@ pub fn is_comic_info_name(name: &str) -> bool {
 
 /// Returns `true` if `path` has a recognized manga archive file extension.
 pub fn is_supported_archive_path(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| {
-            matches!(
-                e.to_ascii_lowercase().as_str(),
-                "cbz" | "zip" | "cb7" | "7z" | "cbr" | "rar"
-            )
-        })
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        matches!(
+            e.to_ascii_lowercase().as_str(),
+            "cbz" | "zip" | "cb7" | "7z" | "cbr" | "rar"
+        )
+    })
 }
 
 /// Guesses an image MIME type from a filename extension.

@@ -387,9 +387,7 @@ fn cached_recommendation_ids(anime_id: i32, rows: &[related::Row]) -> Vec<i32> {
     let mut recs: Vec<(i32, i32)> = rows
         .iter()
         .filter(|r| {
-            r.anime_id == anime_id
-                && r.kind == Kind::Recommendation
-                && r.related_id != anime_id
+            r.anime_id == anime_id && r.kind == Kind::Recommendation && r.related_id != anime_id
         })
         .map(|r| (r.rank, r.related_id))
         .collect();
@@ -430,12 +428,13 @@ pub async fn similar_search(app: AppHandle, query: String) -> CommandResult<Opti
                     .await
                     .map_err(CommandError::from_sync)?;
                 let db = Arc::clone(&state.db);
-                let mut matches = crate::host::spawn_blocking(move || -> CommandResult<Vec<Anime>> {
-                    let db = db.lock()?;
-                    anime::upsert_many(&db, &results)?;
-                    Ok(results)
-                })
-                .await??;
+                let mut matches =
+                    crate::host::spawn_blocking(move || -> CommandResult<Vec<Anime>> {
+                        let db = db.lock()?;
+                        anime::upsert_many(&db, &results)?;
+                        Ok(results)
+                    })
+                    .await??;
                 matches.truncate(SIMILAR_MATCH_LIMIT);
                 matches
             }
@@ -468,8 +467,8 @@ pub async fn similar_for_anime(app: AppHandle, anime_id: i32) -> CommandResult<V
     let state = app.state();
     let now = now();
     let db = Arc::clone(&state.db);
-    let cached = crate::host::spawn_blocking(
-        move || -> CommandResult<Option<(bool, Vec<Anime>)>> {
+    let cached =
+        crate::host::spawn_blocking(move || -> CommandResult<Option<(bool, Vec<Anime>)>> {
             let db = db.lock()?;
             let checked = related::checked(&db)?;
             let Some(&checked_at) = checked.get(&anime_id) else {
@@ -485,9 +484,8 @@ pub async fn similar_for_anime(app: AppHandle, anime_id: i32) -> CommandResult<V
                 }
             }
             Ok(Some((fresh, items)))
-        },
-    )
-    .await??;
+        })
+        .await??;
 
     if let Some((true, items)) = cached {
         return Ok(items);
@@ -679,7 +677,14 @@ mod tests {
     fn ranks_local_anime_exact_prefix_contains_and_tiebreakers() {
         let all = vec![
             named_anime(1, "The Frieren Chronicles", "", &[], 500, 9.0), // contains (romaji)
-            named_anime(2, "Sousou no Frieren", "Frieren: Beyond Journey's End", &[], 200, 9.1), // prefix (english)
+            named_anime(
+                2,
+                "Sousou no Frieren",
+                "Frieren: Beyond Journey's End",
+                &[],
+                200,
+                9.1,
+            ), // prefix (english)
             named_anime(3, "Frieren Mini", "", &[], 400, 8.0), // prefix (romaji, higher pop than 2)
             named_anime(4, "Other Show", "", &["FRIEREN"], 10, 7.0), // exact (synonym, case-insensitive)
             named_anime(5, "Custom Show", "", &[], 50, 8.5), // exact via display_title (higher pop than 4)

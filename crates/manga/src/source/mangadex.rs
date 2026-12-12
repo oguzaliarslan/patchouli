@@ -70,7 +70,11 @@ impl MangaDexSource {
             .cloned()
     }
 
-    fn extract_cover_url(&self, manga_id: &str, relationships: &[MdRelationship]) -> Option<String> {
+    fn extract_cover_url(
+        &self,
+        manga_id: &str,
+        relationships: &[MdRelationship],
+    ) -> Option<String> {
         relationships.iter().find_map(|rel| {
             if rel.rel_type == "cover_art" {
                 let file_name = rel

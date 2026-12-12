@@ -1128,7 +1128,10 @@ mod tests {
         );
         let hist = manga_list::history::all(&db).unwrap();
         assert_eq!(hist.len(), 1);
-        assert_eq!((hist[0].manga_id, hist[0].chapter, hist[0].volume), (30002, 12, 2));
+        assert_eq!(
+            (hist[0].manga_id, hist[0].chapter, hist[0].volume),
+            (30002, 12, 2)
+        );
         drop(db);
 
         // No-op re-save.
@@ -1150,11 +1153,24 @@ mod tests {
         );
 
         assert!(sync.delete_manga_entry(30002).unwrap());
-        assert!(manga_list::get(&sync.db(), 30002).unwrap().unwrap().pending_delete);
+        assert!(
+            manga_list::get(&sync.db(), 30002)
+                .unwrap()
+                .unwrap()
+                .pending_delete
+        );
         assert_eq!(
-            manga_list::queue::get(&sync.db(), 30002).unwrap().unwrap().dirty,
+            manga_list::queue::get(&sync.db(), 30002)
+                .unwrap()
+                .unwrap()
+                .dirty,
             MangaFields::empty()
         );
-        assert!(events.lock().unwrap().contains(&SyncEvent::MangaListChanged));
+        assert!(
+            events
+                .lock()
+                .unwrap()
+                .contains(&SyncEvent::MangaListChanged)
+        );
     }
 }

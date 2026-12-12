@@ -34,8 +34,7 @@ pub fn all(conn: &Connection) -> Result<Vec<MangaListEntry>> {
 }
 
 pub fn by_status(conn: &Connection, status: ListStatus) -> Result<Vec<MangaListEntry>> {
-    let mut stmt =
-        conn.prepare("SELECT * FROM manga_list WHERE status = ?1 ORDER BY media_id")?;
+    let mut stmt = conn.prepare("SELECT * FROM manga_list WHERE status = ?1 ORDER BY media_id")?;
     let rows = stmt.query_map([status as i32], from_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
@@ -99,8 +98,7 @@ fn from_row(row: &Row) -> rusqlite::Result<MangaListEntry> {
 pub mod queue {
     use super::*;
 
-    const INSERT_QUEUE: &str =
-        "INSERT OR REPLACE INTO manga_queue(manga_id, dirty, time, retry_count, last_error) \
+    const INSERT_QUEUE: &str = "INSERT OR REPLACE INTO manga_queue(manga_id, dirty, time, retry_count, last_error) \
          VALUES(:manga_id, :dirty, :time, :retry_count, :last_error)";
 
     pub fn all(conn: &Connection) -> Result<Vec<MangaQueueItem>> {
@@ -268,7 +266,10 @@ mod tests {
         };
         queue::upsert(&conn, &late).unwrap();
         queue::upsert(&conn, &early).unwrap();
-        assert_eq!(queue::all(&conn).unwrap(), vec![early.clone(), late.clone()]);
+        assert_eq!(
+            queue::all(&conn).unwrap(),
+            vec![early.clone(), late.clone()]
+        );
         assert_eq!(queue::get(&conn, 2).unwrap(), Some(early));
 
         assert!(queue::remove(&conn, 2).unwrap());

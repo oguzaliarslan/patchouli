@@ -2,15 +2,11 @@
 
 use std::sync::{Arc, Mutex};
 
-use patchouli_core::{
-    ListStatus, MangaFields, MangaListEntry, MangaStatus, MangaType, ServiceId,
-};
+use patchouli_core::{ListStatus, MangaFields, MangaListEntry, MangaStatus, MangaType, ServiceId};
 use patchouli_db::{Connection, manga, manga_list};
 use patchouli_sync::anilist::AniList;
 use patchouli_sync::myanimelist::{Endpoints, MyAnimeList};
-use patchouli_sync::{
-    Account, Client, Credentials, SyncEvent, Synchronizer, manga_page_url,
-};
+use patchouli_sync::{Account, Client, Credentials, SyncEvent, Synchronizer, manga_page_url};
 use serde_json::{Value, json};
 use wiremock::matchers::{body_partial_json, body_string_contains, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -138,7 +134,10 @@ async fn anilist_fetch_manga_list_dedups_and_parses_volumes() {
     assert_eq!(remote.manga[0].chapters, -1);
     assert_eq!(remote.manga[0].volumes, 42);
     assert_eq!(remote.manga[0].authors, ["Kentaro Miura"]);
-    assert_eq!(client.manga_page_url(30002), "https://anilist.co/manga/30002");
+    assert_eq!(
+        client.manga_page_url(30002),
+        "https://anilist.co/manga/30002"
+    );
 }
 
 #[tokio::test]
@@ -241,7 +240,10 @@ async fn anilist_synchronizer_saves_deletes_and_syncs_manga() {
         assert_eq!(saved.id, 777);
         assert_eq!(saved.read_chapters, 50);
         assert_eq!(saved.read_volumes, 6);
-        assert_eq!(manga::get(&db, 30002).unwrap().unwrap().titles.romaji, "Manga 30002");
+        assert_eq!(
+            manga::get(&db, 30002).unwrap().unwrap().titles.romaji,
+            "Manga 30002"
+        );
     }
 
     // Delete and flush manga queue.
@@ -262,7 +264,10 @@ async fn anilist_synchronizer_saves_deletes_and_syncs_manga() {
 #[tokio::test]
 async fn mal_fetch_manga_list_follows_paging() {
     let server = MockServer::start().await;
-    let next = format!("{}/users/reader/mangalist?offset=1&limit=1000", server.uri());
+    let next = format!(
+        "{}/users/reader/mangalist?offset=1&limit=1000",
+        server.uri()
+    );
     Mock::given(method("GET"))
         .and(path("/users/reader/mangalist"))
         .and(query_param("offset", "0"))
@@ -468,7 +473,10 @@ async fn mal_synchronizer_flushes_manga_queue_without_touching_anime() {
 
     let db = db.lock().unwrap();
     assert_eq!(
-        patchouli_db::list::get(&db, 1).unwrap().unwrap().watched_episodes,
+        patchouli_db::list::get(&db, 1)
+            .unwrap()
+            .unwrap()
+            .watched_episodes,
         26
     );
     let manga_entry = manga_list::get(&db, 1).unwrap().unwrap();

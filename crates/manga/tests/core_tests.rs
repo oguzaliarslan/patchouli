@@ -23,7 +23,8 @@ use patchouli_manga::source::{LocalSource, MangaSource};
 fn make_png(width: u32, height: u32, color: [u8; 4]) -> Vec<u8> {
     let img = RgbaImage::from_pixel(width, height, Rgba(color));
     let mut out = std::io::Cursor::new(Vec::new());
-    img.write_to(&mut out, ImageFormat::Png).expect("encode png");
+    img.write_to(&mut out, ImageFormat::Png)
+        .expect("encode png");
     out.into_inner()
 }
 
@@ -83,10 +84,22 @@ fn compute_spreads_modes_cover_offset_and_wide_detection() {
     assert_eq!(
         single,
         vec![
-            Spread { left: Some(0), right: None },
-            Spread { left: Some(1), right: None },
-            Spread { left: Some(2), right: None },
-            Spread { left: Some(3), right: None },
+            Spread {
+                left: Some(0),
+                right: None
+            },
+            Spread {
+                left: Some(1),
+                right: None
+            },
+            Spread {
+                left: Some(2),
+                right: None
+            },
+            Spread {
+                left: Some(3),
+                right: None
+            },
         ]
     );
 
@@ -104,10 +117,22 @@ fn compute_spreads_modes_cover_offset_and_wide_detection() {
     assert_eq!(
         rtl,
         vec![
-            Spread { left: None, right: Some(0) },
-            Spread { left: None, right: Some(1) },
-            Spread { left: Some(2), right: None },
-            Spread { left: Some(4), right: Some(3) },
+            Spread {
+                left: None,
+                right: Some(0)
+            },
+            Spread {
+                left: None,
+                right: Some(1)
+            },
+            Spread {
+                left: Some(2),
+                right: None
+            },
+            Spread {
+                left: Some(4),
+                right: Some(3)
+            },
         ]
     );
     assert_eq!(spread_index_for_page(&rtl, 0), Some(0));
@@ -122,10 +147,22 @@ fn compute_spreads_modes_cover_offset_and_wide_detection() {
     assert_eq!(
         ltr,
         vec![
-            Spread { left: Some(0), right: Some(1) },
-            Spread { left: Some(2), right: None },
-            Spread { left: Some(3), right: Some(4) },
-            Spread { left: Some(5), right: None },
+            Spread {
+                left: Some(0),
+                right: Some(1)
+            },
+            Spread {
+                left: Some(2),
+                right: None
+            },
+            Spread {
+                left: Some(3),
+                right: Some(4)
+            },
+            Spread {
+                left: Some(5),
+                right: None
+            },
         ]
     );
 }
@@ -210,9 +247,21 @@ fn parse_chapter_filename_handles_common_patterns() {
 #[test]
 fn folder_archive_reads_pages_in_natural_order_and_comic_info() {
     let tmp = TempDir::new().unwrap();
-    fs::write(tmp.path().join("page_10.png"), make_png(30, 40, [10, 0, 0, 255])).unwrap();
-    fs::write(tmp.path().join("page_2.png"), make_png(20, 40, [2, 0, 0, 255])).unwrap();
-    fs::write(tmp.path().join("page_1.png"), make_png(10, 40, [1, 0, 0, 255])).unwrap();
+    fs::write(
+        tmp.path().join("page_10.png"),
+        make_png(30, 40, [10, 0, 0, 255]),
+    )
+    .unwrap();
+    fs::write(
+        tmp.path().join("page_2.png"),
+        make_png(20, 40, [2, 0, 0, 255]),
+    )
+    .unwrap();
+    fs::write(
+        tmp.path().join("page_1.png"),
+        make_png(10, 40, [1, 0, 0, 255]),
+    )
+    .unwrap();
     fs::write(tmp.path().join("readme.txt"), b"ignore me").unwrap();
     fs::write(
         tmp.path().join("ComicInfo.xml"),
@@ -228,8 +277,14 @@ fn folder_archive_reads_pages_in_natural_order_and_comic_info() {
         descs.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(),
         vec!["page_1.png", "page_2.png", "page_10.png"]
     );
-    assert_eq!(arch.read_page_dimensions(0).unwrap(), Some(PageDim::new(10, 40)));
-    assert_eq!(arch.read_page_dimensions(2).unwrap(), Some(PageDim::new(30, 40)));
+    assert_eq!(
+        arch.read_page_dimensions(0).unwrap(),
+        Some(PageDim::new(10, 40))
+    );
+    assert_eq!(
+        arch.read_page_dimensions(2).unwrap(),
+        Some(PageDim::new(30, 40))
+    );
 
     let ci = arch.comic_info().unwrap().expect("comic info");
     assert_eq!(ci.series.as_deref(), Some("FolderTest"));
@@ -245,7 +300,11 @@ fn cbz_archive_and_misnamed_cbr_magic_byte_fallback() {
     assert_eq!(detect_format(&cbz_path).unwrap(), ArchiveFormat::Zip);
     let arch = CbzArchive::open(&cbz_path).expect("open cbz");
     assert_eq!(arch.page_count(), 3);
-    let names: Vec<String> = arch.page_descriptors().into_iter().map(|d| d.name).collect();
+    let names: Vec<String> = arch
+        .page_descriptors()
+        .into_iter()
+        .map(|d| d.name)
+        .collect();
     assert_eq!(names, vec!["page_1.png", "page_2.png", "page_10.png"]);
 
     let p0 = arch.read_page(0).unwrap();
@@ -409,7 +468,11 @@ async fn local_source_scans_series_chapters_and_pages() {
     let tmp = TempDir::new().unwrap();
     let series_dir = tmp.path().join("Berserk");
     fs::create_dir(&series_dir).unwrap();
-    fs::write(series_dir.join("cover.png"), make_png(64, 96, [9, 9, 9, 255])).unwrap();
+    fs::write(
+        series_dir.join("cover.png"),
+        make_png(64, 96, [9, 9, 9, 255]),
+    )
+    .unwrap();
     write_sample_cbz(&series_dir.join("Berserk v01 c001.cbz"), true);
 
     let ch2_dir = series_dir.join("Ch. 02 - Brand");
@@ -419,7 +482,8 @@ async fn local_source_scans_series_chapters_and_pages() {
     // Standalone archive directly inside root
     write_sample_cbz(&tmp.path().join("Oneshot Story.cbz"), false);
 
-    let source = LocalSource::new(SourceConfig::local("local-1", "My Library", tmp.path())).unwrap();
+    let source =
+        LocalSource::new(SourceConfig::local("local-1", "My Library", tmp.path())).unwrap();
     let library = source.list_library().await.unwrap();
     assert_eq!(library.len(), 2);
 

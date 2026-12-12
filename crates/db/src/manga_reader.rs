@@ -80,7 +80,9 @@ fn optional_f32(row: &Row, column: &str) -> rusqlite::Result<Option<f32>> {
         ValueRef::Null => Ok(None),
         ValueRef::Integer(i) => Ok(Some(i as f32)),
         ValueRef::Real(f) => Ok(Some(f as f32)),
-        ValueRef::Text(t) => Ok(std::str::from_utf8(t).ok().and_then(|s| s.trim().parse().ok())),
+        ValueRef::Text(t) => Ok(std::str::from_utf8(t)
+            .ok()
+            .and_then(|s| s.trim().parse().ok())),
         ValueRef::Blob(_) => Ok(None),
     }
 }
@@ -201,7 +203,8 @@ pub fn get_series_by_external(
 }
 
 pub fn list_series(conn: &Connection) -> Result<Vec<LibrarySeries>> {
-    let mut stmt = conn.prepare("SELECT * FROM library_series ORDER BY title COLLATE NOCASE ASC, id ASC")?;
+    let mut stmt =
+        conn.prepare("SELECT * FROM library_series ORDER BY title COLLATE NOCASE ASC, id ASC")?;
     let rows = stmt.query_map([], series_from_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
@@ -264,7 +267,10 @@ pub fn touch_series_last_read(conn: &Connection, series_id: i64, timestamp: i64)
 /// Deletes a series and all of its chapters.
 pub fn delete_series(conn: &Connection, series_id: i64) -> Result<bool> {
     crate::in_transaction(conn, |conn| {
-        conn.execute("DELETE FROM library_chapters WHERE series_id = ?1", [series_id])?;
+        conn.execute(
+            "DELETE FROM library_chapters WHERE series_id = ?1",
+            [series_id],
+        )?;
         Ok(conn.execute("DELETE FROM library_series WHERE id = ?1", [series_id])? > 0)
     })
 }
@@ -433,7 +439,10 @@ pub fn delete_chapter(conn: &Connection, chapter_id: i64) -> Result<bool> {
 }
 
 pub fn delete_chapters_for_series(conn: &Connection, series_id: i64) -> Result<usize> {
-    Ok(conn.execute("DELETE FROM library_chapters WHERE series_id = ?1", [series_id])?)
+    Ok(conn.execute(
+        "DELETE FROM library_chapters WHERE series_id = ?1",
+        [series_id],
+    )?)
 }
 
 fn chapter_from_row(row: &Row) -> rusqlite::Result<LibraryChapter> {
@@ -605,7 +614,10 @@ mod tests {
         assert_eq!(chapters[1].external_id, "ch10");
 
         // Parent series last_read_at was bumped.
-        assert_eq!(get_series(&conn, sid).unwrap().unwrap().last_read_at, 1_700_000_500);
+        assert_eq!(
+            get_series(&conn, sid).unwrap().unwrap().last_read_at,
+            1_700_000_500
+        );
 
         // Deleting series cascades chapters.
         assert!(delete_series(&conn, sid).unwrap());

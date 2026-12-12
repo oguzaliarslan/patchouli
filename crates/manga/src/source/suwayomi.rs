@@ -225,16 +225,8 @@ impl SuwayomiSource {
             extract_tracker_ids(url, &mut anilist_id, &mut mal_id);
         }
 
-        let authors = raw
-            .author
-            .as_deref()
-            .map(split_csv)
-            .unwrap_or_default();
-        let artists = raw
-            .artist
-            .as_deref()
-            .map(split_csv)
-            .unwrap_or_default();
+        let authors = raw.author.as_deref().map(split_csv).unwrap_or_default();
+        let artists = raw.artist.as_deref().map(split_csv).unwrap_or_default();
 
         SeriesDetail {
             summary: SeriesSummary {
@@ -345,7 +337,9 @@ impl MangaSource for SuwayomiSource {
         if let Some(rest) = query.strip_prefix("source:")
             && let Some((ext_id, term)) = rest.split_once(':')
         {
-            return self.search_source(ext_id.trim(), term.trim(), page + 1).await;
+            return self
+                .search_source(ext_id.trim(), term.trim(), page + 1)
+                .await;
         }
         if let Some(ext_id) = self.config.extension_source_id.as_deref() {
             return self.search_source(ext_id, query, page + 1).await;
@@ -730,7 +724,9 @@ struct RawChapter {
     page_count: Option<i32>,
 }
 
-fn deserialize_opt_i64_flexible<'de, D>(deserializer: D) -> std::result::Result<Option<i64>, D::Error>
+fn deserialize_opt_i64_flexible<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<i64>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {

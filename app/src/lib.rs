@@ -39,8 +39,8 @@ use serde::Serialize;
 
 use crate::credentials::KeyringStore;
 pub use crate::error::{CommandError, CommandResult};
-pub use crate::host::{AppHandle, Event};
 use crate::host::WeakAppHandle;
+pub use crate::host::{AppHandle, Event};
 use crate::recognition::RecognitionCache;
 use crate::sharing::Sharing;
 use crate::tracking::Tracker;

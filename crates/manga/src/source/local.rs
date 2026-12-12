@@ -360,7 +360,10 @@ impl MangaSource for LocalSource {
     ) -> Result<PageData> {
         let chapter_path = self.resolve_rel_path(chapter_id)?;
         let index = page.index;
-        let mime_hint = page.mime_type.clone().or_else(|| guess_image_mime(&page.name));
+        let mime_hint = page
+            .mime_type
+            .clone()
+            .or_else(|| guess_image_mime(&page.name));
         let source_name = self.config.name.clone();
         tokio::task::spawn_blocking(move || {
             let archive = open_archive(&chapter_path)?;
@@ -406,10 +409,7 @@ fn build_chapter_info(root: &Path, series_id: &str, path: &Path) -> Result<Chapt
         .and_then(|c| c.number.as_deref())
         .and_then(|n| n.parse::<f32>().ok())
         .or(parsed.chapter);
-    let volume_number = comic_info
-        .as_ref()
-        .and_then(|c| c.volume)
-        .or(parsed.volume);
+    let volume_number = comic_info.as_ref().and_then(|c| c.volume).or(parsed.volume);
     let title = comic_info
         .as_ref()
         .and_then(|c| c.title.clone())

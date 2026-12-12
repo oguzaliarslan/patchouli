@@ -409,12 +409,7 @@ impl State {
                     .similar
                     .iter()
                     .flat_map(|res| res.items.iter().chain(res.matches.iter()))
-                    .chain(
-                        self.groups
-                            .iter()
-                            .flatten()
-                            .flat_map(|g| g.items.iter()),
-                    )
+                    .chain(self.groups.iter().flatten().flat_map(|g| g.items.iter()))
                     .chain(self.sequels.iter().flatten().map(|s| &s.anime))
                     .find(|a| a.id == anime_id)
                 {
@@ -497,11 +492,11 @@ impl State {
                     .iter()
                     .map(|anime| {
                         let active = anime.id == res.seed.id;
-                        button(
-                            text(data.anime_title(anime))
-                                .size(12)
-                                .font(if active { widgets::BOLD } else { widgets::FONT }),
-                        )
+                        button(text(data.anime_title(anime)).size(12).font(if active {
+                            widgets::BOLD
+                        } else {
+                            widgets::FONT
+                        }))
                         .padding([3, 9])
                         .style(match_chip(active))
                         .on_press_maybe(
@@ -510,11 +505,8 @@ impl State {
                         .into()
                     })
                     .collect();
-                similar_section = similar_section.push(
-                    iced::widget::Row::with_children(chips)
-                        .spacing(6)
-                        .wrap(),
-                );
+                similar_section =
+                    similar_section.push(iced::widget::Row::with_children(chips).spacing(6).wrap());
             }
 
             let items = self.visible_similar(data);
@@ -584,9 +576,12 @@ impl State {
                             .into_iter()
                             .map(|anime| suggestion_card(anime, airing_text(anime), 1, data))
                             .collect();
-                        page = page
-                            .push(head)
-                            .push(widgets::grid(cards, data.width - 56.0, 150.0, 14.0));
+                        page = page.push(head).push(widgets::grid(
+                            cards,
+                            data.width - 56.0,
+                            150.0,
+                            14.0,
+                        ));
                     }
                 }
             }
@@ -629,14 +624,12 @@ impl State {
                         let cards = items
                             .into_iter()
                             .map(|s| {
-                                let detail = [
-                                    airing_text(&s.anime),
-                                    format!("after {}", s.because_title),
-                                ]
-                                .into_iter()
-                                .filter(|t| !t.is_empty())
-                                .collect::<Vec<_>>()
-                                .join(" · ");
+                                let detail =
+                                    [airing_text(&s.anime), format!("after {}", s.because_title)]
+                                        .into_iter()
+                                        .filter(|t| !t.is_empty())
+                                        .collect::<Vec<_>>()
+                                        .join(" · ");
                                 suggestion_card(&s.anime, detail, 3, data)
                             })
                             .collect();
@@ -691,10 +684,7 @@ fn similar_card<'a>(anime: &'a Anime, data: &'a Data) -> Element<'a, Message> {
     .on_press(Message::OpenAnime(anime.id, DialogTab::Details));
 
     let action: Element<'a, Message> = if let Some(item) = data.item(anime.id) {
-        widgets::badge_styled(
-            format::status_label(item.entry.status),
-            theme::badge_accent,
-        )
+        widgets::badge_styled(format::status_label(item.entry.status), theme::badge_accent)
     } else {
         widgets::btn_icon(
             Icon::Plus,

@@ -234,6 +234,10 @@ mod tests {
             HashMap::from([(2, 30002)])
         );
         id_map::clear(&conn).unwrap();
-        assert!(id_map::get_many(&conn, al, mal, &[30002]).unwrap().is_empty());
+        assert!(
+            id_map::get_many(&conn, al, mal, &[30002])
+                .unwrap()
+                .is_empty()
+        );
     }
 }

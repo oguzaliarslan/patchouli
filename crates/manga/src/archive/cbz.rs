@@ -31,8 +31,9 @@ impl CbzArchive {
     /// Opens a ZIP or CBZ file and indexes all image entries in natural order.
     pub fn open(path: &Path) -> Result<Self> {
         let file = File::open(path)?;
-        let mut archive = ZipArchive::new(file)
-            .map_err(|e| MangaError::Archive(format!("failed to open zip {}: {e}", path.display())))?;
+        let mut archive = ZipArchive::new(file).map_err(|e| {
+            MangaError::Archive(format!("failed to open zip {}: {e}", path.display()))
+        })?;
 
         let mut pages = Vec::new();
         let mut comic_info_index = None;
@@ -109,9 +110,9 @@ impl PageArchive for CbzArchive {
             .archive
             .lock()
             .map_err(|_| MangaError::Archive("zip archive mutex poisoned".to_string()))?;
-        let mut zip_file = guard.by_index(idx).map_err(|e| {
-            MangaError::Archive(format!("failed to extract ComicInfo.xml: {e}"))
-        })?;
+        let mut zip_file = guard
+            .by_index(idx)
+            .map_err(|e| MangaError::Archive(format!("failed to extract ComicInfo.xml: {e}")))?;
         let mut buf = Vec::with_capacity(zip_file.size() as usize);
         zip_file.read_to_end(&mut buf)?;
         Ok(Some(parse_comic_info_bytes(&buf)?))

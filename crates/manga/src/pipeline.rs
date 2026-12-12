@@ -89,8 +89,8 @@ pub fn decode_and_slice(bytes: &[u8], max_dim: u32) -> Result<Vec<DecodedPage>> 
         .map_err(|e| MangaError::Image(format!("failed to decode image: {e}")))?;
 
     if dyn_img.width() > max_dim {
-        let new_h = ((dyn_img.height() as u64 * max_dim as u64) / dyn_img.width() as u64)
-            .max(1) as u32;
+        let new_h =
+            ((dyn_img.height() as u64 * max_dim as u64) / dyn_img.width() as u64).max(1) as u32;
         dyn_img = dyn_img.resize_exact(max_dim, new_h, FilterType::Triangle);
     }
 
@@ -191,7 +191,9 @@ impl PrefetchPlanner {
         }
         let clamped_current = current.min(total_pages - 1);
         let start = clamped_current.saturating_sub(self.behind);
-        let end = clamped_current.saturating_add(self.ahead).min(total_pages - 1);
+        let end = clamped_current
+            .saturating_add(self.ahead)
+            .min(total_pages - 1);
         Some(start..=end)
     }
 
@@ -401,9 +403,7 @@ impl PageWindowCache {
             .iter()
             .filter(|&(&idx, _)| idx != protected_page)
             .max_by_key(|&(&idx, entry)| {
-                let outside_window = active_window
-                    .as_ref()
-                    .is_some_and(|w| !w.contains(&idx));
+                let outside_window = active_window.as_ref().is_some_and(|w| !w.contains(&idx));
                 let distance = idx.abs_diff(self.current_page);
                 let is_behind = idx < self.current_page;
                 // Higher key = evicted sooner:

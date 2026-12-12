@@ -3,8 +3,8 @@
 use std::cmp::Ordering;
 use std::sync::OnceLock;
 
-use quick_xml::{Reader, XmlVersion};
 use quick_xml::events::Event;
+use quick_xml::{Reader, XmlVersion};
 use regex::Regex;
 
 use crate::error::{MangaError, Result};
@@ -43,7 +43,11 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
             let a_trim = trim_leading_zeros(a_run);
             let b_trim = trim_leading_zeros(b_run);
 
-            match a_trim.len().cmp(&b_trim.len()).then_with(|| a_trim.cmp(b_trim)) {
+            match a_trim
+                .len()
+                .cmp(&b_trim.len())
+                .then_with(|| a_trim.cmp(b_trim))
+            {
                 Ordering::Equal => {
                     if tiebreak == Ordering::Equal {
                         tiebreak = a_run.len().cmp(&b_run.len());
@@ -130,8 +134,7 @@ pub fn parse_comic_info(xml: &str) -> Result<ComicInfo> {
                 if current_tag.is_some() {
                     if let Ok(Some(ch)) = e.resolve_char_ref() {
                         text_buf.push(ch);
-                    } else if let Some(resolved) =
-                        quick_xml::escape::resolve_xml_entity(e.as_ref())
+                    } else if let Some(resolved) = quick_xml::escape::resolve_xml_entity(e.as_ref())
                     {
                         text_buf.push_str(resolved);
                     }
@@ -167,7 +170,12 @@ fn apply_comic_info_field(info: &mut ComicInfo, tag: &str, value: &str) {
         "genre" => {
             for part in value.split(',') {
                 let g = part.trim();
-                if !g.is_empty() && !info.genres.iter().any(|existing| existing.eq_ignore_ascii_case(g)) {
+                if !g.is_empty()
+                    && !info
+                        .genres
+                        .iter()
+                        .any(|existing| existing.eq_ignore_ascii_case(g))
+                {
                     info.genres.push(g.to_string());
                 }
             }

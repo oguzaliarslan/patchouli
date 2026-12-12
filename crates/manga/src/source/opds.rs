@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::sync::RwLock;
 
 use async_trait::async_trait;
-use quick_xml::{Reader, XmlVersion};
 use quick_xml::events::Event;
+use quick_xml::{Reader, XmlVersion};
 use reqwest::Client;
 
 use crate::error::{MangaError, Result};
@@ -58,7 +58,10 @@ impl OpdsSource {
 
     async fn fetch_feed(&self, url: &str) -> Result<OpdsFeed> {
         let resp = apply_auth(self.client.get(url), &self.config.auth)
-            .header(reqwest::header::ACCEPT, "application/atom+xml, application/xml, text/xml")
+            .header(
+                reqwest::header::ACCEPT,
+                "application/atom+xml, application/xml, text/xml",
+            )
             .send()
             .await?
             .error_for_status()?;
@@ -169,7 +172,8 @@ impl MangaSource for OpdsSource {
     async fn search(&self, query: &str, _page: u32) -> Result<Vec<SeriesSummary>> {
         let root = self.fetch_feed(&self.base_url).await?;
         if let Some(search_link) = root.search_link() {
-            let encoded = url::form_urlencoded::byte_serialize(query.as_bytes()).collect::<String>();
+            let encoded =
+                url::form_urlencoded::byte_serialize(query.as_bytes()).collect::<String>();
             let template = unescape_template_braces(&search_link.href);
             let search_url = if template.contains("{searchTerms}") {
                 template.replace("{searchTerms}", &encoded)
@@ -199,9 +203,11 @@ impl MangaSource for OpdsSource {
 
     async fn series_detail(&self, series_id: &str) -> Result<SeriesDetail> {
         let root = self.fetch_feed(&self.base_url).await?;
-        if let Some(entry) = root.entries.iter().find(|e| {
-            e.id == series_id || e.subsection_href().is_some_and(|h| h == series_id)
-        }) {
+        if let Some(entry) = root
+            .entries
+            .iter()
+            .find(|e| e.id == series_id || e.subsection_href().is_some_and(|h| h == series_id))
+        {
             return Ok(SeriesDetail {
                 summary: self.entry_to_summary(entry),
                 alt_titles: Vec::new(),
@@ -318,7 +324,8 @@ impl MangaSource for OpdsSource {
 
 /// Expands an OPDS-PSE URI template (0-indexed `{pageNumber}`, stripping optional `{maxWidth}` tokens).
 pub fn expand_pse_template(template: &str, page_index: usize) -> String {
-    let mut url = unescape_template_braces(template).replace("{pageNumber}", &page_index.to_string());
+    let mut url =
+        unescape_template_braces(template).replace("{pageNumber}", &page_index.to_string());
     // Strip common optional maxWidth placeholders like `&width={maxWidth}` or `{&maxWidth}`.
     url = url
         .replace("{&maxWidth}", "")
@@ -345,7 +352,9 @@ struct OpdsFeed {
 
 impl OpdsFeed {
     fn search_link(&self) -> Option<&OpdsLink> {
-        self.links.iter().find(|l| l.rel.eq_ignore_ascii_case("search"))
+        self.links
+            .iter()
+            .find(|l| l.rel.eq_ignore_ascii_case("search"))
     }
 }
 
@@ -513,8 +522,7 @@ fn parse_opds_feed(xml: &str, feed_url: &str) -> Result<OpdsFeed> {
                 if current_tag.is_some() {
                     if let Ok(Some(ch)) = e.resolve_char_ref() {
                         text_buf.push(ch);
-                    } else if let Some(resolved) =
-                        quick_xml::escape::resolve_xml_entity(e.as_ref())
+                    } else if let Some(resolved) = quick_xml::escape::resolve_xml_entity(e.as_ref())
                     {
                         text_buf.push_str(resolved);
                     }
@@ -534,10 +542,7 @@ fn parse_opds_feed(xml: &str, feed_url: &str) -> Result<OpdsFeed> {
     Ok(feed)
 }
 
-fn parse_link_attrs(
-    e: &quick_xml::events::BytesStart<'_>,
-    feed_url: &str,
-) -> Result<OpdsLink> {
+fn parse_link_attrs(e: &quick_xml::events::BytesStart<'_>, feed_url: &str) -> Result<OpdsLink> {
     let mut link = OpdsLink::default();
     for attr in e.attributes() {
         let attr = attr.map_err(|err| MangaError::Xml(err.to_string()))?;

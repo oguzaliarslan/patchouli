@@ -160,9 +160,15 @@ fn find_rar_extractor() -> Option<(ExtractorKind, PathBuf)> {
     {
         let standard_paths = [
             (ExtractorKind::SevenZip, r"C:\Program Files\7-Zip\7z.exe"),
-            (ExtractorKind::SevenZip, r"C:\Program Files (x86)\7-Zip\7z.exe"),
+            (
+                ExtractorKind::SevenZip,
+                r"C:\Program Files (x86)\7-Zip\7z.exe",
+            ),
             (ExtractorKind::Unrar, r"C:\Program Files\WinRAR\UnRAR.exe"),
-            (ExtractorKind::Unrar, r"C:\Program Files (x86)\WinRAR\UnRAR.exe"),
+            (
+                ExtractorKind::Unrar,
+                r"C:\Program Files (x86)\WinRAR\UnRAR.exe",
+            ),
         ];
         for (kind, p) in standard_paths {
             let pb = PathBuf::from(p);

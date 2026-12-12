@@ -311,8 +311,14 @@ pub fn parse_manga(json: &Value) -> Option<Manga> {
         .collect();
     let mut authors = Vec::new();
     for entry in json["authors"].as_array().into_iter().flatten() {
-        let first = entry["node"]["first_name"].as_str().unwrap_or_default().trim();
-        let last = entry["node"]["last_name"].as_str().unwrap_or_default().trim();
+        let first = entry["node"]["first_name"]
+            .as_str()
+            .unwrap_or_default()
+            .trim();
+        let last = entry["node"]["last_name"]
+            .as_str()
+            .unwrap_or_default()
+            .trim();
         let full = match (first.is_empty(), last.is_empty()) {
             (false, false) => format!("{first} {last}"),
             (false, true) => first.to_owned(),

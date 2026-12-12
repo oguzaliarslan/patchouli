@@ -76,9 +76,9 @@ fn commands(data: &Data) -> Vec<Command> {
         keywords: "profile".into(),
         action: Message::Batch(vec![
             Message::Navigate(Page::Profile),
-            Message::Page(super::pages::Msg::Profile(
-                super::pages::profile::Msg::Tab(super::pages::profile::Tab::Compare),
-            )),
+            Message::Page(super::pages::Msg::Profile(super::pages::profile::Msg::Tab(
+                super::pages::profile::Tab::Compare,
+            ))),
         ]),
         anime: false,
     });

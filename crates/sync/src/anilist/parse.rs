@@ -248,7 +248,10 @@ pub fn parse_manga(json: &Value) -> Option<Manga> {
             .filter(|name| !name.is_empty()),
     );
     for edge in json["staff"]["edges"].as_array().into_iter().flatten() {
-        let role = edge["role"].as_str().unwrap_or_default().to_ascii_lowercase();
+        let role = edge["role"]
+            .as_str()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
         let is_author = role.is_empty()
             || role.contains("story")
             || role.contains("art")

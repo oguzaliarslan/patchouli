@@ -8,8 +8,7 @@ use std::collections::HashSet;
 
 use patchouli_core::anime::{Status, Type};
 use patchouli_core::{
-    Anime, Fields, FuzzyDate, ListEntry, ListStatus, Manga, MangaFields, MangaListEntry,
-    SeasonName,
+    Anime, Fields, FuzzyDate, ListEntry, ListStatus, Manga, MangaFields, MangaListEntry, SeasonName,
 };
 use serde_json::{Value, json};
 

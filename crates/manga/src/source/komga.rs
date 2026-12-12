@@ -50,7 +50,10 @@ impl KomgaSource {
             id: s.id.clone(),
             source_id: self.config.id.clone(),
             title,
-            cover_url: Some(format!("{}/api/v1/series/{}/thumbnail", self.base_url, s.id)),
+            cover_url: Some(format!(
+                "{}/api/v1/series/{}/thumbnail",
+                self.base_url, s.id
+            )),
             cover_path: None,
             unread_count: s.books_unread_count,
             in_library: true,
@@ -115,10 +118,13 @@ impl MangaSource for KomgaSource {
 
     async fn list_library(&self) -> Result<Vec<SeriesSummary>> {
         let url = format!("{}/api/v1/series", self.base_url);
-        let resp = apply_auth(self.client.get(&url).query(&[("size", "100")]), &self.config.auth)
-            .send()
-            .await?
-            .error_for_status()?;
+        let resp = apply_auth(
+            self.client.get(&url).query(&[("size", "100")]),
+            &self.config.auth,
+        )
+        .send()
+        .await?
+        .error_for_status()?;
         let page: KomgaPage<KomgaSeries> = resp.json().await?;
         Ok(page
             .content
@@ -188,11 +194,7 @@ impl MangaSource for KomgaSource {
 
         Ok(SeriesDetail {
             summary,
-            alt_titles: meta
-                .alternate_titles
-                .into_iter()
-                .map(|t| t.title)
-                .collect(),
+            alt_titles: meta.alternate_titles.into_iter().map(|t| t.title).collect(),
             description: meta.summary.filter(|d| !d.is_empty()),
             authors,
             artists,
@@ -208,10 +210,9 @@ impl MangaSource for KomgaSource {
     async fn list_chapters(&self, series_id: &str) -> Result<Vec<ChapterInfo>> {
         let url = format!("{}/api/v1/series/{series_id}/books", self.base_url);
         let resp = apply_auth(
-            self.client.get(&url).query(&[
-                ("size", "500"),
-                ("sort", "metadata.numberSort,asc"),
-            ]),
+            self.client
+                .get(&url)
+                .query(&[("size", "500"), ("sort", "metadata.numberSort,asc")]),
             &self.config.auth,
         )
         .send()

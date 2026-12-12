@@ -363,7 +363,13 @@ async fn opds_atom_feed_and_pse_page_streaming() {
     let lib = source.list_library().await.unwrap();
     assert_eq!(lib.len(), 1);
     assert_eq!(lib[0].title, "Vagabond");
-    assert!(lib[0].cover_url.as_deref().unwrap().ends_with("/covers/vagabond.jpg"));
+    assert!(
+        lib[0]
+            .cover_url
+            .as_deref()
+            .unwrap()
+            .ends_with("/covers/vagabond.jpg")
+    );
 
     let detail = source.series_detail(&lib[0].id).await.unwrap();
     assert_eq!(detail.authors, vec!["Takehiko Inoue"]);
@@ -375,9 +381,18 @@ async fn opds_atom_feed_and_pse_page_streaming() {
     assert_eq!(chapters[0].chapter_number, Some(1.0));
     assert_eq!(chapters[0].page_count, Some(3));
 
-    let pages = source.list_pages(&lib[0].id, &chapters[0].id).await.unwrap();
+    let pages = source
+        .list_pages(&lib[0].id, &chapters[0].id)
+        .await
+        .unwrap();
     assert_eq!(pages.len(), 3);
-    assert!(pages[0].url.as_deref().unwrap().ends_with("/opds/books/10/page/0"));
+    assert!(
+        pages[0]
+            .url
+            .as_deref()
+            .unwrap()
+            .ends_with("/opds/books/10/page/0")
+    );
 
     let page0 = source
         .fetch_page(&lib[0].id, &chapters[0].id, &pages[0])
@@ -501,7 +516,10 @@ async fn komga_rest_v1_with_api_key_and_read_progress() {
     assert_eq!(pages[0].dimensions, Some(PageDim::new(1200, 1800)));
     assert!(pages[1].dimensions.unwrap().is_landscape());
 
-    let p0 = source.fetch_page("ser-1", "book-1", &pages[0]).await.unwrap();
+    let p0 = source
+        .fetch_page("ser-1", "book-1", &pages[0])
+        .await
+        .unwrap();
     assert_eq!(p0.bytes, b"KOMGA_IMG");
 
     // 0-based page 1 -> Komga PATCH page 2

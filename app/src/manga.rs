@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use patchouli_core::{ListStatus, Manga, MangaListEntry};
-use patchouli_db::{manga as db_manga, manga_list, manga_reader};
 pub use patchouli_db::manga_reader::{LibraryChapter, LibrarySeries, MangaSourceRow};
+use patchouli_db::{manga as db_manga, manga_list, manga_reader};
 pub use patchouli_manga::model::{
     FitMode, PageDescriptor, ReadingMode, SeriesSummary, SourceConfig, SourceKind,
 };
@@ -157,11 +157,7 @@ impl MangaManager {
         }
     }
 
-    fn lookup_cached_chapter(
-        &self,
-        source_id: &str,
-        chapter_key: &str,
-    ) -> Option<CachedChapter> {
+    fn lookup_cached_chapter(&self, source_id: &str, chapter_key: &str) -> Option<CachedChapter> {
         let chapters = self.chapters.lock().ok()?;
         if let Some(found) = chapters.get(&(source_id.to_owned(), chapter_key.to_owned())) {
             return Some(found.clone());
@@ -332,10 +328,7 @@ pub async fn source_browse(
     query: Option<String>,
 ) -> CommandResult<Vec<SeriesSummary>> {
     let source = get_or_create_source(state, &source_id)?;
-    let trimmed_query = query
-        .as_deref()
-        .map(str::trim)
-        .filter(|q| !q.is_empty());
+    let trimmed_query = query.as_deref().map(str::trim).filter(|q| !q.is_empty());
     let summaries = match trimmed_query {
         Some(q) => source.search(q, 0).await?,
         None => source.list_library().await?,
@@ -505,8 +498,7 @@ pub async fn chapter_open(
     source_id: String,
     chapter_external_id: String,
 ) -> CommandResult<Vec<PageDescriptor>> {
-    let series_external_id =
-        lookup_series_external_id(state, &source_id, &chapter_external_id)?;
+    let series_external_id = lookup_series_external_id(state, &source_id, &chapter_external_id)?;
     let source = get_or_create_source(state, &source_id)?;
     let pages = source
         .list_pages(&series_external_id, &chapter_external_id)
@@ -648,8 +640,8 @@ pub async fn chapter_mark_progress(
         if service_matches {
             let next_entry = {
                 let db = state.db.lock()?;
-                let existing = manga_list::get(&db, tracker_manga_id)?
-                    .filter(|e| !e.pending_delete);
+                let existing =
+                    manga_list::get(&db, tracker_manga_id)?.filter(|e| !e.pending_delete);
                 let meta = db_manga::get(&db, tracker_manga_id)?;
                 build_auto_progress_entry(
                     tracker_manga_id,
@@ -722,11 +714,7 @@ pub fn manga_save_entry(
 }
 
 /// Marks a manga list entry for deletion and queues it for sync to AniList / MAL.
-pub fn manga_delete_entry(
-    app: &AppHandle,
-    state: &AppState,
-    manga_id: i32,
-) -> CommandResult<()> {
+pub fn manga_delete_entry(app: &AppHandle, state: &AppState, manga_id: i32) -> CommandResult<()> {
     state.sync.delete_manga_entry(manga_id)?;
     app.emit(Event::MangaListChanged);
     Ok(())
@@ -757,10 +745,8 @@ pub async fn manga_search(state: &AppState, query: String) -> CommandResult<Vec<
 // Internal helpers
 
 fn read_manga_list(db: &patchouli_db::Connection) -> CommandResult<Vec<MangaListItem>> {
-    let mut manga_by_id: HashMap<i32, Manga> = db_manga::all(db)?
-        .into_iter()
-        .map(|m| (m.id, m))
-        .collect();
+    let mut manga_by_id: HashMap<i32, Manga> =
+        db_manga::all(db)?.into_iter().map(|m| (m.id, m)).collect();
     Ok(manga_list::all(db)?
         .into_iter()
         .filter(|e| !e.pending_delete)
@@ -805,7 +791,10 @@ fn lookup_series_external_id(
     source_id: &str,
     chapter_external_id: &str,
 ) -> CommandResult<String> {
-    if let Some(cached) = state.manga.lookup_cached_chapter(source_id, chapter_external_id) {
+    if let Some(cached) = state
+        .manga
+        .lookup_cached_chapter(source_id, chapter_external_id)
+    {
         return Ok(cached.series_external_id);
     }
     let db = state.db.lock()?;
@@ -887,7 +876,8 @@ fn is_chapter_completed(read_page: i32, page_count: i32) -> bool {
         return false;
     }
     let one_based = read_page.saturating_add(1);
-    one_based >= page_count || (one_based as f32 / page_count as f32) >= CHAPTER_COMPLETION_THRESHOLD
+    one_based >= page_count
+        || (one_based as f32 / page_count as f32) >= CHAPTER_COMPLETION_THRESHOLD
 }
 
 fn build_auto_progress_entry(
@@ -921,7 +911,10 @@ fn build_auto_progress_entry(
     {
         entry.read_volumes = vol;
     }
-    if matches!(entry.status, ListStatus::NotInList | ListStatus::PlanToWatch) {
+    if matches!(
+        entry.status,
+        ListStatus::NotInList | ListStatus::PlanToWatch
+    ) {
         entry.status = ListStatus::Watching;
     }
     if entry.status == ListStatus::Watching
@@ -995,7 +988,9 @@ mod tests {
             ..MangaListEntry::default()
         };
         // Fractional chapter 10.5 floors to 10, which does not exceed 10.
-        assert!(build_auto_progress_entry(30002, 10.5, Some(2), Some(existing.clone()), None).is_none());
+        assert!(
+            build_auto_progress_entry(30002, 10.5, Some(2), Some(existing.clone()), None).is_none()
+        );
 
         // Chapter 11.2 floors to 11 > 10.
         let updated = build_auto_progress_entry(30002, 11.2, Some(2), Some(existing), None)
