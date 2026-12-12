@@ -1,0 +1,30 @@
+[package]
+name = "patchouli-manga"
+description = "Native manga archive readers, image pipeline, and local/remote sources"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+chrono.workspace = true
+image.workspace = true
+imagesize.workspace = true
+log.workspace = true
+quick-xml.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sevenz-rust2.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "fs"] }
+url.workspace = true
+walkdir.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+wiremock.workspace = true
