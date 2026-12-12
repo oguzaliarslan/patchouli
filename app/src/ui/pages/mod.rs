@@ -6,7 +6,10 @@ pub mod history;
 pub mod home;
 pub mod library;
 pub mod list;
+pub mod manga_library;
+pub mod manga_list;
 pub mod profile;
+pub mod reader;
 pub mod schedule;
 pub mod search;
 pub mod seasons;
@@ -34,6 +37,10 @@ pub enum Page {
     Discover,
     Library,
     Torrents,
+    MangaList,
+    MangaLibrary,
+    /// The manga reader; not in the sidebar, opened from the manga library.
+    Reader,
     Profile,
     Settings,
 }
@@ -50,6 +57,9 @@ impl Page {
             Page::Discover => "discover",
             Page::Library => "library",
             Page::Torrents => "torrents",
+            Page::MangaList => "manga-list",
+            Page::MangaLibrary => "manga-library",
+            Page::Reader => "reader",
             Page::Profile => "profile",
             Page::Settings => "settings",
         }
@@ -67,6 +77,9 @@ impl Page {
             "compare" | "profile" => Some(Page::Profile),
             "library" => Some(Page::Library),
             "torrents" => Some(Page::Torrents),
+            "manga-list" => Some(Page::MangaList),
+            // The reader needs a chapter; restore to the library instead.
+            "manga-library" | "reader" => Some(Page::MangaLibrary),
             "settings" => Some(Page::Settings),
             _ => None,
         }
@@ -95,6 +108,13 @@ pub const NAV: &[NavGroup] = &[
             (Page::Torrents, "Torrents", Icon::Download),
         ],
     ),
+    (
+        "Manga",
+        &[
+            (Page::MangaList, "Manga List", Icon::Book),
+            (Page::MangaLibrary, "Manga Library", Icon::Shelf),
+        ],
+    ),
 ];
 
 /// What changed in the backend, for pages that keep their own copies.
@@ -104,6 +124,10 @@ pub enum Changed {
     Settings,
     Discover,
     Torrents,
+    /// The tracked manga list (AniList / MAL) changed.
+    MangaList,
+    /// Manga sources, series or chapters changed.
+    MangaLibrary,
 }
 
 #[derive(Debug, Clone)]
@@ -119,6 +143,12 @@ pub enum Msg {
     Discover(discover::Msg),
     Library(library::Msg),
     Torrents(torrents::Msg),
+    MangaList(manga_list::Msg),
+    MangaLibrary(manga_library::Msg),
+    Reader(reader::Msg),
+    /// Open the reader on a chapter and navigate to it.
+    #[allow(dead_code)] // STUB: sent once the manga library is built
+    OpenReader(Box<reader::Open>),
     Profile(profile::Msg),
     Settings(settings::Msg),
     Taiga(taiga::Msg),
@@ -135,6 +165,9 @@ pub struct Pages {
     discover: discover::State,
     library: library::State,
     torrents: torrents::State,
+    manga_list: manga_list::State,
+    manga_library: manga_library::State,
+    reader: reader::State,
     profile: profile::State,
     settings: settings::State,
 }
@@ -176,6 +209,18 @@ macro_rules! each {
             }
             Page::Torrents => {
                 let $state = &mut $self.torrents;
+                $body
+            }
+            Page::MangaList => {
+                let $state = &mut $self.manga_list;
+                $body
+            }
+            Page::MangaLibrary => {
+                let $state = &mut $self.manga_library;
+                $body
+            }
+            Page::Reader => {
+                let $state = &mut $self.reader;
                 $body
             }
             Page::Profile => {
@@ -227,6 +272,18 @@ macro_rules! each_ref {
             }
             Page::Torrents => {
                 let $state = &$self.torrents;
+                $body
+            }
+            Page::MangaList => {
+                let $state = &$self.manga_list;
+                $body
+            }
+            Page::MangaLibrary => {
+                let $state = &$self.manga_library;
+                $body
+            }
+            Page::Reader => {
+                let $state = &$self.reader;
                 $body
             }
             Page::Profile => {
@@ -295,8 +352,19 @@ impl Pages {
         match page {
             Page::List => self.list.key(key, modifiers),
             Page::Settings => self.settings.key(key, modifiers),
+            Page::Reader => self.reader.key(key, modifiers),
             _ => Task::none(),
         }
+    }
+
+    /// Whether `page` hides the sidebar and status bar.
+    pub fn immersive(&self, page: Page) -> bool {
+        page == Page::Reader && self.reader.immersive()
+    }
+
+    /// Whether `page` handles Escape itself when no overlay is open.
+    pub fn wants_escape(&self, page: Page) -> bool {
+        page == Page::Reader
     }
 
     /// The page wants a `Poll` every two seconds.
@@ -319,6 +387,13 @@ impl Pages {
             Msg::Discover(m) => self.discover.update(m, app, data),
             Msg::Library(m) => self.library.update(m, app, data),
             Msg::Torrents(m) => self.torrents.update(m, app, data),
+            Msg::MangaList(m) => self.manga_list.update(m, app, data),
+            Msg::MangaLibrary(m) => self.manga_library.update(m, app, data),
+            Msg::Reader(m) => self.reader.update(m, app, data),
+            Msg::OpenReader(open) => Task::batch([
+                self.reader.load(*open, app, data),
+                Task::done(Message::Navigate(Page::Reader)),
+            ]),
             Msg::Profile(m) => self.profile.update(m, app, data),
             Msg::Settings(m) => self.settings.update(m, app, data),
             Msg::Taiga(m) => taiga::update(m, app),

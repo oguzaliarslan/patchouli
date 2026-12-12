@@ -1339,7 +1339,16 @@ impl App {
                 self.pages
                     .changed(self.page, pages::Changed::Discover, &self.app, &self.data)
             }
-            Event::MangaListChanged | Event::MangaLibraryChanged => Task::none(),
+            Event::MangaListChanged => {
+                self.pages
+                    .changed(self.page, pages::Changed::MangaList, &self.app, &self.data)
+            }
+            Event::MangaLibraryChanged => self.pages.changed(
+                self.page,
+                pages::Changed::MangaLibrary,
+                &self.app,
+                &self.data,
+            ),
             Event::Torrents => blocking(
                 &self.app,
                 |s| Ok(crate::torrents::torrents_get(s)),
@@ -1387,6 +1396,8 @@ impl App {
                     self.palette = None;
                 } else if self.dialog.is_some() {
                     self.dialog = None;
+                } else if !captured && self.pages.wants_escape(self.page) {
+                    return self.pages.key(self.page, key, modifiers);
                 }
                 Task::none()
             }
@@ -1413,8 +1424,12 @@ impl App {
         let content = container(self.pages.view(self.page, &self.data))
             .width(Length::Fill)
             .height(Length::Fill);
-        let body = row![self.sidebar(), widgets::vdivider(), content].height(Length::Fill);
-        let shell = column![body, widgets::divider(), self.statusbar()];
+        let shell: Element<'_, Message> = if self.pages.immersive(self.page) {
+            content.into()
+        } else {
+            let body = row![self.sidebar(), widgets::vdivider(), content].height(Length::Fill);
+            column![body, widgets::divider(), self.statusbar()].into()
+        };
 
         let mut layers = stack![container(shell).style(theme::app_background)];
         if let Some(dialog) = &self.dialog {

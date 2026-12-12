@@ -37,6 +37,8 @@ pub enum Icon {
     ChevronLeft,
     ChevronDown,
     Check,
+    Book,
+    Shelf,
 }
 
 impl Icon {
@@ -96,6 +98,10 @@ impl Icon {
             Icon::ChevronLeft => "M14.6 6 16 7.4 11.4 12l4.6 4.6-1.4 1.4-6-6z",
             Icon::ChevronDown => "M6 9.4 7.4 8l4.6 4.6L16.6 8 18 9.4l-6 6z",
             Icon::Check => "m9.5 16.2-4.2-4.2-1.4 1.4 5.6 5.6 11-11-1.4-1.4z",
+            Icon::Book => {
+                "M6 3h11a2 2 0 0 1 2 2v14a1 1 0 0 1-1 1H7a1 1 0 0 0 0 2h12v-1h-2v1H7a3 3 0 0 1-3-3V5a2 2 0 0 1 2-2zm0 2v11.2A3 3 0 0 1 7 16h10V5zm3 2h6v2H9z"
+            }
+            Icon::Shelf => "M4 4h3v14H4zm5 0h3v14H9zm5.2.6 2.9-.8 3.6 13.5-2.9.8zM3 19h18v2H3z",
         }
     }
 }
@@ -105,7 +111,7 @@ static HANDLES: LazyLock<HashMap<Icon, svg::Handle>> = LazyLock::new(|| {
     [
         Home, List, Search, History, Folder, Settings, Sync, Grid, Rows, Close, Plus, Minus,
         External, Play, Contrast, Refresh, Download, Calendar, Clock, Layers, Compare, Person,
-        ChevronRight, ChevronLeft, ChevronDown, Check,
+        ChevronRight, ChevronLeft, ChevronDown, Check, Book, Shelf,
     ]
     .into_iter()
     .map(|icon| {
