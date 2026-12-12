@@ -42,6 +42,7 @@ patchouli-track.workspace = true
 patchouli-share.workspace = true
 patchouli-compat.workspace = true
 patchouli-feed.workspace = true
+patchouli-manga.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true

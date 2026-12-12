@@ -11,6 +11,7 @@ mod hotkeys;
 mod instance;
 mod library;
 mod logging;
+pub mod manga;
 mod paths;
 mod playback;
 mod posters;
@@ -37,8 +38,9 @@ use patchouli_sync::{AccountsFile, Synchronizer};
 use serde::Serialize;
 
 use crate::credentials::KeyringStore;
-use crate::error::CommandResult;
-use crate::host::{AppHandle, Event, WeakAppHandle};
+pub use crate::error::{CommandError, CommandResult};
+pub use crate::host::{AppHandle, Event};
+use crate::host::WeakAppHandle;
 use crate::recognition::RecognitionCache;
 use crate::sharing::Sharing;
 use crate::tracking::Tracker;
@@ -63,6 +65,7 @@ pub struct AppState {
     discover: discover::Discover,
     compare: compare::Compare,
     updates: update::Updates,
+    pub manga: manga::MangaManager,
     /// Held while a login is in progress.
     login: tokio::sync::Mutex<()>,
 }
@@ -202,6 +205,9 @@ fn init_state(
                 available::schedule(&handle);
             }
         }
+        if event == patchouli_sync::SyncEvent::MangaListChanged {
+            handle.emit(Event::MangaListChanged);
+        }
         if let patchouli_sync::SyncEvent::Error { message, .. } = &event {
             log::warn!("Sync: {message}");
         }
@@ -228,6 +234,7 @@ fn init_state(
         discover: discover::Discover::default(),
         compare: compare::Compare::default(),
         updates: update::Updates::default(),
+        manga: manga::MangaManager::new(),
         login: tokio::sync::Mutex::new(()),
     })
 }

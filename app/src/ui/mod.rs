@@ -1338,6 +1338,7 @@ impl App {
                     self.data.sync.unauthorized = unauthorized;
                     Task::none()
                 }
+                patchouli_sync::SyncEvent::MangaListChanged => Task::none(),
                 _ => Task::batch([self.reload_list(), self.reload_accounts()]),
             },
             Event::LibraryAvailable => blocking(
@@ -1349,6 +1350,7 @@ impl App {
                 self.pages
                     .changed(self.page, pages::Changed::Discover, &self.app, &self.data)
             }
+            Event::MangaListChanged | Event::MangaLibraryChanged => Task::none(),
             Event::Torrents => blocking(
                 &self.app,
                 |s| Ok(crate::torrents::torrents_get(s)),

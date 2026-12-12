@@ -23,6 +23,7 @@ patchouli-track = { path = "crates/track" }
 patchouli-share = { path = "crates/share" }
 patchouli-compat = { path = "crates/compat" }
 patchouli-feed = { path = "crates/feed" }
+patchouli-manga = { path = "crates/manga" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

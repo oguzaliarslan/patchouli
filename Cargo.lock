@@ -4133,6 +4133,7 @@ dependencies = [
  "patchouli-db",
  "patchouli-detect",
  "patchouli-feed",
+ "patchouli-manga",
  "patchouli-recognition",
  "patchouli-settings",
  "patchouli-share",
