@@ -143,7 +143,6 @@ pub enum Message {
     Batch(Vec<Message>),
 
     Navigate(Page),
-    ToggleTheme,
     Settings(Edit),
     SettingsLoaded(Settings),
     SettingsSaved(Result<(), CommandError>),
@@ -928,16 +927,6 @@ impl App {
             Message::Key(key, modifiers, captured) => self.on_key(key, modifiers, captured),
 
             Message::Navigate(page) => self.navigate(page),
-            Message::ToggleTheme => {
-                let dark = !self.data.dark;
-                self.handle(set(move |s| {
-                    s.app_color_scheme = if dark {
-                        ColorScheme::Dark
-                    } else {
-                        ColorScheme::Light
-                    }
-                }))
-            }
             Message::Settings(Edit(edit)) => {
                 edit(&mut self.data.settings);
                 self.data.dark = self.resolve_dark();
@@ -1457,12 +1446,6 @@ impl App {
         let brand = row![
             icons::leaf(32.0),
             text(host::PRODUCT).size(15).font(widgets::HEAVY),
-            widgets::spacer(),
-            widgets::icon_button(
-                Icon::Contrast,
-                "Toggle light / dark theme",
-                Some(Message::ToggleTheme)
-            ),
         ]
         .spacing(9)
         .align_y(Alignment::Center);
