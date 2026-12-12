@@ -1,0 +1,32 @@
+mutation (
+  $id: Int
+  $mediaId: Int
+  $status: MediaListStatus
+  $scoreRaw: Int
+  $progress: Int
+  $progressVolumes: Int
+  $repeat: Int
+  $private: Boolean
+  $notes: String
+  $startedAt: FuzzyDateInput
+  $completedAt: FuzzyDateInput
+) {
+  SaveMediaListEntry(
+    id: $id
+    mediaId: $mediaId
+    status: $status
+    scoreRaw: $scoreRaw
+    progress: $progress
+    progressVolumes: $progressVolumes
+    repeat: $repeat
+    private: $private
+    notes: $notes
+    startedAt: $startedAt
+    completedAt: $completedAt
+  ) {
+    ...MangaListFragment
+    media {
+      ...MangaFragment
+    }
+  }
+}

@@ -23,6 +23,7 @@ pub mod date;
 pub mod feed;
 pub mod history;
 pub mod list;
+pub mod manga;
 pub mod queue;
 pub mod season;
 pub mod service;
@@ -31,6 +32,9 @@ pub use anime::{Anime, AnimeSettings, TitleLanguage};
 pub use date::FuzzyDate;
 pub use history::HistoryItem;
 pub use list::{Fields, ListEntry, ListStatus};
+pub use manga::{
+    Manga, MangaFields, MangaHistoryItem, MangaListEntry, MangaQueueItem, MangaStatus, MangaType,
+};
 pub use queue::QueueItem;
 pub use season::{Season, SeasonName};
 pub use service::ServiceId;

@@ -15,6 +15,7 @@ const MIGRATIONS: &[Migration] = &[
     key_anime_list_by_media_id,
     mirroring,
     related_anime,
+    manga_tables,
 ];
 
 /// Schema version after all migrations have run.
@@ -134,6 +135,110 @@ fn related_anime(tx: &Transaction) -> rusqlite::Result<()> {
            anime_id INTEGER PRIMARY KEY,
            time INTEGER NOT NULL
          );",
+    )
+}
+
+/// 5: Manga tracking tables (service-tied) and local/remote reader library
+/// tables (service-independent).
+fn manga_tables(tx: &Transaction) -> rusqlite::Result<()> {
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS manga(
+           id INTEGER PRIMARY KEY,
+           title TEXT NOT NULL DEFAULT '',
+           english TEXT NOT NULL DEFAULT '',
+           japanese TEXT NOT NULL DEFAULT '',
+           synonym TEXT NOT NULL DEFAULT '[]',
+           type INTEGER NOT NULL DEFAULT 0,
+           status INTEGER NOT NULL DEFAULT 0,
+           chapters INTEGER NOT NULL DEFAULT -1,
+           volumes INTEGER NOT NULL DEFAULT -1,
+           date_start TEXT NOT NULL DEFAULT '0000-00-00',
+           date_end TEXT NOT NULL DEFAULT '0000-00-00',
+           image TEXT NOT NULL DEFAULT '',
+           age_rating INTEGER NOT NULL DEFAULT 0,
+           genres TEXT NOT NULL DEFAULT '[]',
+           tags TEXT NOT NULL DEFAULT '[]',
+           authors TEXT NOT NULL DEFAULT '[]',
+           score REAL NOT NULL DEFAULT 0,
+           popularity INTEGER NOT NULL DEFAULT 0,
+           synopsis TEXT NOT NULL DEFAULT '',
+           modified INTEGER NOT NULL DEFAULT 0
+         );
+         CREATE TABLE IF NOT EXISTS manga_list(
+           media_id INTEGER PRIMARY KEY,
+           id INTEGER NOT NULL DEFAULT 0,
+           read_chapters INTEGER NOT NULL DEFAULT 0,
+           read_volumes INTEGER NOT NULL DEFAULT 0,
+           date_start TEXT NOT NULL DEFAULT '0000-00-00',
+           date_end TEXT NOT NULL DEFAULT '0000-00-00',
+           score INTEGER NOT NULL DEFAULT 0,
+           status INTEGER NOT NULL DEFAULT 0,
+           private INTEGER NOT NULL DEFAULT 0,
+           reread_times INTEGER NOT NULL DEFAULT 0,
+           rereading INTEGER NOT NULL DEFAULT 0,
+           notes TEXT NOT NULL DEFAULT '',
+           last_updated INTEGER NOT NULL DEFAULT 0,
+           pending_delete INTEGER NOT NULL DEFAULT 0
+         );
+         CREATE TABLE IF NOT EXISTS manga_queue(
+           manga_id INTEGER PRIMARY KEY,
+           dirty INTEGER NOT NULL DEFAULT 0,
+           time INTEGER NOT NULL,
+           retry_count INTEGER NOT NULL DEFAULT 0,
+           last_error TEXT
+         );
+         CREATE TABLE IF NOT EXISTS manga_history(
+           id INTEGER PRIMARY KEY AUTOINCREMENT,
+           manga_id INTEGER NOT NULL,
+           chapter INTEGER NOT NULL DEFAULT 0,
+           volume INTEGER NOT NULL DEFAULT 0,
+           time INTEGER NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS manga_id_map(
+           service TEXT NOT NULL,
+           manga_id INTEGER NOT NULL,
+           target TEXT NOT NULL,
+           target_id INTEGER NOT NULL,
+           PRIMARY KEY (service, manga_id, target)
+         );
+         CREATE TABLE IF NOT EXISTS manga_sources(
+           id TEXT PRIMARY KEY,
+           kind TEXT NOT NULL,
+           name TEXT NOT NULL,
+           config_json TEXT NOT NULL DEFAULT '{}',
+           enabled INTEGER NOT NULL DEFAULT 1
+         );
+         CREATE TABLE IF NOT EXISTS library_series(
+           id INTEGER PRIMARY KEY AUTOINCREMENT,
+           source_id TEXT NOT NULL,
+           external_id TEXT NOT NULL,
+           title TEXT NOT NULL,
+           cover_url TEXT NOT NULL DEFAULT '',
+           tracker_service INTEGER,
+           tracker_manga_id INTEGER,
+           reading_mode TEXT NOT NULL DEFAULT '',
+           fit_mode TEXT NOT NULL DEFAULT '',
+           offset_cover INTEGER NOT NULL DEFAULT 0,
+           last_read_at INTEGER NOT NULL DEFAULT 0,
+           UNIQUE(source_id, external_id)
+         );
+         CREATE TABLE IF NOT EXISTS library_chapters(
+           id INTEGER PRIMARY KEY AUTOINCREMENT,
+           series_id INTEGER NOT NULL,
+           external_id TEXT NOT NULL,
+           title TEXT NOT NULL DEFAULT '',
+           chapter_num REAL,
+           volume_num INTEGER,
+           scanlator TEXT NOT NULL DEFAULT '',
+           page_count INTEGER NOT NULL DEFAULT 0,
+           read_page INTEGER NOT NULL DEFAULT 0,
+           completed INTEGER NOT NULL DEFAULT 0,
+           last_read_at INTEGER NOT NULL DEFAULT 0,
+           UNIQUE(series_id, external_id)
+         );
+         CREATE INDEX IF NOT EXISTS idx_library_series_source ON library_series(source_id);
+         CREATE INDEX IF NOT EXISTS idx_library_series_last_read ON library_series(last_read_at DESC);
+         CREATE INDEX IF NOT EXISTS idx_library_chapters_series ON library_chapters(series_id);",
     )
 }
 

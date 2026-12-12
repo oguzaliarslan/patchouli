@@ -1,0 +1,21 @@
+fragment MangaListFragment on MediaList {
+  id
+  status
+  score(format: POINT_100)
+  progress
+  progressVolumes
+  repeat
+  private
+  notes
+  startedAt {
+    year
+    month
+    day
+  }
+  completedAt {
+    year
+    month
+    day
+  }
+  updatedAt
+}

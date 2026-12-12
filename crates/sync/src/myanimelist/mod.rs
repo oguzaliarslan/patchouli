@@ -8,18 +8,20 @@ mod parse;
 
 use std::sync::Arc;
 
-use patchouli_core::{Anime, Fields, ListEntry, ListStatus, SeasonName, ServiceId};
+use patchouli_core::{
+    Anime, Fields, ListEntry, ListStatus, Manga, MangaFields, MangaListEntry, SeasonName, ServiceId,
+};
 use reqwest::{Method, RequestBuilder, Response, StatusCode, Url};
 use serde_json::Value;
 use tokio::sync::Mutex;
 
 use crate::accounts::Account;
-use crate::client::{Related, RemoteList, SavedEntry};
+use crate::client::{Related, RemoteList, RemoteMangaList, SavedEntry, SavedMangaEntry};
 use crate::credentials::{CredentialStore, Credentials};
 use crate::search::SearchParams;
 use crate::{Error, Result, http};
 
-pub use parse::{parse_anime, parse_list_entry};
+pub use parse::{parse_anime, parse_list_entry, parse_manga, parse_manga_list_entry};
 
 pub const API_URL: &str = "https://api.myanimelist.net/v2";
 pub const AUTHORIZE_URL: &str = "https://myanimelist.net/v1/oauth2/authorize";
@@ -34,9 +36,18 @@ const ANIME_FIELDS: &str = "alternative_titles,average_episode_duration,broadcas
     synopsis,title";
 const LIST_STATUS_FIELDS: &str = "comments,finish_date,is_rewatching,num_times_rewatched,\
     num_watched_episodes,score,start_date,status,updated_at";
+const MANGA_FIELDS: &str = "alternative_titles,authors{first_name,last_name},end_date,genres,id,\
+    main_picture,mean,media_type,nsfw,num_chapters,num_volumes,popularity,start_date,status,\
+    synopsis,title";
+const MANGA_LIST_STATUS_FIELDS: &str = "comments,finish_date,is_rereading,num_chapters_read,\
+    num_times_reread,num_volumes_read,score,start_date,status,updated_at";
 
 pub fn anime_page_url(id: i32) -> String {
     format!("https://myanimelist.net/anime/{id}/")
+}
+
+pub fn manga_page_url(id: i32) -> String {
+    format!("https://myanimelist.net/manga/{id}/")
 }
 
 /// Where the client sends requests; tests point these at a mock server.
@@ -294,6 +305,125 @@ impl MyAnimeList {
             .collect())
     }
 
+    // ---------------------------------------------------------------------
+    // Manga
+
+    /// Fetches every page of the user's manga list.
+    pub async fn fetch_manga_list(&self, username: &str) -> Result<RemoteMangaList> {
+        let fields = format!("{MANGA_FIELDS},list_status{{{MANGA_LIST_STATUS_FIELDS}}}");
+        let mut list = RemoteMangaList::default();
+        let mut offset = 0;
+        loop {
+            let offset_text = offset.to_string();
+            let limit = LIST_PAGE_LIMIT.to_string();
+            let query = [
+                ("limit", limit.as_str()),
+                ("offset", offset_text.as_str()),
+                ("nsfw", "true"),
+                ("fields", fields.as_str()),
+            ];
+            let json = self
+                .get_json(&["users", username, "mangalist"], &query)
+                .await?;
+            for item in json["data"].as_array().into_iter().flatten() {
+                let Some(manga) = parse_manga(&item["node"]) else {
+                    continue;
+                };
+                if let Some(entry) = parse_manga_list_entry(&item["list_status"], manga.id) {
+                    list.entries.push(entry);
+                }
+                list.manga.push(manga);
+            }
+            match next_offset(&json) {
+                Some(next) if next > offset => offset = next,
+                _ => break,
+            }
+        }
+        Ok(list)
+    }
+
+    /// Sends the `dirty` fields of `entry`. MyAnimeList adds the entry if needed.
+    pub async fn save_manga_entry(
+        &self,
+        entry: &MangaListEntry,
+        dirty: MangaFields,
+    ) -> Result<SavedMangaEntry> {
+        let form = update_manga_form(entry, dirty);
+        let id = entry.manga_id.to_string();
+        let response = self
+            .send(|http, token| {
+                let url = self.url(&["manga", &id, "my_list_status"], &[])?;
+                Ok(http
+                    .request(Method::PATCH, url)
+                    .bearer_auth(token)
+                    .form(&form))
+            })
+            .await?;
+        if response.status() == StatusCode::NOT_FOUND {
+            return Err(Error::Api {
+                status: 404,
+                message: "Manga list entry does not exist.".into(),
+            });
+        }
+        let json = check(response).await?;
+        Ok(SavedMangaEntry {
+            entry: parse_manga_list_entry(&json, entry.manga_id),
+            manga: None,
+        })
+    }
+
+    pub async fn delete_manga_entry(&self, entry: &MangaListEntry) -> Result<()> {
+        let id = entry.manga_id.to_string();
+        let response = self
+            .send(|http, token| {
+                let url = self.url(&["manga", &id, "my_list_status"], &[])?;
+                Ok(http.delete(url).bearer_auth(token))
+            })
+            .await?;
+        if response.status() == StatusCode::NOT_FOUND {
+            return Ok(());
+        }
+        check(response).await.map(|_| ())
+    }
+
+    /// `None` if the manga doesn't exist.
+    pub async fn fetch_manga(&self, id: i32) -> Result<Option<Manga>> {
+        let id = id.to_string();
+        let query = [("fields", MANGA_FIELDS)];
+        let response = self
+            .send(|http, token| {
+                Ok(http
+                    .get(self.url(&["manga", &id], &query)?)
+                    .bearer_auth(token))
+            })
+            .await?;
+        if response.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let json = check(response).await?;
+        parse_manga(&json)
+            .map(Some)
+            .ok_or_else(|| Error::parse("manga"))
+    }
+
+    /// First page of manga search results.
+    pub async fn search_manga(&self, query_text: &str) -> Result<Vec<Manga>> {
+        let limit = SEARCH_PAGE_LIMIT.to_string();
+        let query = [
+            ("q", query_text),
+            ("limit", limit.as_str()),
+            ("nsfw", "true"),
+            ("fields", MANGA_FIELDS),
+        ];
+        let json = self.get_json(&["manga"], &query).await?;
+        Ok(json["data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| parse_manga(&item["node"]))
+            .collect())
+    }
+
     fn url(&self, segments: &[&str], query: &[(&str, &str)]) -> Result<Url> {
         let mut url = Url::parse(&self.endpoints.api)
             .map_err(|e| Error::NotConfigured(format!("Invalid API URL: {e}")))?;
@@ -481,6 +611,49 @@ fn list_status(status: ListStatus) -> &'static str {
     }
 }
 
+fn update_manga_form(entry: &MangaListEntry, dirty: MangaFields) -> Vec<(&'static str, String)> {
+    let mut form = Vec::new();
+    if dirty.contains(MangaFields::CHAPTER) {
+        form.push(("num_chapters_read", entry.read_chapters.to_string()));
+    }
+    if dirty.contains(MangaFields::VOLUME) {
+        form.push(("num_volumes_read", entry.read_volumes.to_string()));
+    }
+    if dirty.intersects(MangaFields::STATUS | MangaFields::REREADING) {
+        form.push(("status", manga_list_status(entry.status).into()));
+        form.push(("is_rereading", entry.rereading.to_string()));
+    }
+    if dirty.contains(MangaFields::SCORE) {
+        form.push((
+            "score",
+            (entry.score * 10 / patchouli_core::list::SCORE_MAX).to_string(),
+        ));
+    }
+    if dirty.contains(MangaFields::REREAD_TIMES) {
+        form.push(("num_times_reread", entry.reread_times.to_string()));
+    }
+    if dirty.contains(MangaFields::DATE_STARTED) {
+        form.push(("start_date", entry.date_started.to_string()));
+    }
+    if dirty.contains(MangaFields::DATE_COMPLETED) {
+        form.push(("finish_date", entry.date_completed.to_string()));
+    }
+    if dirty.contains(MangaFields::NOTES) {
+        form.push(("comments", entry.notes.clone()));
+    }
+    form
+}
+
+fn manga_list_status(status: ListStatus) -> &'static str {
+    match status {
+        ListStatus::Watching | ListStatus::NotInList => "reading",
+        ListStatus::Completed => "completed",
+        ListStatus::OnHold => "on_hold",
+        ListStatus::Dropped => "dropped",
+        ListStatus::PlanToWatch => "plan_to_read",
+    }
+}
+
 fn season_name(season: SeasonName) -> Option<&'static str> {
     match season {
         SeasonName::Winter => Some("winter"),
@@ -586,6 +759,43 @@ mod tests {
         assert_eq!(
             error_message(&json).as_deref(),
             Some("Please log in to MyAnimeList again.")
+        );
+    }
+
+    #[test]
+    fn update_manga_form_has_only_dirty_fields() {
+        let entry = MangaListEntry {
+            manga_id: 2,
+            read_chapters: 100,
+            read_volumes: 12,
+            score: 90,
+            status: ListStatus::PlanToWatch,
+            rereading: true,
+            reread_times: 2,
+            date_started: FuzzyDate::new(2024, 1, 15),
+            notes: "favorite".into(),
+            ..MangaListEntry::default()
+        };
+        let form = update_manga_form(
+            &entry,
+            MangaFields::CHAPTER
+                | MangaFields::VOLUME
+                | MangaFields::STATUS
+                | MangaFields::SCORE
+                | MangaFields::REREAD_TIMES
+                | MangaFields::NOTES,
+        );
+        assert_eq!(
+            form,
+            [
+                ("num_chapters_read", "100".to_owned()),
+                ("num_volumes_read", "12".to_owned()),
+                ("status", "plan_to_read".to_owned()),
+                ("is_rereading", "true".to_owned()),
+                ("score", "9".to_owned()),
+                ("num_times_reread", "2".to_owned()),
+                ("comments", "favorite".to_owned()),
+            ]
         );
     }
 }

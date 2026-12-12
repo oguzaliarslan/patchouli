@@ -1,5 +1,8 @@
 use patchouli_core::anime::{AgeRating, Status, Titles, Type};
-use patchouli_core::{Anime, FuzzyDate, ListEntry, ListStatus};
+use patchouli_core::manga::{UNKNOWN_CHAPTER_COUNT, UNKNOWN_VOLUME_COUNT};
+use patchouli_core::{
+    Anime, FuzzyDate, ListEntry, ListStatus, Manga, MangaListEntry, MangaStatus, MangaType,
+};
 use serde_json::Value;
 
 fn int32(value: &Value) -> i32 {
@@ -61,6 +64,49 @@ fn list_status(value: &str) -> ListStatus {
         "plan_to_watch" => ListStatus::PlanToWatch,
         _ => ListStatus::NotInList,
     }
+}
+
+fn manga_status(value: &str) -> MangaStatus {
+    match value {
+        "finished" => MangaStatus::Finished,
+        "currently_publishing" => MangaStatus::Publishing,
+        "not_yet_published" => MangaStatus::NotYetPublished,
+        "on_hiatus" => MangaStatus::Hiatus,
+        "discontinued" => MangaStatus::Cancelled,
+        _ => MangaStatus::Unknown,
+    }
+}
+
+fn manga_type(value: &str) -> MangaType {
+    match value.to_ascii_lowercase().as_str() {
+        "manga" => MangaType::Manga,
+        "light_novel" | "novel" => MangaType::LightNovel,
+        "one_shot" => MangaType::OneShot,
+        "doujinshi" => MangaType::Doujinshi,
+        "manhwa" => MangaType::Manhwa,
+        "manhua" => MangaType::Manhua,
+        "oel" => MangaType::Oel,
+        _ => MangaType::Unknown,
+    }
+}
+
+fn manga_list_status(value: &str) -> ListStatus {
+    match value {
+        "reading" => ListStatus::Watching,
+        "completed" => ListStatus::Completed,
+        "on_hold" => ListStatus::OnHold,
+        "dropped" => ListStatus::Dropped,
+        "plan_to_read" => ListStatus::PlanToWatch,
+        _ => ListStatus::NotInList,
+    }
+}
+
+fn optional_positive_count(value: &Value, unknown: i32) -> i32 {
+    value
+        .as_i64()
+        .map(|v| v as i32)
+        .filter(|&v| v > 0)
+        .unwrap_or(unknown)
 }
 
 /// ISO 8601 date-time (e.g. `2024-11-15T12:34:56+00:00`) to Unix seconds.
@@ -248,6 +294,95 @@ pub fn parse_list_entry(json: &Value, anime_id: i32) -> Option<ListEntry> {
     })
 }
 
+/// Parses a manga `node`. `None` if it has no ID.
+pub fn parse_manga(json: &Value) -> Option<Manga> {
+    let id = int32(&json["id"]);
+    if id == 0 {
+        return None;
+    }
+    let alternative = &json["alternative_titles"];
+    let genres = json["genres"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v["name"].as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let mut authors = Vec::new();
+    for entry in json["authors"].as_array().into_iter().flatten() {
+        let first = entry["node"]["first_name"].as_str().unwrap_or_default().trim();
+        let last = entry["node"]["last_name"].as_str().unwrap_or_default().trim();
+        let full = match (first.is_empty(), last.is_empty()) {
+            (false, false) => format!("{first} {last}"),
+            (false, true) => first.to_owned(),
+            (true, false) => last.to_owned(),
+            (true, true) => continue,
+        };
+        if !authors.contains(&full) {
+            authors.push(full);
+        }
+    }
+    let age_rating = match json["nsfw"].as_str().unwrap_or_default() {
+        "black" => AgeRating::R18,
+        _ => AgeRating::Unknown,
+    };
+    Some(Manga {
+        id,
+        titles: Titles {
+            romaji: string(&json["title"]),
+            english: string(&alternative["en"]),
+            japanese: string(&alternative["ja"]),
+            synonyms: alternative["synonyms"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        },
+        chapters: optional_positive_count(&json["num_chapters"], UNKNOWN_CHAPTER_COUNT),
+        volumes: optional_positive_count(&json["num_volumes"], UNKNOWN_VOLUME_COUNT),
+        status: manga_status(json["status"].as_str().unwrap_or_default()),
+        r#type: manga_type(json["media_type"].as_str().unwrap_or_default()),
+        date_started: fuzzy_date(&json["start_date"]),
+        date_finished: fuzzy_date(&json["end_date"]),
+        score: json["mean"].as_f64().unwrap_or_default() as f32,
+        popularity_rank: int32(&json["popularity"]),
+        image_url: string(&json["main_picture"]["large"]),
+        synopsis: string(&json["synopsis"]),
+        genres,
+        tags: Vec::new(),
+        authors,
+        age_rating,
+        last_modified: crate::now(),
+    })
+}
+
+/// Parses a manga `list_status` object. MyAnimeList entries have no ID of their own.
+pub fn parse_manga_list_entry(json: &Value, manga_id: i32) -> Option<MangaListEntry> {
+    if manga_id == 0 || !json.is_object() {
+        return None;
+    }
+    Some(MangaListEntry {
+        id: 0,
+        manga_id,
+        read_chapters: int32(&json["num_chapters_read"]),
+        read_volumes: int32(&json["num_volumes_read"]),
+        status: manga_list_status(json["status"].as_str().unwrap_or_default()),
+        score: int32(&json["score"]) * (patchouli_core::list::SCORE_MAX / 10),
+        rereading: json["is_rereading"].as_bool().unwrap_or_default(),
+        reread_times: int32(&json["num_times_reread"]),
+        date_started: fuzzy_date(&json["start_date"]),
+        date_completed: fuzzy_date(&json["finish_date"]),
+        notes: string(&json["comments"]),
+        is_private: false,
+        last_updated: timestamp(json["updated_at"].as_str().unwrap_or_default()),
+        pending_delete: false,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -369,5 +504,78 @@ mod tests {
         assert_eq!(timestamp("2024-11-15T03:00:00.123Z"), 1_731_639_600);
         assert_eq!(timestamp("2024-11-15T00:00:00-03:00"), 1_731_639_600);
         assert_eq!(timestamp("garbage"), 0);
+    }
+
+    #[test]
+    fn parses_manga_and_list_status() {
+        let json = json!({
+            "id": 1,
+            "title": "Monster",
+            "main_picture": { "medium": "m.jpg", "large": "l.jpg" },
+            "alternative_titles": { "synonyms": ["MONSTER"], "en": "Monster", "ja": "モンスター" },
+            "start_date": "1994-12-05",
+            "end_date": "2001-12-20",
+            "synopsis": "Dr. Tenma.",
+            "mean": 9.15,
+            "popularity": 28,
+            "num_chapters": 162,
+            "num_volumes": 18,
+            "media_type": "manga",
+            "status": "finished",
+            "nsfw": "white",
+            "genres": [{ "id": 8, "name": "Drama" }, { "id": 7, "name": "Mystery" }],
+            "authors": [
+                { "node": { "id": 1867, "first_name": "Naoki", "last_name": "Urasawa" }, "role": "Story & Art" }
+            ]
+        });
+        let manga = parse_manga(&json).unwrap();
+        assert_eq!(manga.id, 1);
+        assert_eq!(manga.titles.romaji, "Monster");
+        assert_eq!(manga.titles.japanese, "モンスター");
+        assert_eq!(manga.chapters, 162);
+        assert_eq!(manga.volumes, 18);
+        assert_eq!(manga.status, MangaStatus::Finished);
+        assert_eq!(manga.r#type, MangaType::Manga);
+        assert_eq!(manga.authors, ["Naoki Urasawa"]);
+        assert_eq!(manga.genres, ["Drama", "Mystery"]);
+        assert!((manga.score - 9.15).abs() < 1e-5);
+
+        let ongoing = parse_manga(&json!({
+            "id": 2,
+            "title": "Berserk",
+            "num_chapters": 0,
+            "num_volumes": 0,
+            "media_type": "manga",
+            "status": "currently_publishing",
+            "nsfw": "black"
+        }))
+        .unwrap();
+        assert_eq!(ongoing.chapters, UNKNOWN_CHAPTER_COUNT);
+        assert_eq!(ongoing.volumes, UNKNOWN_VOLUME_COUNT);
+        assert_eq!(ongoing.status, MangaStatus::Publishing);
+        assert_eq!(ongoing.age_rating, AgeRating::R18);
+
+        let entry_json = json!({
+            "status": "reading",
+            "score": 9,
+            "num_chapters_read": 50,
+            "num_volumes_read": 6,
+            "is_rereading": true,
+            "num_times_reread": 1,
+            "start_date": "2024-02-01",
+            "finish_date": "",
+            "updated_at": "2024-11-15T03:00:00Z",
+            "comments": "thrilling"
+        });
+        let entry = parse_manga_list_entry(&entry_json, 1).unwrap();
+        assert_eq!(entry.manga_id, 1);
+        assert_eq!(entry.status, ListStatus::Watching);
+        assert_eq!(entry.score, 90);
+        assert_eq!(entry.read_chapters, 50);
+        assert_eq!(entry.read_volumes, 6);
+        assert!(entry.rereading);
+        assert_eq!(entry.reread_times, 1);
+        assert_eq!(entry.notes, "thrilling");
+        assert_eq!(entry.last_updated, 1_731_639_600);
     }
 }

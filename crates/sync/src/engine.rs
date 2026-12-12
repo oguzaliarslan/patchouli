@@ -17,14 +17,16 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::Duration;
 
-use patchouli_core::{Fields, ListEntry, QueueItem, ServiceId};
+use patchouli_core::{
+    Fields, ListEntry, MangaFields, MangaListEntry, MangaQueueItem, QueueItem, ServiceId,
+};
 use patchouli_db::queue::mirror as mirror_queue;
-use patchouli_db::{Connection, anime, history, id_map, list, queue};
+use patchouli_db::{Connection, anime, history, id_map, list, manga, manga_list, queue};
 use serde::Serialize;
 use tokio::sync::Notify;
 
 use crate::accounts::Account;
-use crate::client::{Client, SavedEntry};
+use crate::client::{Client, SavedEntry, SavedMangaEntry};
 use crate::{Error, Result, now};
 
 /// Wait this long after the last edit before sending, so edits made in a row
@@ -45,6 +47,8 @@ pub enum SyncEvent {
     QueueChanged,
     /// List entries or anime changed in the database.
     ListChanged,
+    /// Manga list entries or manga metadata changed in the database.
+    MangaListChanged,
     /// A sync started or finished.
     Busy { busy: bool },
     /// Background sync failed. `unauthorized` means the user must log in again.
@@ -75,6 +79,7 @@ pub struct Synchronizer {
     session: RwLock<Option<Session>>,
     mirror: RwLock<Mirror>,
     processing: Mutex<Processing>,
+    manga_processing: Mutex<Processing>,
     mirror_processing: Mutex<Processing>,
     /// Only one sync (queue or fetch) runs at a time.
     running: tokio::sync::Mutex<()>,
@@ -92,6 +97,7 @@ impl Synchronizer {
             session: RwLock::new(None),
             mirror: RwLock::new(Mirror::default()),
             processing: Mutex::new(Processing::default()),
+            manga_processing: Mutex::new(Processing::default()),
             mirror_processing: Mutex::new(Processing::default()),
             running: tokio::sync::Mutex::new(()),
             wake: Notify::new(),
@@ -300,6 +306,103 @@ impl Synchronizer {
     }
 
     // ---------------------------------------------------------------------
+    // Local manga edits
+
+    /// Saves an edited manga entry and queues the changed fields. Returns
+    /// `false` if nothing changed. Records manga history when chapter or volume
+    /// progress changes.
+    pub fn save_manga_entry(&self, entry: MangaListEntry) -> Result<bool> {
+        self.save_manga(entry, true)
+    }
+
+    /// [`Self::save_manga_entry`] without recording history.
+    pub fn import_manga_entry(&self, entry: MangaListEntry) -> Result<bool> {
+        self.save_manga(entry, false)
+    }
+
+    fn save_manga(&self, mut entry: MangaListEntry, record_history: bool) -> Result<bool> {
+        let db = self.db();
+        let previous = manga_list::get(&db, entry.manga_id)?;
+        let baseline = previous.unwrap_or_else(|| MangaListEntry {
+            manga_id: entry.manga_id,
+            ..MangaListEntry::default()
+        });
+        let dirty = changed_manga_fields(&baseline, &entry);
+        if dirty.is_empty() {
+            return Ok(false);
+        }
+        entry.id = baseline.id;
+        entry.pending_delete = false;
+        entry.last_updated = now();
+        manga_list::upsert(&db, &entry)?;
+        if record_history
+            && ((dirty.contains(MangaFields::CHAPTER) && entry.read_chapters > 0)
+                || (dirty.contains(MangaFields::VOLUME) && entry.read_volumes > 0))
+        {
+            manga_list::history::add(
+                &db,
+                entry.manga_id,
+                entry.read_chapters,
+                entry.read_volumes,
+                entry.last_updated,
+            )?;
+        }
+        self.push_manga(&db, entry.manga_id, dirty)?;
+        drop(db);
+        self.emit(SyncEvent::MangaListChanged);
+        Ok(true)
+    }
+
+    /// Marks a manga list entry for deletion and queues it. Returns `false` if
+    /// there is no such entry.
+    pub fn delete_manga_entry(&self, manga_id: i32) -> Result<bool> {
+        let db = self.db();
+        let Some(mut entry) = manga_list::get(&db, manga_id)? else {
+            return Ok(false);
+        };
+        entry.pending_delete = true;
+        entry.last_updated = now();
+        manga_list::upsert(&db, &entry)?;
+        manga_list::queue::remove(&db, manga_id)?;
+        self.push_manga(&db, manga_id, MangaFields::empty())?;
+        drop(db);
+        self.emit(SyncEvent::MangaListChanged);
+        Ok(true)
+    }
+
+    /// Alias for [`Self::delete_manga_entry`], mirroring [`Self::remove_entry`].
+    pub fn remove_manga_entry(&self, manga_id: i32) -> Result<bool> {
+        self.delete_manga_entry(manga_id)
+    }
+
+    fn push_manga(&self, db: &Connection, manga_id: i32, dirty: MangaFields) -> Result<()> {
+        {
+            let mut processing = self.manga_processing();
+            if processing.anime_id == Some(manga_id) {
+                processing.modified = true;
+            }
+        }
+        let item = match manga_list::queue::get(db, manga_id)? {
+            Some(item) => MangaQueueItem {
+                dirty: item.dirty | dirty,
+                time: now(),
+                ..item
+            },
+            None => MangaQueueItem {
+                manga_id,
+                dirty,
+                time: now(),
+                retry_count: 0,
+                last_error: None,
+            },
+        };
+        manga_list::queue::upsert(db, &item)?;
+        self.wake.notify_one();
+        self.emit(SyncEvent::QueueChanged);
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------------
     // Remote
 
     /// Sends the queue, then fetches the list.
@@ -327,6 +430,31 @@ impl Synchronizer {
     pub async fn fetch_list(&self) -> Result<()> {
         let _running = self.running.lock().await;
         self.fetch_list_locked().await
+    }
+
+    /// Sends the manga queue, then fetches the manga list.
+    pub async fn synchronize_manga(&self) -> Result<()> {
+        let _running = self.running.lock().await;
+        self.emit(SyncEvent::Busy { busy: true });
+        let result = async {
+            self.process_manga_queue_locked().await?;
+            self.fetch_manga_list_locked().await
+        }
+        .await;
+        self.emit(SyncEvent::Busy { busy: false });
+        result
+    }
+
+    /// Sends queued manga changes until `manga_queue` is empty or one fails.
+    pub async fn process_manga_queue(&self) -> Result<()> {
+        let _running = self.running.lock().await;
+        self.process_manga_queue_locked().await
+    }
+
+    /// Replaces the local manga list with the service's.
+    pub async fn fetch_manga_list(&self) -> Result<()> {
+        let _running = self.running.lock().await;
+        self.fetch_manga_list_locked().await
     }
 
     async fn process_queue_locked(&self) -> Result<()> {
@@ -548,6 +676,91 @@ impl Synchronizer {
         Ok(())
     }
 
+    async fn process_manga_queue_locked(&self) -> Result<()> {
+        let (client, _) = self.session().ok_or(Error::NotLoggedIn)?;
+        loop {
+            let Some(item) = manga_list::queue::all(&self.db())?.into_iter().next() else {
+                return Ok(());
+            };
+            let Some(entry) = manga_list::get(&self.db(), item.manga_id)? else {
+                manga_list::queue::remove(&self.db(), item.manga_id)?;
+                self.emit(SyncEvent::QueueChanged);
+                continue;
+            };
+
+            *self.manga_processing() = Processing {
+                anime_id: Some(item.manga_id),
+                modified: false,
+            };
+            let deleting = entry.pending_delete;
+            let result = if deleting {
+                client.delete_manga_entry(&entry).await.map(|()| None)
+            } else {
+                client.save_manga_entry(&entry, item.dirty).await.map(Some)
+            };
+            let modified = std::mem::take(&mut *self.manga_processing()).modified;
+
+            match result {
+                Ok(saved) => {
+                    let db = self.db();
+                    reconcile_manga(&db, item.manga_id, deleting, saved, modified)?;
+                    match manga_list::queue::get(&db, item.manga_id)? {
+                        Some(mut current) if modified => {
+                            current.retry_count = 0;
+                            current.last_error = None;
+                            manga_list::queue::upsert(&db, &current)?;
+                        }
+                        _ => {
+                            manga_list::queue::remove(&db, item.manga_id)?;
+                        }
+                    }
+                    drop(db);
+                    self.emit(SyncEvent::MangaListChanged);
+                    self.emit(SyncEvent::QueueChanged);
+                }
+                Err(error) => {
+                    let db = self.db();
+                    if let Some(mut current) = manga_list::queue::get(&db, item.manga_id)? {
+                        current.retry_count += 1;
+                        current.last_error = Some(error.to_string());
+                        manga_list::queue::upsert(&db, &current)?;
+                    }
+                    drop(db);
+                    self.emit(SyncEvent::QueueChanged);
+                    return Err(error);
+                }
+            }
+        }
+    }
+
+    async fn fetch_manga_list_locked(&self) -> Result<()> {
+        let (client, account) = self.session().ok_or(Error::NotLoggedIn)?;
+        let remote = client.fetch_manga_list(&account.username).await?;
+
+        let db = self.db();
+        manga::upsert_many(&db, &remote.manga)?;
+        let queued: HashSet<i32> = manga_list::queue::all(&db)?
+            .iter()
+            .map(|q| q.manga_id)
+            .collect();
+        let entries: Vec<MangaListEntry> = remote
+            .entries
+            .into_iter()
+            .filter(|e| !queued.contains(&e.manga_id))
+            .collect();
+        manga_list::upsert_many(&db, &entries)?;
+
+        let fetched: HashSet<i32> = entries.iter().map(|e| e.manga_id).collect();
+        for local in manga_list::all(&db)? {
+            if !fetched.contains(&local.manga_id) && !queued.contains(&local.manga_id) {
+                manga_list::delete(&db, local.manga_id)?;
+            }
+        }
+        drop(db);
+        self.emit(SyncEvent::MangaListChanged);
+        Ok(())
+    }
+
     /// Sends the queue in the background: [`QUEUE_DEBOUNCE`] after the last
     /// edit, and every [`QUEUE_RETRY_INTERVAL`]. `enabled` is checked each
     /// time, so sync can be turned off in settings. Runs until dropped.
@@ -575,6 +788,17 @@ impl Synchronizer {
                     });
                 }
             }
+            let manga_pending = manga_list::queue::all(&self.db())
+                .map(|q| !q.is_empty())
+                .unwrap_or(false);
+            if manga_pending {
+                if let Err(error) = self.process_manga_queue().await {
+                    self.emit(SyncEvent::Error {
+                        unauthorized: error.is_unauthorized(),
+                        message: error.to_string(),
+                    });
+                }
+            }
             let mirror_pending = mirror_queue::all(&self.db())
                 .map(|q| !q.is_empty())
                 .unwrap_or(false);
@@ -591,6 +815,12 @@ impl Synchronizer {
 
     fn processing(&self) -> MutexGuard<'_, Processing> {
         self.processing.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn manga_processing(&self) -> MutexGuard<'_, Processing> {
+        self.manga_processing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     fn mirror_processing(&self) -> MutexGuard<'_, Processing> {
@@ -664,6 +894,68 @@ fn reconcile(
             remote
         };
         list::upsert(db, &entry)?;
+    }
+    Ok(())
+}
+
+fn changed_manga_fields(old: &MangaListEntry, new: &MangaListEntry) -> MangaFields {
+    let mut dirty = MangaFields::empty();
+    dirty.set(MangaFields::CHAPTER, old.read_chapters != new.read_chapters);
+    dirty.set(MangaFields::VOLUME, old.read_volumes != new.read_volumes);
+    dirty.set(MangaFields::SCORE, old.score != new.score);
+    dirty.set(MangaFields::STATUS, old.status != new.status);
+    dirty.set(MangaFields::REREADING, old.rereading != new.rereading);
+    dirty.set(
+        MangaFields::REREAD_TIMES,
+        old.reread_times != new.reread_times,
+    );
+    dirty.set(
+        MangaFields::DATE_STARTED,
+        old.date_started != new.date_started,
+    );
+    dirty.set(
+        MangaFields::DATE_COMPLETED,
+        old.date_completed != new.date_completed,
+    );
+    dirty.set(MangaFields::NOTES, old.notes != new.notes);
+    dirty.set(MangaFields::PRIVATE, old.is_private != new.is_private);
+    dirty
+}
+
+fn reconcile_manga(
+    db: &Connection,
+    manga_id: i32,
+    deleting: bool,
+    saved: Option<SavedMangaEntry>,
+    modified: bool,
+) -> Result<()> {
+    let Some(local) = manga_list::get(db, manga_id)? else {
+        return Ok(());
+    };
+    if deleting {
+        if local.pending_delete {
+            manga_list::delete(db, manga_id)?;
+        } else {
+            manga_list::upsert(db, &MangaListEntry { id: 0, ..local })?;
+        }
+        return Ok(());
+    }
+    let Some(saved) = saved else {
+        return Ok(());
+    };
+    if let Some(m) = &saved.manga {
+        manga::upsert(db, m)?;
+    }
+    if let Some(remote) = saved.entry {
+        let entry = if modified {
+            MangaListEntry {
+                id: remote.id,
+                ..local
+            }
+        } else {
+            remote
+        };
+        manga_list::upsert(db, &entry)?;
     }
     Ok(())
 }
@@ -806,5 +1098,63 @@ mod tests {
             Err(Error::NotLoggedIn)
         ));
         assert!(matches!(sync.fetch_list().await, Err(Error::NotLoggedIn)));
+        assert!(matches!(
+            sync.process_manga_queue().await,
+            Err(Error::NotLoggedIn)
+        ));
+        assert!(matches!(
+            sync.fetch_manga_list().await,
+            Err(Error::NotLoggedIn)
+        ));
+    }
+
+    #[test]
+    fn manga_save_queues_dirty_fields_records_history_and_deletes() {
+        let (sync, events) = synchronizer();
+        let entry = MangaListEntry {
+            manga_id: 30002,
+            read_chapters: 12,
+            read_volumes: 2,
+            status: ListStatus::Watching,
+            ..MangaListEntry::default()
+        };
+        assert!(sync.save_manga_entry(entry.clone()).unwrap());
+
+        let db = sync.db();
+        let item = manga_list::queue::get(&db, 30002).unwrap().unwrap();
+        assert_eq!(
+            item.dirty,
+            MangaFields::CHAPTER | MangaFields::VOLUME | MangaFields::STATUS
+        );
+        let hist = manga_list::history::all(&db).unwrap();
+        assert_eq!(hist.len(), 1);
+        assert_eq!((hist[0].manga_id, hist[0].chapter, hist[0].volume), (30002, 12, 2));
+        drop(db);
+
+        // No-op re-save.
+        assert!(!sync.save_manga_entry(entry.clone()).unwrap());
+
+        // Second edit merges dirty bits.
+        let mut edited = entry;
+        edited.is_private = true;
+        edited.notes = "amazing".into();
+        assert!(sync.save_manga_entry(edited).unwrap());
+        let item = manga_list::queue::get(&sync.db(), 30002).unwrap().unwrap();
+        assert_eq!(
+            item.dirty,
+            MangaFields::CHAPTER
+                | MangaFields::VOLUME
+                | MangaFields::STATUS
+                | MangaFields::PRIVATE
+                | MangaFields::NOTES
+        );
+
+        assert!(sync.delete_manga_entry(30002).unwrap());
+        assert!(manga_list::get(&sync.db(), 30002).unwrap().unwrap().pending_delete);
+        assert_eq!(
+            manga_list::queue::get(&sync.db(), 30002).unwrap().unwrap().dirty,
+            MangaFields::empty()
+        );
+        assert!(events.lock().unwrap().contains(&SyncEvent::MangaListChanged));
     }
 }

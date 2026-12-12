@@ -1,4 +1,6 @@
-use patchouli_core::{Anime, Fields, ListEntry, SeasonName, ServiceId};
+use patchouli_core::{
+    Anime, Fields, ListEntry, Manga, MangaFields, MangaListEntry, SeasonName, ServiceId,
+};
 
 use crate::accounts::Account;
 use crate::anilist::{self, AniList};
@@ -19,6 +21,21 @@ pub struct SavedEntry {
     pub entry: Option<ListEntry>,
     /// AniList also returns the anime.
     pub anime: Option<Anime>,
+}
+
+/// A user's manga list as fetched from a service.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RemoteMangaList {
+    pub manga: Vec<Manga>,
+    pub entries: Vec<MangaListEntry>,
+}
+
+/// What a service returned after saving a manga list entry.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SavedMangaEntry {
+    pub entry: Option<MangaListEntry>,
+    /// AniList also returns the manga.
+    pub manga: Option<Manga>,
 }
 
 /// Sequels and recommendations of one anime.
@@ -121,12 +138,87 @@ impl Client {
             Self::MyAnimeList(c) => c.search(params).await,
         }
     }
+
+    // ---------------------------------------------------------------------
+    // Manga
+
+    pub async fn fetch_manga_list(&self, username: &str) -> Result<RemoteMangaList> {
+        match self {
+            Self::AniList(c) => c.fetch_manga_list(username).await,
+            Self::MyAnimeList(c) => c.fetch_manga_list(username).await,
+        }
+    }
+
+    pub async fn save_manga_entry(
+        &self,
+        entry: &MangaListEntry,
+        dirty: MangaFields,
+    ) -> Result<SavedMangaEntry> {
+        match self {
+            Self::AniList(c) => c.save_manga_entry(entry, dirty).await,
+            Self::MyAnimeList(c) => c.save_manga_entry(entry, dirty).await,
+        }
+    }
+
+    pub async fn delete_manga_entry(&self, entry: &MangaListEntry) -> Result<()> {
+        match self {
+            Self::AniList(c) => c.delete_manga_entry(entry).await,
+            Self::MyAnimeList(c) => c.delete_manga_entry(entry).await,
+        }
+    }
+
+    /// Removes `manga_id` from the user's manga list without requiring the
+    /// service's entry ID up front.
+    pub async fn delete_manga(&self, username: &str, manga_id: i32) -> Result<()> {
+        let id = match self {
+            Self::AniList(c) => match c.manga_entry_id(username, manga_id).await? {
+                Some(id) => id,
+                None => return Ok(()),
+            },
+            Self::MyAnimeList(_) => 0,
+        };
+        self.delete_manga_entry(&MangaListEntry {
+            id,
+            manga_id,
+            ..MangaListEntry::default()
+        })
+        .await
+    }
+
+    pub async fn fetch_manga(&self, id: i32) -> Result<Option<Manga>> {
+        match self {
+            Self::AniList(c) => c.fetch_manga(id).await,
+            Self::MyAnimeList(c) => c.fetch_manga(id).await,
+        }
+    }
+
+    pub async fn search_manga(&self, query: &str) -> Result<Vec<Manga>> {
+        match self {
+            Self::AniList(c) => c.search_manga(query).await,
+            Self::MyAnimeList(c) => c.search_manga(query).await,
+        }
+    }
+
+    pub fn manga_page_url(&self, id: i32) -> String {
+        match self {
+            Self::AniList(_) => anilist::manga_page_url(id),
+            Self::MyAnimeList(_) => myanimelist::manga_page_url(id),
+        }
+    }
 }
 
 pub fn anime_page_url(service: ServiceId, id: i32) -> Result<String> {
     match service {
         ServiceId::AniList => Ok(anilist::anime_page_url(id)),
         ServiceId::MyAnimeList => Ok(myanimelist::anime_page_url(id)),
+        ServiceId::Kitsu => Err(Error::NotConfigured("Kitsu is not supported yet.".into())),
+    }
+}
+
+pub fn manga_page_url(service: ServiceId, id: i32) -> Result<String> {
+    match service {
+        ServiceId::AniList => Ok(anilist::manga_page_url(id)),
+        ServiceId::MyAnimeList => Ok(myanimelist::manga_page_url(id)),
         ServiceId::Kitsu => Err(Error::NotConfigured("Kitsu is not supported yet.".into())),
     }
 }

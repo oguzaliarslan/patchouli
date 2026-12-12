@@ -7,24 +7,31 @@ mod parse;
 use std::collections::HashSet;
 
 use patchouli_core::anime::{Status, Type};
-use patchouli_core::{Anime, Fields, FuzzyDate, ListEntry, ListStatus, SeasonName};
+use patchouli_core::{
+    Anime, Fields, FuzzyDate, ListEntry, ListStatus, Manga, MangaFields, MangaListEntry,
+    SeasonName,
+};
 use serde_json::{Value, json};
 
 use crate::accounts::Account;
-use crate::client::{Related, RemoteList, SavedEntry};
+use crate::client::{Related, RemoteList, RemoteMangaList, SavedEntry, SavedMangaEntry};
 use crate::search::{SearchParams, SearchSort};
 use crate::{Error, Result, gql, http};
 
 /// Pages of 50 fetched for a season; no season has had more than 500 anime.
 const SEASON_MAX_PAGES: u32 = 10;
 
-pub use parse::{parse_list_entry, parse_media};
+pub use parse::{parse_list_entry, parse_manga, parse_manga_list_entry, parse_media};
 
 pub const API_URL: &str = "https://graphql.anilist.co";
 pub const AUTHORIZE_URL: &str = "https://anilist.co/api/v2/oauth/authorize";
 
 pub fn anime_page_url(id: i32) -> String {
     format!("https://anilist.co/anime/{id}")
+}
+
+pub fn manga_page_url(id: i32) -> String {
+    format!("https://anilist.co/manga/{id}")
 }
 
 pub struct AniList {
@@ -220,6 +227,116 @@ impl AniList {
         Ok(result)
     }
 
+    // ---------------------------------------------------------------------
+    // Manga
+
+    pub async fn fetch_manga_list(&self, username: &str) -> Result<RemoteMangaList> {
+        let data = self
+            .query(gql::MANGA_LIST_COLLECTION, json!({ "userName": username }))
+            .await?;
+        let lists = data["MediaListCollection"]["lists"]
+            .as_array()
+            .ok_or_else(|| Error::parse("manga list"))?;
+
+        // An entry appears once per custom list it's in, so skip repeats.
+        let mut seen = HashSet::new();
+        let mut list = RemoteMangaList::default();
+        for value in lists
+            .iter()
+            .filter_map(|l| l["entries"].as_array())
+            .flatten()
+        {
+            let Some(entry) = parse_manga_list_entry(value) else {
+                continue;
+            };
+            if !seen.insert(entry.manga_id) {
+                continue;
+            }
+            if let Some(manga) = parse_manga(&value["media"]) {
+                list.manga.push(manga);
+            }
+            list.entries.push(entry);
+        }
+        Ok(list)
+    }
+
+    /// Sends the `dirty` fields of `entry`. Adds the entry if it has no ID yet.
+    pub async fn save_manga_entry(
+        &self,
+        entry: &MangaListEntry,
+        dirty: MangaFields,
+    ) -> Result<SavedMangaEntry> {
+        let data = self
+            .query(
+                gql::SAVE_MANGA_LIST_ENTRY,
+                save_manga_variables(entry, dirty),
+            )
+            .await?;
+        let saved = &data["SaveMediaListEntry"];
+        if !saved.is_object() {
+            return Err(Error::parse("manga list entry"));
+        }
+        Ok(SavedMangaEntry {
+            entry: parse_manga_list_entry(saved),
+            manga: parse_manga(&saved["media"]),
+        })
+    }
+
+    pub async fn delete_manga_entry(&self, entry: &MangaListEntry) -> Result<()> {
+        if entry.id == 0 {
+            return Ok(());
+        }
+        match self
+            .query(gql::DELETE_MEDIA_LIST_ENTRY, json!({ "id": entry.id }))
+            .await
+        {
+            Ok(_) | Err(Error::Api { status: 404, .. }) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The ID of `username`'s manga list entry for `media_id`, if there is one.
+    pub async fn manga_entry_id(&self, username: &str, media_id: i32) -> Result<Option<i64>> {
+        match self
+            .query(
+                gql::MANGA_LIST_ID,
+                json!({ "userName": username, "mediaId": media_id }),
+            )
+            .await
+        {
+            Ok(data) => Ok(data["MediaList"]["id"].as_i64().filter(|&id| id > 0)),
+            Err(Error::Api { status: 404, .. }) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `None` if the manga doesn't exist.
+    pub async fn fetch_manga(&self, id: i32) -> Result<Option<Manga>> {
+        match self.query(gql::MANGA, json!({ "id": id })).await {
+            Ok(data) => parse_manga(&data["Media"])
+                .map(Some)
+                .ok_or_else(|| Error::parse("manga")),
+            Err(Error::Api { status: 404, .. }) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// First page of manga search results.
+    pub async fn search_manga(&self, query: &str) -> Result<Vec<Manga>> {
+        let mut variables = json!({
+            "page": 1,
+            "sort": [if query.is_empty() { "POPULARITY_DESC" } else { "SEARCH_MATCH" }],
+        });
+        if !query.is_empty() {
+            variables["query"] = json!(query);
+        }
+        let data = self.query(gql::MANGA_SEARCH, variables).await?;
+        let media = data["Page"]["media"]
+            .as_array()
+            .ok_or_else(|| Error::parse("manga search results"))?;
+        Ok(media.iter().filter_map(parse_manga).collect())
+    }
+
     /// Runs a query and returns its `data`.
     async fn query(&self, document: &str, variables: Value) -> Result<Value> {
         let body = json!({ "query": with_fragments(document), "variables": variables });
@@ -288,6 +405,8 @@ fn with_fragments(document: &str) -> String {
     for (name, fragment) in [
         ("MediaFragment", gql::MEDIA_FRAGMENT),
         ("MediaListFragment", gql::MEDIA_LIST_FRAGMENT),
+        ("MangaFragment", gql::MANGA_FRAGMENT),
+        ("MangaListFragment", gql::MANGA_LIST_FRAGMENT),
     ] {
         if document.contains(&format!("...{name}")) {
             query.push('\n');
@@ -342,6 +461,45 @@ fn save_variables(entry: &ListEntry, dirty: Fields) -> Value {
         variables["startedAt"] = fuzzy_date(entry.date_started);
     }
     if dirty.contains(Fields::DATE_COMPLETED) {
+        variables["completedAt"] = fuzzy_date(entry.date_completed);
+    }
+    variables
+}
+
+fn save_manga_variables(entry: &MangaListEntry, dirty: MangaFields) -> Value {
+    let mut variables = json!({ "mediaId": entry.manga_id });
+    if entry.id != 0 {
+        variables["id"] = json!(entry.id);
+    }
+    if dirty.intersects(MangaFields::STATUS | MangaFields::REREADING) {
+        variables["status"] = json!(if entry.rereading {
+            "REPEATING"
+        } else {
+            list_status(entry.status)
+        });
+    }
+    if dirty.contains(MangaFields::SCORE) {
+        variables["scoreRaw"] = json!(entry.score);
+    }
+    if dirty.contains(MangaFields::CHAPTER) {
+        variables["progress"] = json!(entry.read_chapters);
+    }
+    if dirty.contains(MangaFields::VOLUME) {
+        variables["progressVolumes"] = json!(entry.read_volumes);
+    }
+    if dirty.contains(MangaFields::REREAD_TIMES) {
+        variables["repeat"] = json!(entry.reread_times);
+    }
+    if dirty.contains(MangaFields::PRIVATE) {
+        variables["private"] = json!(entry.is_private);
+    }
+    if dirty.contains(MangaFields::NOTES) {
+        variables["notes"] = json!(entry.notes);
+    }
+    if dirty.contains(MangaFields::DATE_STARTED) {
+        variables["startedAt"] = fuzzy_date(entry.date_started);
+    }
+    if dirty.contains(MangaFields::DATE_COMPLETED) {
         variables["completedAt"] = fuzzy_date(entry.date_completed);
     }
     variables
@@ -533,5 +691,51 @@ mod tests {
             Some("Validation error: The progress must be an integer.")
         );
         assert_eq!(error_message(&json!({ "data": {} })), None);
+    }
+
+    #[test]
+    fn appends_manga_fragments() {
+        let query = with_fragments(gql::SAVE_MANGA_LIST_ENTRY);
+        assert!(query.contains("fragment MangaFragment"));
+        assert!(query.contains("fragment MangaListFragment"));
+        assert!(!query.contains("fragment MediaFragment"));
+    }
+
+    #[test]
+    fn save_manga_sends_only_dirty_fields() {
+        let entry = MangaListEntry {
+            id: 42,
+            manga_id: 30002,
+            read_chapters: 150,
+            read_volumes: 18,
+            score: 95,
+            status: ListStatus::Watching,
+            rereading: true,
+            reread_times: 1,
+            is_private: true,
+            notes: "peak".into(),
+            date_started: FuzzyDate::new(2024, 2, 10),
+            ..MangaListEntry::default()
+        };
+        let variables = save_manga_variables(
+            &entry,
+            MangaFields::CHAPTER
+                | MangaFields::VOLUME
+                | MangaFields::STATUS
+                | MangaFields::PRIVATE
+                | MangaFields::DATE_STARTED,
+        );
+        assert_eq!(
+            variables,
+            json!({
+                "id": 42,
+                "mediaId": 30002,
+                "progress": 150,
+                "progressVolumes": 18,
+                "status": "REPEATING",
+                "private": true,
+                "startedAt": { "year": 2024, "month": 2, "day": 10 },
+            })
+        );
     }
 }

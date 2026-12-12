@@ -1,0 +1,26 @@
+query (
+  $query: String
+  $format: MediaFormat
+  $status: MediaStatus
+  $sort: [MediaSort]
+  $page: Int
+) {
+  Page(page: $page) {
+    media(
+      search: $query
+      format: $format
+      status: $status
+      type: MANGA
+      sort: $sort
+    ) {
+      ...MangaFragment
+    }
+    pageInfo {
+      total
+      perPage
+      currentPage
+      lastPage
+      hasNextPage
+    }
+  }
+}
