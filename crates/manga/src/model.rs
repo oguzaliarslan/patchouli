@@ -15,6 +15,8 @@ pub enum SourceKind {
     Opds,
     Komga,
     MangaDex,
+    MangaKatana,
+    Atsumaru,
 }
 
 impl SourceKind {
@@ -25,6 +27,8 @@ impl SourceKind {
             Self::Opds => "opds",
             Self::Komga => "komga",
             Self::MangaDex => "mangadex",
+            Self::MangaKatana => "mangakatana",
+            Self::Atsumaru => "atsumaru",
         }
     }
 
@@ -35,6 +39,8 @@ impl SourceKind {
             Self::Opds => "OPDS Catalog",
             Self::Komga => "Komga",
             Self::MangaDex => "MangaDex",
+            Self::MangaKatana => "MangaKatana",
+            Self::Atsumaru => "Atsumaru",
         }
     }
 }
@@ -55,6 +61,8 @@ impl FromStr for SourceKind {
             "opds" => Ok(Self::Opds),
             "komga" => Ok(Self::Komga),
             "mangadex" => Ok(Self::MangaDex),
+            "mangakatana" => Ok(Self::MangaKatana),
+            "atsumaru" => Ok(Self::Atsumaru),
             other => Err(format!("unknown manga source kind: {other}")),
         }
     }
@@ -186,6 +194,22 @@ impl SourceConfig {
             base_url: Some(base_url.into()),
             root_path: None,
             auth,
+            language: None,
+            extension_source_id: None,
+            data_saver: false,
+            enabled: true,
+        }
+    }
+
+    /// A website source with no settings of its own (MangaKatana, Atsumaru).
+    pub fn web(id: impl Into<String>, name: impl Into<String>, kind: SourceKind) -> Self {
+        Self {
+            id: id.into(),
+            kind,
+            name: name.into(),
+            base_url: None,
+            root_path: None,
+            auth: AuthConfig::None,
             language: None,
             extension_source_id: None,
             data_saver: false,

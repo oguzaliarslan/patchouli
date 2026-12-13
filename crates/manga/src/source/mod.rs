@@ -1,10 +1,13 @@
 //! Unified async `MangaSource` trait and concrete local/remote providers.
 
+pub mod atsumaru;
 pub mod komga;
 pub mod local;
 pub mod mangadex;
+pub mod mangakatana;
 pub mod opds;
 pub mod suwayomi;
+mod web;
 
 use std::time::Duration;
 
@@ -18,9 +21,11 @@ use crate::model::{
     SourceCapabilities, SourceConfig, SourceKind,
 };
 
+pub use atsumaru::AtsumaruSource;
 pub use komga::KomgaSource;
 pub use local::LocalSource;
 pub use mangadex::MangaDexSource;
+pub use mangakatana::MangaKatanaSource;
 pub use opds::OpdsSource;
 pub use suwayomi::{SuwayomiExtensionSource, SuwayomiSource};
 
@@ -87,6 +92,8 @@ pub fn create_source(config: SourceConfig) -> Result<Box<dyn MangaSource>> {
         SourceKind::Opds => Ok(Box::new(OpdsSource::new(config)?)),
         SourceKind::Komga => Ok(Box::new(KomgaSource::new(config)?)),
         SourceKind::MangaDex => Ok(Box::new(MangaDexSource::new(config)?)),
+        SourceKind::MangaKatana => Ok(Box::new(MangaKatanaSource::new(config)?)),
+        SourceKind::Atsumaru => Ok(Box::new(AtsumaruSource::new(config)?)),
     }
 }
 

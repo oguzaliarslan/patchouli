@@ -98,12 +98,14 @@ impl fmt::Display for Kind {
     }
 }
 
-const KINDS: [Kind; 5] = [
+const KINDS: [Kind; 7] = [
     Kind(SourceKind::Local),
     Kind(SourceKind::Suwayomi),
     Kind(SourceKind::Komga),
     Kind(SourceKind::Opds),
     Kind(SourceKind::MangaDex),
+    Kind(SourceKind::MangaKatana),
+    Kind(SourceKind::Atsumaru),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -261,6 +263,9 @@ impl AddForm {
                     if language.is_empty() { "en" } else { language },
                     self.data_saver,
                 )
+            }
+            kind @ (SourceKind::MangaKatana | SourceKind::Atsumaru) => {
+                SourceConfig::web("", name, kind)
             }
         })
     }
@@ -1428,6 +1433,13 @@ fn add_form<'a>(form: &'a AddForm) -> Element<'a, Message> {
                     form.data_saver,
                     Some(Box::new(|on| wrap(Msg::AddDataSaver(on)))),
                 ),
+                None,
+            ));
+        }
+        SourceKind::MangaKatana | SourceKind::Atsumaru => {
+            col = col.push(widgets::field(
+                "",
+                widgets::muted("Reads the website directly. Nothing to set up."),
                 None,
             ));
         }
