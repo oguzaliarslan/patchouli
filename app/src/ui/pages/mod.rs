@@ -147,7 +147,6 @@ pub enum Msg {
     MangaLibrary(manga_library::Msg),
     Reader(reader::Msg),
     /// Open the reader on a chapter and navigate to it.
-    #[allow(dead_code)] // STUB: sent once the manga library is built
     OpenReader(Box<reader::Open>),
     Profile(profile::Msg),
     Settings(settings::Msg),
