@@ -17,6 +17,7 @@ pub enum SourceKind {
     MangaDex,
     MangaKatana,
     Atsumaru,
+    MangaFire,
 }
 
 impl SourceKind {
@@ -29,6 +30,7 @@ impl SourceKind {
             Self::MangaDex => "mangadex",
             Self::MangaKatana => "mangakatana",
             Self::Atsumaru => "atsumaru",
+            Self::MangaFire => "mangafire",
         }
     }
 
@@ -41,6 +43,7 @@ impl SourceKind {
             Self::MangaDex => "MangaDex",
             Self::MangaKatana => "MangaKatana",
             Self::Atsumaru => "Atsumaru",
+            Self::MangaFire => "MangaFire",
         }
     }
 }
@@ -63,6 +66,7 @@ impl FromStr for SourceKind {
             "mangadex" => Ok(Self::MangaDex),
             "mangakatana" => Ok(Self::MangaKatana),
             "atsumaru" => Ok(Self::Atsumaru),
+            "mangafire" => Ok(Self::MangaFire),
             other => Err(format!("unknown manga source kind: {other}")),
         }
     }

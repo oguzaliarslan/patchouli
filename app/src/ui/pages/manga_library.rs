@@ -98,7 +98,7 @@ impl fmt::Display for Kind {
     }
 }
 
-const KINDS: [Kind; 7] = [
+const KINDS: [Kind; 8] = [
     Kind(SourceKind::Local),
     Kind(SourceKind::Suwayomi),
     Kind(SourceKind::Komga),
@@ -106,6 +106,7 @@ const KINDS: [Kind; 7] = [
     Kind(SourceKind::MangaDex),
     Kind(SourceKind::MangaKatana),
     Kind(SourceKind::Atsumaru),
+    Kind(SourceKind::MangaFire),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -266,6 +267,13 @@ impl AddForm {
             }
             kind @ (SourceKind::MangaKatana | SourceKind::Atsumaru) => {
                 SourceConfig::web("", name, kind)
+            }
+            SourceKind::MangaFire => {
+                let language = self.language.trim();
+                let mut config = SourceConfig::web("", name, SourceKind::MangaFire);
+                config.language =
+                    Some(if language.is_empty() { "en" } else { language }.to_owned());
+                config
             }
         })
     }
@@ -1434,6 +1442,15 @@ fn add_form<'a>(form: &'a AddForm) -> Element<'a, Message> {
                     Some(Box::new(|on| wrap(Msg::AddDataSaver(on)))),
                 ),
                 None,
+            ));
+        }
+        SourceKind::MangaFire => {
+            col = col.push(widgets::field(
+                "Language",
+                widgets::input("en", &form.language)
+                    .on_input(field(Field::Language))
+                    .width(120),
+                Some("One of en, es, es-419, fr, ja, pt, pt-BR."),
             ));
         }
         SourceKind::MangaKatana | SourceKind::Atsumaru => {

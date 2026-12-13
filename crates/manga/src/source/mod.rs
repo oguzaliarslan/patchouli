@@ -4,6 +4,7 @@ pub mod atsumaru;
 pub mod komga;
 pub mod local;
 pub mod mangadex;
+pub mod mangafire;
 pub mod mangakatana;
 pub mod opds;
 pub mod suwayomi;
@@ -25,6 +26,7 @@ pub use atsumaru::AtsumaruSource;
 pub use komga::KomgaSource;
 pub use local::LocalSource;
 pub use mangadex::MangaDexSource;
+pub use mangafire::MangaFireSource;
 pub use mangakatana::MangaKatanaSource;
 pub use opds::OpdsSource;
 pub use suwayomi::{SuwayomiExtensionSource, SuwayomiSource};
@@ -94,6 +96,7 @@ pub fn create_source(config: SourceConfig) -> Result<Box<dyn MangaSource>> {
         SourceKind::MangaDex => Ok(Box::new(MangaDexSource::new(config)?)),
         SourceKind::MangaKatana => Ok(Box::new(MangaKatanaSource::new(config)?)),
         SourceKind::Atsumaru => Ok(Box::new(AtsumaruSource::new(config)?)),
+        SourceKind::MangaFire => Ok(Box::new(MangaFireSource::new(config)?)),
     }
 }
 

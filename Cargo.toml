@@ -67,6 +67,7 @@ wiremock = "0.6"
 async-trait = "0.1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 imagesize = "0.13"
+base64 = "0.22"
 quick-xml = "0.42"
 scraper = "0.29"
 sevenz-rust2 = "0.19"
