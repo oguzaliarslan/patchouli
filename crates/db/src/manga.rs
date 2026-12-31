@@ -1,10 +1,8 @@
-//! Manga metadata (`manga` table) and cross-service ID mapping (`manga_id_map`).
-
-use std::collections::HashMap;
+//! Manga metadata (`manga` table).
 
 use patchouli_core::anime::{AgeRating, Titles};
-use patchouli_core::{FuzzyDate, Manga, MangaStatus, MangaType, ServiceId};
-use rusqlite::{Connection, OptionalExtension, Row, named_params, params};
+use patchouli_core::{FuzzyDate, Manga, MangaStatus, MangaType};
+use rusqlite::{Connection, OptionalExtension, Row, named_params};
 
 use crate::Result;
 use crate::value::{int, int32, real, string_list, text, to_json};
@@ -104,61 +102,6 @@ fn from_row(row: &Row) -> rusqlite::Result<Manga> {
     })
 }
 
-/// Manga IDs matched between services (`manga_id_map` table).
-///
-/// A `target_id` of 0 records that the manga has no match on the target
-/// service, so it isn't looked up again.
-pub mod id_map {
-    use super::*;
-
-    /// IDs on `target` for `ids` on `service`. IDs never looked up are left out.
-    pub fn get_many(
-        conn: &Connection,
-        service: ServiceId,
-        target: ServiceId,
-        ids: &[i32],
-    ) -> Result<HashMap<i32, i32>> {
-        let mut stmt = conn.prepare_cached(
-            "SELECT target_id FROM manga_id_map WHERE service = ?1 AND manga_id = ?2 AND target = ?3",
-        )?;
-        let mut result = HashMap::new();
-        for &id in ids {
-            let mut rows = stmt.query(params![service.slug(), id, target.slug()])?;
-            if let Some(row) = rows.next()? {
-                result.insert(id, row.get(0)?);
-            }
-        }
-        Ok(result)
-    }
-
-    /// Records matches in both directions. `(id, 0)` records "no match".
-    pub fn set_many(
-        conn: &Connection,
-        service: ServiceId,
-        target: ServiceId,
-        pairs: &[(i32, i32)],
-    ) -> Result<()> {
-        crate::in_transaction(conn, |conn| {
-            let mut stmt = conn.prepare_cached(
-                "INSERT OR REPLACE INTO manga_id_map(service, manga_id, target, target_id) \
-                 VALUES(?1, ?2, ?3, ?4)",
-            )?;
-            for &(id, target_id) in pairs {
-                stmt.execute(params![service.slug(), id, target.slug(), target_id])?;
-                if target_id != 0 {
-                    stmt.execute(params![target.slug(), target_id, service.slug(), id])?;
-                }
-            }
-            Ok(())
-        })
-    }
-
-    pub fn clear(conn: &Connection) -> Result<()> {
-        conn.execute("DELETE FROM manga_id_map", [])?;
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 pub(crate) fn sample(id: i32) -> Manga {
     Manga {
@@ -218,26 +161,5 @@ mod tests {
         assert!(delete(&conn, 2).unwrap());
         assert!(!delete(&conn, 2).unwrap());
         assert_eq!(count(&conn).unwrap(), 1);
-    }
-
-    #[test]
-    fn id_map_stores_both_directions() {
-        let conn = open_in_memory().unwrap();
-        let (al, mal) = (ServiceId::AniList, ServiceId::MyAnimeList);
-        id_map::set_many(&conn, al, mal, &[(30002, 2), (99, 0)]).unwrap();
-        assert_eq!(
-            id_map::get_many(&conn, al, mal, &[30002, 99, 100]).unwrap(),
-            HashMap::from([(30002, 2), (99, 0)])
-        );
-        assert_eq!(
-            id_map::get_many(&conn, mal, al, &[2]).unwrap(),
-            HashMap::from([(2, 30002)])
-        );
-        id_map::clear(&conn).unwrap();
-        assert!(
-            id_map::get_many(&conn, al, mal, &[30002])
-                .unwrap()
-                .is_empty()
-        );
     }
 }

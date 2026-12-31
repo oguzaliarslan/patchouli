@@ -5,7 +5,7 @@ use iced::widget::{Space, button, column, container, mouse_area, row, text};
 use iced::{Alignment, Element, Length, Task};
 use patchouli_track::{Phase, Reason, UpdateState};
 
-use super::{Changed, Target, anime_menu};
+use super::{Changed, Target, media_menu};
 use crate::error::CommandError;
 use crate::host::AppHandle;
 use crate::taiga::Detection;
@@ -104,20 +104,21 @@ impl State {
                 let Some(item) = data.item(anime_id) else {
                     return Task::none();
                 };
-                let next = item.entry.watched_episodes + 1;
-                Task::done(Message::SaveEntry(format::with_episode_watched(
-                    item.anime.as_ref(),
-                    Some(&item.entry),
-                    anime_id,
-                    next,
-                )))
+                match format::stepped(
+                    &item.entry,
+                    format::Totals::of(item),
+                    format::Unit::Progress,
+                ) {
+                    Some(entry) => Task::done(Message::SaveEntry(entry)),
+                    None => Task::none(),
+                }
             }
             Msg::Menu(anime_id) => {
                 let Some(item) = data.item(anime_id) else {
                     return Task::none();
                 };
                 let target = Target::from_item(item, data);
-                Task::done(anime_menu(&target, data))
+                Task::done(media_menu(&target, data))
             }
         }
     }
@@ -211,10 +212,10 @@ fn watching(data: &Data) -> Vec<&crate::sync::ListItem> {
 
 fn continue_card<'a>(item: &'a crate::sync::ListItem, data: &'a Data) -> Element<'a, Message> {
     let title = data.title(item);
-    let id = item.entry.anime_id;
+    let id = item.entry.media.id;
     let available = format::availability(item, &data.available);
     let total = item.anime.as_ref().map_or(0, |a| a.episode_count);
-    let can_increment = total == 0 || item.entry.watched_episodes < total;
+    let can_increment = total == 0 || item.entry.progress < total;
     let url = item
         .anime
         .as_ref()
@@ -223,12 +224,12 @@ fn continue_card<'a>(item: &'a crate::sync::ListItem, data: &'a Data) -> Element
 
     let mut meta = row![widgets::small(format!(
         "Ep {} · {}",
-        format::episodes_text(item.entry.watched_episodes, total),
+        format::episodes_text(item.entry.progress, total),
         format::relative_time(item.entry.last_updated)
     ))]
     .spacing(theme::space::SM)
     .align_y(Alignment::Center);
-    if item.entry.rewatching {
+    if item.entry.repeating {
         meta = meta.push(widgets::badge("Rewatching"));
     }
     let mut foot = column![].spacing(theme::space::XS);
@@ -259,7 +260,7 @@ fn continue_card<'a>(item: &'a crate::sync::ListItem, data: &'a Data) -> Element
                     .padding(0)
                     .style(theme::secondary)
                     .on_press_maybe(can_increment.then_some(wrap(Msg::Increment(id)))),
-                &format!("Mark episode {} watched", item.entry.watched_episodes + 1),
+                &format!("Mark episode {} watched", item.entry.progress + 1),
             ),
         ]
         .spacing(theme::space::SM)

@@ -1,7 +1,7 @@
 use patchouli_core::anime::{AgeRating, Status, Titles, Type};
 use patchouli_core::manga::{UNKNOWN_CHAPTER_COUNT, UNKNOWN_VOLUME_COUNT};
 use patchouli_core::{
-    Anime, FuzzyDate, ListEntry, ListStatus, Manga, MangaListEntry, MangaStatus, MangaType,
+    Anime, FuzzyDate, ListEntry, ListStatus, Manga, MangaStatus, MangaType, MediaId, MediaKind,
 };
 use serde_json::Value;
 
@@ -271,21 +271,36 @@ fn parse_anime_at(json: &Value, now: i64) -> Option<Anime> {
 }
 
 /// Parses a `list_status` object. MyAnimeList entries have no ID of their own.
-pub fn parse_list_entry(json: &Value, anime_id: i32) -> Option<ListEntry> {
-    if anime_id == 0 || !json.is_object() {
+pub fn parse_list_entry(media: MediaId, json: &Value) -> Option<ListEntry> {
+    if media.id == 0 || !json.is_object() {
         return None;
     }
+    let status = json["status"].as_str().unwrap_or_default();
+    let (progress, repeating, repeats, status) = match media.kind {
+        MediaKind::Anime => (
+            "num_episodes_watched",
+            "is_rewatching",
+            "num_times_rewatched",
+            list_status(status),
+        ),
+        MediaKind::Manga => (
+            "num_chapters_read",
+            "is_rereading",
+            "num_times_reread",
+            manga_list_status(status),
+        ),
+    };
     Some(ListEntry {
         id: 0,
-        anime_id,
-        watched_episodes: int32(&json["num_episodes_watched"]),
+        media,
+        progress: int32(&json[progress]),
+        volumes: int32(&json["num_volumes_read"]),
         // 0–10 to 0–100.
         score: int32(&json["score"]) * (patchouli_core::list::SCORE_MAX / 10),
-        status: list_status(json["status"].as_str().unwrap_or_default()),
+        status,
         is_private: false,
-        rewatched_times: int32(&json["num_times_rewatched"]),
-        rewatching: json["is_rewatching"].as_bool().unwrap_or_default(),
-        rewatching_ep: 0,
+        repeats: int32(&json[repeats]),
+        repeating: json[repeating].as_bool().unwrap_or_default(),
         date_started: fuzzy_date(&json["start_date"]),
         date_completed: fuzzy_date(&json["finish_date"]),
         last_updated: timestamp(json["updated_at"].as_str().unwrap_or_default()),
@@ -363,29 +378,6 @@ pub fn parse_manga(json: &Value) -> Option<Manga> {
         authors,
         age_rating,
         last_modified: crate::now(),
-    })
-}
-
-/// Parses a manga `list_status` object. MyAnimeList entries have no ID of their own.
-pub fn parse_manga_list_entry(json: &Value, manga_id: i32) -> Option<MangaListEntry> {
-    if manga_id == 0 || !json.is_object() {
-        return None;
-    }
-    Some(MangaListEntry {
-        id: 0,
-        manga_id,
-        read_chapters: int32(&json["num_chapters_read"]),
-        read_volumes: int32(&json["num_volumes_read"]),
-        status: manga_list_status(json["status"].as_str().unwrap_or_default()),
-        score: int32(&json["score"]) * (patchouli_core::list::SCORE_MAX / 10),
-        rereading: json["is_rereading"].as_bool().unwrap_or_default(),
-        reread_times: int32(&json["num_times_reread"]),
-        date_started: fuzzy_date(&json["start_date"]),
-        date_completed: fuzzy_date(&json["finish_date"]),
-        notes: string(&json["comments"]),
-        is_private: false,
-        last_updated: timestamp(json["updated_at"].as_str().unwrap_or_default()),
-        pending_delete: false,
     })
 }
 
@@ -492,11 +484,11 @@ mod tests {
             "num_times_rewatched": 1,
             "comments": "good"
         });
-        let entry = parse_list_entry(&json, 21).unwrap();
-        assert_eq!(entry.anime_id, 21);
+        let entry = parse_list_entry(MediaId::anime(21), &json).unwrap();
+        assert_eq!(entry.media.id, 21);
         assert_eq!(entry.status, ListStatus::Completed);
         assert_eq!(entry.score, 80);
-        assert_eq!(entry.watched_episodes, 12);
+        assert_eq!(entry.progress, 12);
         assert_eq!(entry.date_started, FuzzyDate::new(2024, 0, 0));
         assert_eq!(entry.date_completed, FuzzyDate::new(2024, 3, 31));
         assert_eq!(entry.notes, "good");
@@ -573,14 +565,14 @@ mod tests {
             "updated_at": "2024-11-15T03:00:00Z",
             "comments": "thrilling"
         });
-        let entry = parse_manga_list_entry(&entry_json, 1).unwrap();
-        assert_eq!(entry.manga_id, 1);
+        let entry = parse_list_entry(MediaId::manga(1), &entry_json).unwrap();
+        assert_eq!(entry.media.id, 1);
         assert_eq!(entry.status, ListStatus::Watching);
         assert_eq!(entry.score, 90);
-        assert_eq!(entry.read_chapters, 50);
-        assert_eq!(entry.read_volumes, 6);
-        assert!(entry.rereading);
-        assert_eq!(entry.reread_times, 1);
+        assert_eq!(entry.progress, 50);
+        assert_eq!(entry.volumes, 6);
+        assert!(entry.repeating);
+        assert_eq!(entry.repeats, 1);
         assert_eq!(entry.notes, "thrilling");
         assert_eq!(entry.last_updated, 1_731_639_600);
     }

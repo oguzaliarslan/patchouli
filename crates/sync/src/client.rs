@@ -1,6 +1,4 @@
-use patchouli_core::{
-    Anime, Fields, ListEntry, Manga, MangaFields, MangaListEntry, SeasonName, ServiceId,
-};
+use patchouli_core::{Anime, Fields, ListEntry, Manga, MediaId, MediaKind, SeasonName, ServiceId};
 
 use crate::accounts::Account;
 use crate::anilist::{self, AniList};
@@ -8,10 +6,11 @@ use crate::myanimelist::{self, MyAnimeList};
 use crate::search::SearchParams;
 use crate::{Error, Result};
 
-/// A user's list as fetched from a service.
+/// A user's anime or manga list as fetched from a service.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RemoteList {
     pub anime: Vec<Anime>,
+    pub manga: Vec<Manga>,
     pub entries: Vec<ListEntry>,
 }
 
@@ -19,22 +18,8 @@ pub struct RemoteList {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SavedEntry {
     pub entry: Option<ListEntry>,
-    /// AniList also returns the anime.
+    /// AniList also returns the anime or manga.
     pub anime: Option<Anime>,
-}
-
-/// A user's manga list as fetched from a service.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct RemoteMangaList {
-    pub manga: Vec<Manga>,
-    pub entries: Vec<MangaListEntry>,
-}
-
-/// What a service returned after saving a manga list entry.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct SavedMangaEntry {
-    pub entry: Option<MangaListEntry>,
-    /// AniList also returns the manga.
     pub manga: Option<Manga>,
 }
 
@@ -70,10 +55,10 @@ impl Client {
         }
     }
 
-    pub async fn fetch_list(&self, username: &str) -> Result<RemoteList> {
+    pub async fn fetch_list(&self, kind: MediaKind, username: &str) -> Result<RemoteList> {
         match self {
-            Self::AniList(c) => c.fetch_list(username).await,
-            Self::MyAnimeList(c) => c.fetch_list(username).await,
+            Self::AniList(c) => c.fetch_list(kind, username).await,
+            Self::MyAnimeList(c) => c.fetch_list(kind, username).await,
         }
     }
 
@@ -105,11 +90,11 @@ impl Client {
         }
     }
 
-    /// Removes `anime_id` from the user's list. Unlike [`Self::delete_entry`],
+    /// Removes `media` from the user's list. Unlike [`Self::delete_entry`],
     /// this works without the service's entry ID.
-    pub async fn delete_anime(&self, username: &str, anime_id: i32) -> Result<()> {
+    pub async fn delete_media(&self, username: &str, media: MediaId) -> Result<()> {
         let id = match self {
-            Self::AniList(c) => match c.entry_id(username, anime_id).await? {
+            Self::AniList(c) => match c.entry_id(username, media).await? {
                 Some(id) => id,
                 None => return Ok(()), // not in the list
             },
@@ -117,7 +102,7 @@ impl Client {
         };
         self.delete_entry(&ListEntry {
             id,
-            anime_id,
+            media,
             ..ListEntry::default()
         })
         .await
@@ -139,52 +124,6 @@ impl Client {
         }
     }
 
-    // ---------------------------------------------------------------------
-    // Manga
-
-    pub async fn fetch_manga_list(&self, username: &str) -> Result<RemoteMangaList> {
-        match self {
-            Self::AniList(c) => c.fetch_manga_list(username).await,
-            Self::MyAnimeList(c) => c.fetch_manga_list(username).await,
-        }
-    }
-
-    pub async fn save_manga_entry(
-        &self,
-        entry: &MangaListEntry,
-        dirty: MangaFields,
-    ) -> Result<SavedMangaEntry> {
-        match self {
-            Self::AniList(c) => c.save_manga_entry(entry, dirty).await,
-            Self::MyAnimeList(c) => c.save_manga_entry(entry, dirty).await,
-        }
-    }
-
-    pub async fn delete_manga_entry(&self, entry: &MangaListEntry) -> Result<()> {
-        match self {
-            Self::AniList(c) => c.delete_manga_entry(entry).await,
-            Self::MyAnimeList(c) => c.delete_manga_entry(entry).await,
-        }
-    }
-
-    /// Removes `manga_id` from the user's manga list without requiring the
-    /// service's entry ID up front.
-    pub async fn delete_manga(&self, username: &str, manga_id: i32) -> Result<()> {
-        let id = match self {
-            Self::AniList(c) => match c.manga_entry_id(username, manga_id).await? {
-                Some(id) => id,
-                None => return Ok(()),
-            },
-            Self::MyAnimeList(_) => 0,
-        };
-        self.delete_manga_entry(&MangaListEntry {
-            id,
-            manga_id,
-            ..MangaListEntry::default()
-        })
-        .await
-    }
-
     pub async fn fetch_manga(&self, id: i32) -> Result<Option<Manga>> {
         match self {
             Self::AniList(c) => c.fetch_manga(id).await,
@@ -196,13 +135,6 @@ impl Client {
         match self {
             Self::AniList(c) => c.search_manga(query).await,
             Self::MyAnimeList(c) => c.search_manga(query).await,
-        }
-    }
-
-    pub fn manga_page_url(&self, id: i32) -> String {
-        match self {
-            Self::AniList(_) => anilist::manga_page_url(id),
-            Self::MyAnimeList(_) => myanimelist::manga_page_url(id),
         }
     }
 }

@@ -7,7 +7,6 @@ pub mod home;
 pub mod library;
 pub mod list;
 pub mod manga_library;
-pub mod manga_list;
 pub mod profile;
 pub mod reader;
 pub mod schedule;
@@ -20,8 +19,9 @@ pub mod torrents;
 use iced::{Element, Task, keyboard};
 use patchouli_core::anime::Anime;
 use patchouli_core::list::ListEntry;
+use patchouli_core::{Manga, MediaId, MediaKind};
 
-use super::format::{self, LIST_STATUSES};
+use super::format::{self, LIST_STATUSES, Totals, Unit};
 use super::icons::Icon;
 use super::{Data, DialogTab, MenuEntry, Message};
 use crate::host::AppHandle;
@@ -37,7 +37,6 @@ pub enum Page {
     Discover,
     Library,
     Torrents,
-    MangaList,
     MangaLibrary,
     /// The manga reader; not in the sidebar, opened from the manga library.
     Reader,
@@ -57,7 +56,6 @@ impl Page {
             Page::Discover => "discover",
             Page::Library => "library",
             Page::Torrents => "torrents",
-            Page::MangaList => "manga-list",
             Page::MangaLibrary => "manga-library",
             Page::Reader => "reader",
             Page::Profile => "profile",
@@ -68,7 +66,7 @@ impl Page {
     pub fn from_slug(slug: Option<&str>) -> Option<Self> {
         match slug? {
             "home" => Some(Page::Home),
-            "list" => Some(Page::List),
+            "list" | "manga-list" => Some(Page::List),
             "schedule" => Some(Page::Schedule),
             "history" => Some(Page::History),
             "search" => Some(Page::Search),
@@ -77,7 +75,6 @@ impl Page {
             "compare" | "profile" => Some(Page::Profile),
             "library" => Some(Page::Library),
             "torrents" => Some(Page::Torrents),
-            "manga-list" => Some(Page::MangaList),
             // The reader needs a chapter; restore to the library instead.
             "manga-library" | "reader" => Some(Page::MangaLibrary),
             "settings" => Some(Page::Settings),
@@ -93,7 +90,7 @@ pub const NAV: &[NavGroup] = &[
         "Tracking",
         &[
             (Page::Home, "Home", Icon::Home),
-            (Page::List, "Anime List", Icon::List),
+            (Page::List, "List", Icon::List),
             (Page::Schedule, "Schedule", Icon::Clock),
             (Page::History, "History", Icon::History),
         ],
@@ -110,10 +107,7 @@ pub const NAV: &[NavGroup] = &[
     ),
     (
         "Manga",
-        &[
-            (Page::MangaList, "Manga List", Icon::Book),
-            (Page::MangaLibrary, "Manga Library", Icon::Shelf),
-        ],
+        &[(Page::MangaLibrary, "Manga Library", Icon::Shelf)],
     ),
 ];
 
@@ -124,8 +118,6 @@ pub enum Changed {
     Settings,
     Discover,
     Torrents,
-    /// The tracked manga list (AniList / MAL) changed.
-    MangaList,
     /// Manga sources, series or chapters changed.
     MangaLibrary,
 }
@@ -143,7 +135,6 @@ pub enum Msg {
     Discover(discover::Msg),
     Library(library::Msg),
     Torrents(torrents::Msg),
-    MangaList(manga_list::Msg),
     MangaLibrary(manga_library::Msg),
     Reader(reader::Msg),
     /// Open the reader on a chapter and navigate to it.
@@ -164,7 +155,6 @@ pub struct Pages {
     discover: discover::State,
     library: library::State,
     torrents: torrents::State,
-    manga_list: manga_list::State,
     manga_library: manga_library::State,
     reader: reader::State,
     profile: profile::State,
@@ -208,10 +198,6 @@ macro_rules! each {
             }
             Page::Torrents => {
                 let $state = &mut $self.torrents;
-                $body
-            }
-            Page::MangaList => {
-                let $state = &mut $self.manga_list;
                 $body
             }
             Page::MangaLibrary => {
@@ -271,10 +257,6 @@ macro_rules! each_ref {
             }
             Page::Torrents => {
                 let $state = &$self.torrents;
-                $body
-            }
-            Page::MangaList => {
-                let $state = &$self.manga_list;
                 $body
             }
             Page::MangaLibrary => {
@@ -386,7 +368,6 @@ impl Pages {
             Msg::Discover(m) => self.discover.update(m, app, data),
             Msg::Library(m) => self.library.update(m, app, data),
             Msg::Torrents(m) => self.torrents.update(m, app, data),
-            Msg::MangaList(m) => self.manga_list.update(m, app, data),
             Msg::MangaLibrary(m) => self.manga_library.update(m, app, data),
             Msg::Reader(m) => self.reader.update(m, app, data),
             Msg::OpenReader(open) => Task::batch([
@@ -400,13 +381,14 @@ impl Pages {
     }
 }
 
-// --- Anime menus ------------------------------------------------------------------
+// --- Menus ------------------------------------------------------------------------
 
-/// An anime a menu acts on.
+/// An anime or manga a menu acts on.
 #[derive(Debug, Clone)]
 pub struct Target {
-    pub anime_id: i32,
-    pub anime: Option<Anime>,
+    pub media: MediaId,
+    pub totals: Totals,
+    /// `None` when it isn't in the list.
     pub entry: Option<ListEntry>,
     pub title: String,
 }
@@ -414,8 +396,8 @@ pub struct Target {
 impl Target {
     pub fn from_item(item: &crate::sync::ListItem, data: &Data) -> Self {
         Self {
-            anime_id: item.entry.anime_id,
-            anime: item.anime.clone(),
+            media: item.entry.media,
+            totals: Totals::of(item),
             entry: Some(item.entry.clone()),
             title: data.title(item),
         }
@@ -423,60 +405,104 @@ impl Target {
 
     /// An anime that may or may not be in the list.
     pub fn from_anime(anime: &Anime, data: &Data) -> Self {
-        let item = data.item(anime.id);
+        Self::new(
+            MediaId::anime(anime.id),
+            Totals::of_anime(anime),
+            data.anime_title(anime),
+            data,
+        )
+    }
+
+    /// A manga that may or may not be in the list.
+    pub fn from_manga(manga: &Manga, data: &Data) -> Self {
+        let title = format::preferred_title(Some(&manga.titles), &data.settings, None, manga.id);
+        Self::new(
+            MediaId::manga(manga.id),
+            Totals::of_manga(manga),
+            title,
+            data,
+        )
+    }
+
+    /// Something known only by its ID, such as a history item.
+    pub fn from_id(media: MediaId, title: String, data: &Data) -> Self {
+        let totals = data.item_of(media).map(Totals::of).unwrap_or_default();
+        Self::new(media, totals, title, data)
+    }
+
+    fn new(media: MediaId, totals: Totals, title: String, data: &Data) -> Self {
+        let item = data.item_of(media);
         Self {
-            anime_id: anime.id,
-            anime: Some(anime.clone()),
+            media,
+            totals,
             entry: item.map(|i| i.entry.clone()),
-            title: item.map_or_else(|| data.anime_title(anime), |i| data.title(i)),
+            title: item.map_or(title, |i| data.title(i)),
         }
     }
 }
 
-/// The right-click menu for an anime.
-pub fn anime_menu(target: &Target, data: &Data) -> Message {
+/// Shows an anime's details, or a manga's page on the list service.
+pub fn open_media(media: MediaId, data: &Data) -> Message {
+    match media.kind {
+        MediaKind::Anime => Message::OpenAnime(media.id, DialogTab::Details),
+        MediaKind::Manga => format::page_url(data.settings.sync_service, media)
+            .map_or(Message::Noop, Message::OpenUrl),
+    }
+}
+
+/// The right-click menu for an anime or manga.
+pub fn media_menu(target: &Target, data: &Data) -> Message {
     let Target {
-        anime_id,
-        anime,
+        media,
+        totals,
         entry,
         title,
     } = target.clone();
-    let in_list = format::in_list(entry.as_ref());
-    let total = anime.as_ref().map_or(0, |a| a.episode_count);
-    let url = format::page_url(data.settings.sync_service, anime_id);
-    let mut items = vec![MenuEntry::item(
-        "Details",
-        Message::OpenAnime(anime_id, DialogTab::Details),
-    )];
+    let is_anime = media.kind == MediaKind::Anime;
+    let entry = entry.filter(|e| format::in_list(Some(e)));
+    let url = format::page_url(data.settings.sync_service, media);
+    let mut items = Vec::new();
+    if is_anime {
+        items.push(MenuEntry::item("Details", open_media(media, data)));
+    }
 
-    match entry.as_ref().filter(|_| in_list) {
+    match &entry {
         Some(entry) => {
-            let watched = entry.watched_episodes;
-            items.push(MenuEntry::item(
-                "Edit…",
-                Message::OpenAnime(anime_id, DialogTab::Entry),
-            ));
-            items.push(MenuEntry::Separator);
-            items.push(MenuEntry::maybe(
-                if total > 0 {
-                    format!("Watched episode {}/{total}", watched + 1)
+            if is_anime {
+                items.push(MenuEntry::item(
+                    "Edit…",
+                    Message::OpenAnime(media.id, DialogTab::Entry),
+                ));
+                items.push(MenuEntry::Separator);
+            }
+            let next = |what: &str, unit: Unit| {
+                let number = unit.read(entry) + 1;
+                let total = totals.get(unit);
+                let label = if total > 0 {
+                    format!("{what} {number}/{total}")
                 } else {
-                    format!("Watched episode {}", watched + 1)
-                },
-                (total <= 0 || watched < total).then(|| {
-                    Message::SaveEntry(format::with_episode_watched(
-                        anime.as_ref(),
-                        Some(entry),
-                        anime_id,
-                        watched + 1,
-                    ))
-                }),
-            ));
+                    format!("{what} {number}")
+                };
+                MenuEntry::maybe(
+                    label,
+                    format::stepped(entry, totals, unit).map(Message::SaveEntry),
+                )
+            };
+            if is_anime {
+                items.push(next("Watched episode", Unit::Progress));
+            } else {
+                items.push(next("Read chapter", Unit::Progress));
+                items.push(next("Read volume", Unit::Volumes));
+            }
             items.push(MenuEntry::maybe(
-                "Undo last episode",
-                (watched > 0).then(|| {
+                if is_anime {
+                    "Undo last episode"
+                } else {
+                    "Undo last chapter"
+                },
+                (entry.progress > 0).then(|| {
                     let mut undone = entry.clone();
-                    undone.watched_episodes = watched - 1;
+                    undone.progress -= 1;
                     Message::SaveEntry(undone)
                 }),
             ));
@@ -487,9 +513,9 @@ pub fn anime_menu(target: &Target, data: &Data) -> Message {
                     .iter()
                     .map(|&status| {
                         MenuEntry::checked(
-                            format::status_label(status),
+                            format::status_name(media.kind, status),
                             entry.status == status,
-                            Message::SaveEntry(format::with_status(entry, status, total)),
+                            Message::SaveEntry(format::with_status(entry, status, totals)),
                         )
                     })
                     .collect(),
@@ -518,11 +544,11 @@ pub fn anime_menu(target: &Target, data: &Data) -> Message {
                 .iter()
                 .map(|&status| {
                     MenuEntry::item(
-                        format::status_label(status),
+                        format::status_name(media.kind, status),
                         Message::SaveEntry(format::with_status(
-                            &format::new_entry(anime_id, status),
+                            &format::new_entry(media, status),
                             status,
-                            total,
+                            totals,
                         )),
                     )
                 })
@@ -530,39 +556,34 @@ pub fn anime_menu(target: &Target, data: &Data) -> Message {
         )),
     }
 
-    // Play and Open folder use the library folders.
-    let next = format::next_episode(anime.as_ref(), entry.as_ref());
-    items.push(MenuEntry::Separator);
-    items.push(MenuEntry::item(
-        if total > 0
-            && entry
-                .as_ref()
-                .is_some_and(|e| e.watched_episodes + 1 > total)
-        {
-            "Play".to_owned()
-        } else {
-            format!("Play episode {next}")
-        },
-        Message::Play {
-            anime_id,
+    if is_anime {
+        // Play and Open folder use the library folders.
+        let next = format::next_episode(totals.progress, entry.as_ref());
+        let play = |random| Message::Play {
+            anime_id: media.id,
             title: title.clone(),
             episode: None,
-            random: false,
-        },
-    ));
-    items.push(MenuEntry::item(
-        "Play random episode",
-        Message::Play {
-            anime_id,
-            title: title.clone(),
-            episode: None,
-            random: true,
-        },
-    ));
-    items.push(MenuEntry::item(
-        "Open folder",
-        Message::OpenFolder(anime_id),
-    ));
+            random,
+        };
+        items.push(MenuEntry::Separator);
+        items.push(MenuEntry::item(
+            if totals.progress > 0
+                && entry
+                    .as_ref()
+                    .is_some_and(|e| e.progress >= totals.progress)
+            {
+                "Play".to_owned()
+            } else {
+                format!("Play episode {next}")
+            },
+            play(false),
+        ));
+        items.push(MenuEntry::item("Play random episode", play(true)));
+        items.push(MenuEntry::item(
+            "Open folder",
+            Message::OpenFolder(media.id),
+        ));
+    }
     items.push(MenuEntry::Separator);
     if let Some(url) = &url {
         items.push(MenuEntry::item(
@@ -580,107 +601,84 @@ pub fn anime_menu(target: &Target, data: &Data) -> Message {
             Message::Copy(url, "Link copied.".into()),
         ));
     }
-    if in_list {
+    if entry.is_some() {
         items.push(MenuEntry::Separator);
         items.push(MenuEntry::danger(
             "Remove from list…",
-            Message::RemoveEntry(anime_id, title),
+            Message::RemoveEntry(media, title),
         ));
     }
     Message::ShowMenu(items)
 }
 
-/// The right-click menu for several selected anime.
-pub fn batch_menu(targets: &[Target], data: &Data) -> Message {
-    let in_list: Vec<(&Target, &ListEntry)> = targets
-        .iter()
-        .filter_map(|t| {
-            t.entry
-                .as_ref()
-                .filter(|e| format::in_list(Some(e)))
-                .map(|e| (t, e))
-        })
-        .collect();
-    let same = |values: Vec<i32>| -> Option<i32> {
-        let first = *values.first()?;
-        values.iter().all(|&v| v == first).then_some(first)
-    };
-    let status = in_list
+/// The right-click menu for several selected list rows.
+pub fn batch_menu(items: &[&crate::sync::ListItem], data: &Data) -> Message {
+    let kind = items
         .first()
-        .map(|(_, e)| e.status)
-        .filter(|s| in_list.iter().all(|(_, e)| e.status == *s));
-    let score = same(in_list.iter().map(|(_, e)| e.score).collect());
-    let can_step: Vec<ListEntry> = in_list
+        .map_or(MediaKind::Anime, |i| i.entry.media.kind);
+    let first = items.first().map(|i| &i.entry);
+    let status = first
+        .map(|e| e.status)
+        .filter(|&s| items.iter().all(|i| i.entry.status == s));
+    let score = first
+        .map(|e| e.score)
+        .filter(|&s| items.iter().all(|i| i.entry.score == s));
+    let stepped: Vec<ListEntry> = items
         .iter()
-        .filter(|(t, e)| {
-            let total = t.anime.as_ref().map_or(0, |a| a.episode_count);
-            total <= 0 || e.watched_episodes < total
-        })
-        .map(|(t, e)| {
-            format::with_episode_watched(
-                t.anime.as_ref(),
-                Some(e),
-                t.anime_id,
-                e.watched_episodes + 1,
-            )
-        })
+        .filter_map(|i| format::stepped(&i.entry, Totals::of(i), Unit::Progress))
         .collect();
-    let urls: Vec<String> = targets
+    let titles: Vec<String> = items.iter().map(|i| data.title(i)).collect();
+    let urls: Vec<String> = items
         .iter()
-        .filter_map(|t| format::page_url(data.settings.sync_service, t.anime_id))
+        .filter_map(|i| format::page_url(data.settings.sync_service, i.entry.media))
         .collect();
+    let count = items.len();
 
-    let mut items = vec![
-        MenuEntry::disabled(format!("{} anime selected", targets.len())),
+    let mut menu = vec![
+        MenuEntry::disabled(format!("{count} selected")),
         MenuEntry::Separator,
         MenuEntry::maybe(
-            "Watched next episode",
-            (!can_step.is_empty()).then(|| Message::SaveEntries(can_step.clone())),
+            match kind {
+                MediaKind::Anime => "Watched next episode",
+                MediaKind::Manga => "Read next chapter",
+            },
+            (!stepped.is_empty()).then_some(Message::SaveEntries(stepped)),
         ),
         MenuEntry::submenu(
             "Status",
-            !in_list.is_empty(),
+            true,
             LIST_STATUSES
                 .iter()
                 .map(|&s| {
+                    let entries = items
+                        .iter()
+                        .map(|i| format::with_status(&i.entry, s, Totals::of(i)))
+                        .collect();
                     MenuEntry::checked(
-                        format::status_label(s),
+                        format::status_name(kind, s),
                         status == Some(s),
-                        Message::SaveEntries(
-                            in_list
-                                .iter()
-                                .map(|(t, e)| {
-                                    format::with_status(
-                                        e,
-                                        s,
-                                        t.anime.as_ref().map_or(0, |a| a.episode_count),
-                                    )
-                                })
-                                .collect(),
-                        ),
+                        Message::SaveEntries(entries),
                     )
                 })
                 .collect(),
         ),
         MenuEntry::submenu(
             "Score",
-            !in_list.is_empty(),
+            true,
             format::score_options(data.score_format())
                 .into_iter()
                 .map(|o| {
+                    let entries = items
+                        .iter()
+                        .map(|i| ListEntry {
+                            score: o.value,
+                            ..i.entry.clone()
+                        })
+                        .collect();
                     MenuEntry::checked(
                         o.label.clone(),
                         score == Some(o.value),
-                        Message::SaveEntries(
-                            in_list
-                                .iter()
-                                .map(|(_, e)| {
-                                    let mut e = (*e).clone();
-                                    e.score = o.value;
-                                    e
-                                })
-                                .collect(),
-                        ),
+                        Message::SaveEntries(entries),
                     )
                 })
                 .collect(),
@@ -688,40 +686,35 @@ pub fn batch_menu(targets: &[Target], data: &Data) -> Message {
         MenuEntry::Separator,
         MenuEntry::item(
             "Copy titles",
-            Message::Copy(
-                targets
-                    .iter()
-                    .map(|t| t.title.clone())
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-                format!("{} titles copied.", targets.len()),
-            ),
+            Message::Copy(titles.join("\n"), format!("{count} titles copied.")),
         ),
     ];
     if !urls.is_empty() {
-        items.push(MenuEntry::item(
+        menu.push(MenuEntry::item(
             "Copy links",
             Message::Copy(urls.join("\n"), format!("{} links copied.", urls.len())),
         ));
     }
-    if !in_list.is_empty() {
-        let ids: Vec<i32> = in_list.iter().map(|(t, _)| t.anime_id).collect();
-        let count = ids.len();
-        items.push(MenuEntry::Separator);
-        items.push(MenuEntry::danger(
-            format!("Remove {count} from list…"),
-            Message::Page(Msg::List(list::Msg::ConfirmRemove(ids))),
-        ));
-    }
-    Message::ShowMenu(items)
+    menu.push(MenuEntry::Separator);
+    menu.push(MenuEntry::danger(
+        format!("Remove {count} from list…"),
+        Message::Page(Msg::List(list::Msg::ConfirmRemove(
+            items.iter().map(|i| i.entry.media).collect(),
+        ))),
+    ));
+    Message::ShowMenu(menu)
 }
 
 /// What a double or middle click on a list row does (Settings › Application).
+/// Manga has only its page to open.
 pub fn list_action(double: bool, target: &Target, data: &Data) -> Message {
+    if target.media.kind == MediaKind::Manga {
+        return open_media(target.media, data);
+    }
     let action = if double {
         data.settings.list_double_click_action
     } else {
         data.settings.list_middle_click_action
     };
-    Message::ListAction(action, target.anime_id, target.title.clone())
+    Message::ListAction(action, target.media.id, target.title.clone())
 }

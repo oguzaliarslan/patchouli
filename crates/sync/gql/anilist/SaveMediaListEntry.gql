@@ -4,7 +4,9 @@ mutation (
   $status: MediaListStatus
   $scoreRaw: Int
   $progress: Int
+  $progressVolumes: Int
   $repeat: Int
+  $private: Boolean
   $notes: String
   $startedAt: FuzzyDateInput
   $completedAt: FuzzyDateInput
@@ -15,7 +17,9 @@ mutation (
     status: $status
     scoreRaw: $scoreRaw
     progress: $progress
+    progressVolumes: $progressVolumes
     repeat: $repeat
+    private: $private
     notes: $notes
     startedAt: $startedAt
     completedAt: $completedAt

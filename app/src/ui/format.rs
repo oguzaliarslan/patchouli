@@ -2,10 +2,12 @@
 
 use std::collections::HashMap;
 
-use patchouli_core::anime::{AgeRating, Anime, Status as AiringStatus, Type as AnimeType};
+use patchouli_core::anime::{Anime, Status as AiringStatus, Titles, Type as AnimeType};
 use patchouli_core::date::FuzzyDate;
 use patchouli_core::list::{ListEntry, ListStatus};
+use patchouli_core::manga::{Manga, MangaType};
 use patchouli_core::service::ServiceId;
+use patchouli_core::{MediaId, MediaKind};
 use patchouli_settings::Settings;
 
 use crate::manga::LibraryChapter;
@@ -27,6 +29,36 @@ pub fn status_label(status: ListStatus) -> &'static str {
         ListStatus::OnHold => "On hold",
         ListStatus::Dropped => "Dropped",
         ListStatus::PlanToWatch => "Plan to watch",
+    }
+}
+
+/// [`status_label`] in the words for the kind.
+pub fn status_name(kind: MediaKind, status: ListStatus) -> &'static str {
+    match (kind, status) {
+        (MediaKind::Manga, ListStatus::Watching) => "Reading",
+        (MediaKind::Manga, ListStatus::PlanToWatch) => "Plan to read",
+        _ => status_label(status),
+    }
+}
+
+pub fn manga_type_label(kind: MangaType) -> &'static str {
+    match kind {
+        MangaType::Unknown => "Unknown",
+        MangaType::Manga => "Manga",
+        MangaType::LightNovel => "Light novel",
+        MangaType::OneShot => "One shot",
+        MangaType::Doujinshi => "Doujinshi",
+        MangaType::Manhwa => "Manhwa",
+        MangaType::Manhua => "Manhua",
+        MangaType::Oel => "OEL",
+    }
+}
+
+pub fn item_type(item: &ListItem) -> &'static str {
+    match (&item.anime, &item.manga) {
+        (Some(anime), _) => type_label(anime.r#type),
+        (_, Some(manga)) => manga_type_label(manga.r#type),
+        _ => "Unknown",
     }
 }
 
@@ -54,7 +86,7 @@ pub fn airing_label(status: AiringStatus) -> &'static str {
 /// The list tab an entry belongs in. A rewatch in progress counts as
 /// watching: MyAnimeList keeps it as Completed with `is_rewatching` set.
 pub fn list_status(entry: &ListEntry) -> ListStatus {
-    if entry.rewatching && entry.status == ListStatus::Completed {
+    if entry.repeating && entry.status == ListStatus::Completed {
         ListStatus::Watching
     } else {
         entry.status
@@ -75,47 +107,36 @@ pub fn capitalize(s: &str) -> String {
     }
 }
 
-/// A custom title, then the chosen language, then romaji.
+/// A custom title, then the chosen language, then whichever is known.
 pub fn preferred_title(
-    anime: Option<&Anime>,
+    titles: Option<&Titles>,
     settings: &Settings,
     display_title: Option<&str>,
-    fallback_id: i32,
+    id: i32,
 ) -> String {
-    if let Some(title) = display_title.filter(|t| !t.is_empty()) {
-        return title.to_owned();
-    }
-    let Some(anime) = anime else {
-        return if fallback_id != 0 {
-            format!("#{fallback_id}")
-        } else {
-            "Unknown".into()
-        };
-    };
-    anime_title(anime, settings)
+    display_title
+        .filter(|t| !t.is_empty())
+        .or_else(|| titles.map(|t| t.preferred(settings.app_title_language)))
+        .filter(|t| !t.is_empty())
+        .map_or_else(|| format!("#{id}"), str::to_owned)
 }
 
 pub fn anime_title(anime: &Anime, settings: &Settings) -> String {
-    match anime.titles.preferred(settings.app_title_language) {
-        "" => format!("#{}", anime.id),
-        title => title.to_owned(),
-    }
+    preferred_title(Some(&anime.titles), settings, None, anime.id)
 }
 
 pub fn item_title(item: &ListItem, settings: &Settings) -> String {
     preferred_title(
-        item.anime.as_ref(),
+        item.titles(),
         settings,
         item.display_title.as_deref(),
-        item.entry.anime_id,
+        item.entry.media.id,
     )
 }
 
 /// Adult content.
-pub fn is_nsfw(anime: Option<&Anime>) -> bool {
-    let Some(anime) = anime else { return false };
-    anime.age_rating == AgeRating::R18
-        || (anime.age_rating == AgeRating::Unknown && anime.genres.iter().any(|g| g == "Hentai"))
+pub fn is_nsfw(anime: &Anime) -> bool {
+    crate::sync::is_adult(anime.age_rating, &anime.genres)
 }
 
 /// `Vol. 2 Ch. 12 · Title`. Sites often repeat the number in the title.
@@ -426,16 +447,85 @@ pub fn plain_text(html: &str) -> String {
     text.trim().to_owned()
 }
 
-pub fn progress_ratio(item: &ListItem) -> f32 {
-    let total = item.anime.as_ref().map_or(0, |a| a.episode_count);
-    if total <= 0 {
-        return if item.entry.watched_episodes > 0 {
-            0.8
-        } else {
-            0.0
-        };
+/// How many episodes or chapters, and volumes, there are. 0 when unknown.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Totals {
+    pub progress: i32,
+    pub volumes: i32,
+}
+
+impl Totals {
+    pub fn of_anime(anime: &Anime) -> Self {
+        Self {
+            progress: anime.episode_count.max(0),
+            volumes: 0,
+        }
     }
-    (item.entry.watched_episodes as f32 / total as f32).min(1.0)
+
+    pub fn of_manga(manga: &Manga) -> Self {
+        Self {
+            progress: manga.chapters.max(0),
+            volumes: manga.volumes.max(0),
+        }
+    }
+
+    pub fn of(item: &ListItem) -> Self {
+        match (&item.anime, &item.manga) {
+            (Some(anime), _) => Self::of_anime(anime),
+            (_, Some(manga)) => Self::of_manga(manga),
+            _ => Self::default(),
+        }
+    }
+
+    pub fn get(self, unit: Unit) -> i32 {
+        match unit {
+            Unit::Progress => self.progress,
+            Unit::Volumes => self.volumes,
+        }
+    }
+}
+
+/// What a step counts: episodes or chapters, or volumes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unit {
+    Progress,
+    Volumes,
+}
+
+impl Unit {
+    pub fn read(self, entry: &ListEntry) -> i32 {
+        match self {
+            Self::Progress => entry.progress,
+            Self::Volumes => entry.volumes,
+        }
+    }
+
+    pub fn set(self, entry: &mut ListEntry, value: i32) {
+        match self {
+            Self::Progress => entry.progress = value,
+            Self::Volumes => entry.volumes = value,
+        }
+    }
+}
+
+pub fn progress_ratio(item: &ListItem) -> f32 {
+    let total = Totals::of(item).progress;
+    if total <= 0 {
+        return if item.entry.progress > 0 { 0.8 } else { 0.0 };
+    }
+    (item.entry.progress as f32 / total as f32).min(1.0)
+}
+
+/// `3/12`, with the volumes for manga.
+pub fn progress_text(entry: &ListEntry, totals: Totals) -> String {
+    let mut out = episodes_text(entry.progress, totals.progress);
+    if entry.media.kind == MediaKind::Manga && (entry.volumes > 0 || totals.volumes > 0) {
+        out.push_str(&format!(
+            " · Vol. {}",
+            episodes_text(entry.volumes, totals.volumes)
+        ));
+    }
+    out
 }
 
 pub fn episodes_text(watched: i32, total: i32) -> String {
@@ -448,77 +538,80 @@ pub fn episodes_text(watched: i32, total: i32) -> String {
 
 // --- Entries ---------------------------------------------------------------
 
-/// A new list entry for an anime that isn't in the list.
-pub fn new_entry(anime_id: i32, status: ListStatus) -> ListEntry {
+/// A new list entry.
+pub fn new_entry(media: MediaId, status: ListStatus) -> ListEntry {
     ListEntry {
-        anime_id,
+        media,
         status,
         ..ListEntry::default()
     }
 }
 
-/// Sets the episode and fills in the start date, completion, status and
-/// rewatch count that go with it.
-pub fn with_episode_watched(
-    anime: Option<&Anime>,
-    entry: Option<&ListEntry>,
-    anime_id: i32,
-    episode: i32,
-) -> ListEntry {
-    let mut updated = match entry {
-        Some(e) if in_list(Some(e)) => e.clone(),
-        _ => new_entry(anime_id, ListStatus::Watching),
-    };
-    let total = anime.map_or(0, |a| a.episode_count);
-    let is_final = total > 0 && episode == total;
-    updated.watched_episodes = episode;
-    if episode == 1 && updated.date_started.is_empty() {
+/// One more episode, chapter or volume, or `None` at the last.
+pub fn stepped(entry: &ListEntry, totals: Totals, unit: Unit) -> Option<ListEntry> {
+    let next = unit.read(entry) + 1;
+    let total = totals.get(unit);
+    (total <= 0 || next <= total).then(|| with_progress(entry, totals, unit, next))
+}
+
+/// Sets the episode, chapter or volume and fills in the start date,
+/// completion, status and repeat count that go with it.
+pub fn with_progress(entry: &ListEntry, totals: Totals, unit: Unit, value: i32) -> ListEntry {
+    let mut updated = entry.clone();
+    unit.set(&mut updated, value);
+    if value == 1 && updated.date_started.is_empty() {
         updated.date_started = today();
     }
-    if is_final && updated.date_completed.is_empty() {
-        updated.date_completed = today();
-    }
-    if updated.rewatching && is_final {
-        updated.rewatching = false;
-        updated.rewatched_times += 1;
-    }
-    if is_final {
+    let total = totals.get(unit);
+    if total > 0 && value == total {
+        if updated.date_completed.is_empty() {
+            updated.date_completed = today();
+        }
+        if updated.repeating {
+            updated.repeating = false;
+            updated.repeats += 1;
+        }
         updated.status = ListStatus::Completed;
-    } else if !updated.rewatching {
+        // The last volume has the last chapter in it.
+        if totals.progress > 0 {
+            updated.progress = totals.progress;
+        }
+    } else if !updated.repeating {
         updated.status = ListStatus::Watching;
     }
     updated
 }
 
-/// Changing the status to Completed also completes the episodes and date.
-pub fn with_status(entry: &ListEntry, status: ListStatus, total: i32) -> ListEntry {
+/// Changing the status to Completed also completes the progress and date.
+pub fn with_status(entry: &ListEntry, status: ListStatus, totals: Totals) -> ListEntry {
     let mut updated = entry.clone();
     updated.status = status;
     if status == ListStatus::Completed {
-        if total > 0 {
-            updated.watched_episodes = total;
+        for unit in [Unit::Progress, Unit::Volumes] {
+            if totals.get(unit) > 0 {
+                unit.set(&mut updated, totals.get(unit));
+            }
         }
         if updated.date_completed.is_empty() {
             updated.date_completed = today();
         }
-        updated.rewatching = false;
+        updated.repeating = false;
     }
     updated
 }
 
 /// The next unwatched episode, or episode 1 once completed.
-pub fn next_episode(anime: Option<&Anime>, entry: Option<&ListEntry>) -> i32 {
-    let next = entry.map_or(0, |e| e.watched_episodes) + 1;
-    let total = anime.map_or(0, |a| a.episode_count);
+pub fn next_episode(total: i32, entry: Option<&ListEntry>) -> i32 {
+    let next = entry.map_or(0, |e| e.progress) + 1;
     if total > 0 && next > total { 1 } else { next }
 }
 
-pub fn page_url(service: ServiceId, id: i32) -> Option<String> {
-    match service {
-        ServiceId::AniList => Some(format!("https://anilist.co/anime/{id}")),
-        ServiceId::MyAnimeList => Some(format!("https://myanimelist.net/anime/{id}/")),
-        _ => None,
+pub fn page_url(service: ServiceId, media: MediaId) -> Option<String> {
+    match media.kind {
+        MediaKind::Anime => patchouli_sync::anime_page_url(service, media.id),
+        MediaKind::Manga => patchouli_sync::manga_page_url(service, media.id),
     }
+    .ok()
 }
 
 // --- Airing ----------------------------------------------------------------
@@ -584,8 +677,8 @@ pub struct Availability {
 /// What the library has for a list entry (Taiga v1's "available episodes").
 pub fn availability(item: &ListItem, available: &HashMap<i32, Vec<i32>>) -> Availability {
     let Some(episodes) = available
-        .get(&item.entry.anime_id)
-        .filter(|e| !e.is_empty())
+        .get(&item.entry.media.id)
+        .filter(|e| !e.is_empty() && item.entry.media.kind == MediaKind::Anime)
     else {
         return Availability::default();
     };
@@ -595,8 +688,8 @@ pub fn availability(item: &ListItem, available: &HashMap<i32, Vec<i32>>) -> Avai
         .copied()
         .filter(|&e| total <= 0 || e <= total)
         .collect();
-    let next = item.entry.watched_episodes + 1;
-    let finished = item.entry.status == ListStatus::Completed && !item.entry.rewatching;
+    let next = item.entry.progress + 1;
+    let finished = item.entry.status == ListStatus::Completed && !item.entry.repeating;
     Availability {
         next: (!finished && in_range.contains(&next)).then_some(next),
         max: in_range.iter().copied().max().unwrap_or(0),
@@ -647,16 +740,94 @@ mod tests {
         );
     }
 
+    fn manga(status: ListStatus, progress: i32, volumes: i32) -> ListEntry {
+        ListEntry {
+            media: MediaId::manga(7),
+            status,
+            progress,
+            volumes,
+            ..ListEntry::default()
+        }
+    }
+
+    const TOTALS: Totals = Totals {
+        progress: 10,
+        volumes: 2,
+    };
+
     #[test]
-    fn watching_the_last_episode_completes() {
-        let anime = Anime {
-            id: 1,
-            episode_count: 12,
-            ..Anime::default()
+    fn the_first_step_starts_and_the_last_completes() {
+        let planned = new_entry(MediaId::anime(1), ListStatus::PlanToWatch);
+        let first = stepped(&planned, TOTALS, Unit::Progress).unwrap();
+        assert_eq!((first.progress, first.status), (1, ListStatus::Watching));
+        assert!(!first.date_started.is_empty() && first.date_completed.is_empty());
+
+        let last = with_progress(&first, TOTALS, Unit::Progress, 10);
+        assert_eq!(last.status, ListStatus::Completed);
+        assert!(!last.date_completed.is_empty());
+        assert!(stepped(&last, TOTALS, Unit::Progress).is_none());
+    }
+
+    #[test]
+    fn the_last_volume_completes_the_chapters() {
+        let next = stepped(&manga(ListStatus::Watching, 6, 1), TOTALS, Unit::Volumes).unwrap();
+        assert_eq!((next.progress, next.volumes), (10, 2));
+        assert_eq!(next.status, ListStatus::Completed);
+    }
+
+    #[test]
+    fn unknown_totals_never_complete() {
+        let reading = manga(ListStatus::Watching, 41, 3);
+        for unit in [Unit::Progress, Unit::Volumes] {
+            let next = stepped(&reading, Totals::default(), unit).unwrap();
+            assert_eq!(unit.read(&next), unit.read(&reading) + 1);
+            assert_eq!(next.status, ListStatus::Watching);
+        }
+    }
+
+    #[test]
+    fn finishing_a_repeat_counts_it() {
+        let mut entry = manga(ListStatus::Completed, 9, 0);
+        entry.repeating = true;
+        assert_eq!(list_status(&entry), ListStatus::Watching);
+        let next = stepped(&entry, TOTALS, Unit::Progress).unwrap();
+        assert_eq!((next.repeating, next.repeats), (false, 1));
+        assert_eq!(next.status, ListStatus::Completed);
+    }
+
+    #[test]
+    fn completing_fills_the_totals() {
+        let reading = manga(ListStatus::Watching, 3, 0);
+        let done = with_status(&reading, ListStatus::Completed, TOTALS);
+        assert_eq!((done.progress, done.volumes), (10, 2));
+        let held = with_status(&reading, ListStatus::OnHold, TOTALS);
+        assert_eq!((held.progress, held.status), (3, ListStatus::OnHold));
+    }
+
+    #[test]
+    fn progress_shows_volumes_for_manga_only() {
+        let reading = manga(ListStatus::Watching, 3, 1);
+        assert_eq!(progress_text(&reading, TOTALS), "3/10 · Vol. 1/2");
+        let watching = new_entry(MediaId::anime(1), ListStatus::Watching);
+        assert_eq!(progress_text(&watching, Totals::default()), "0/?");
+    }
+
+    #[test]
+    fn titles_fall_back() {
+        let titles = Titles {
+            romaji: "Shingeki no Kyojin".into(),
+            ..Titles::default()
         };
-        let entry = with_episode_watched(Some(&anime), None, 1, 12);
-        assert_eq!(entry.status, ListStatus::Completed);
-        assert!(!entry.date_completed.is_empty());
+        let settings = Settings::default();
+        assert_eq!(
+            preferred_title(Some(&titles), &settings, None, 7),
+            "Shingeki no Kyojin"
+        );
+        assert_eq!(
+            preferred_title(Some(&titles), &settings, Some("AoT"), 7),
+            "AoT"
+        );
+        assert_eq!(preferred_title(None, &settings, None, 7), "#7");
     }
 
     #[test]

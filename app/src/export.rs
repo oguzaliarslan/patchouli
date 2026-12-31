@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use patchouli_core::anime::Type;
-use patchouli_core::{Anime, ListEntry, ListStatus, ServiceId};
+use patchouli_core::{Anime, ListEntry, ListStatus, MediaId, MediaKind, ServiceId};
 use patchouli_db::{anime, list, queue};
 use serde::Deserialize;
 
@@ -33,7 +33,7 @@ fn status_label(status: ListStatus) -> &'static str {
 pub fn markdown(entries: &[ListEntry], anime: &HashMap<i32, Anime>) -> String {
     let mut sections: BTreeMap<i32, Vec<String>> = BTreeMap::new();
     for entry in entries {
-        let Some(item) = anime.get(&entry.anime_id) else {
+        let Some(item) = anime.get(&entry.media.id) else {
             continue;
         };
         sections
@@ -41,7 +41,7 @@ pub fn markdown(entries: &[ListEntry], anime: &HashMap<i32, Anime>) -> String {
             .or_default()
             .push(format!(
                 "{} ({}/{})",
-                item.titles.romaji, entry.watched_episodes, item.episode_count
+                item.titles.romaji, entry.progress, item.episode_count
             ));
     }
     let mut text = String::new();
@@ -95,13 +95,13 @@ fn my_status(status: ListStatus) -> &'static str {
 pub fn myanimelist_xml(
     entries: &[ListEntry],
     anime: &HashMap<i32, Anime>,
-    queued: &HashSet<i32>,
+    queued: &HashSet<MediaId>,
     username: &str,
     generated: &str,
 ) -> String {
     let entries: Vec<(&ListEntry, &Anime)> = entries
         .iter()
-        .filter_map(|e| anime.get(&e.anime_id).map(|a| (e, a)))
+        .filter_map(|e| anime.get(&e.media.id).map(|a| (e, a)))
         .collect();
     let count = |status| entries.iter().filter(|(e, _)| e.status == status).count();
     let mut xml = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
@@ -141,7 +141,7 @@ pub fn myanimelist_xml(
             ("series_type", series_type(item.r#type).to_owned()),
             ("series_episodes", item.episode_count.max(0).to_string()),
             ("my_id", "0".to_owned()),
-            ("my_watched_episodes", entry.watched_episodes.to_string()),
+            ("my_watched_episodes", entry.progress.to_string()),
             ("my_start_date", entry.date_started.to_string()),
             ("my_finish_date", entry.date_completed.to_string()),
             ("my_fansub_group", String::new()),
@@ -154,15 +154,15 @@ pub fn myanimelist_xml(
             ("my_storage", String::new()),
             ("my_status", my_status(entry.status).to_owned()),
             ("my_comments", escape(&entry.notes)),
-            ("my_times_watched", entry.rewatched_times.to_string()),
+            ("my_times_watched", entry.repeats.to_string()),
             ("my_rewatch_value", String::new()),
             ("my_downloaded_eps", "0".to_owned()),
             ("my_tags", String::new()),
-            ("my_rewatching", i32::from(entry.rewatching).to_string()),
-            ("my_rewatching_ep", entry.rewatching_ep.to_string()),
+            ("my_rewatching", i32::from(entry.repeating).to_string()),
+            ("my_rewatching_ep", "0".to_owned()),
             (
                 "update_on_import",
-                i32::from(queued.contains(&entry.anime_id)).to_string(),
+                i32::from(queued.contains(&entry.media)).to_string(),
             ),
         ];
         for (name, value) in fields {
@@ -178,12 +178,12 @@ pub fn myanimelist_xml(
 pub fn list_export(state: &AppState, format: ExportFormat, path: String) -> CommandResult<usize> {
     let (entries, items, queued) = {
         let db = state.db.lock()?;
-        let entries: Vec<ListEntry> = list::all(&db)?
+        let entries: Vec<ListEntry> = list::all(&db, MediaKind::Anime)?
             .into_iter()
             .filter(|e| !e.pending_delete)
             .collect();
         let items: HashMap<i32, Anime> = anime::all(&db)?.into_iter().map(|a| (a.id, a)).collect();
-        let queued: HashSet<i32> = queue::all(&db)?.iter().map(|q| q.anime_id).collect();
+        let queued: HashSet<MediaId> = queue::all(&db)?.iter().map(|q| q.media).collect();
         (entries, items, queued)
     };
     let text = match format {
@@ -223,8 +223,8 @@ mod tests {
             ..Anime::default()
         };
         let entry = |id, watched, status, score| ListEntry {
-            anime_id: id,
-            watched_episodes: watched,
+            media: MediaId::anime(id),
+            progress: watched,
             status,
             score,
             date_started: FuzzyDate::new(2024, 1, 0),
@@ -260,7 +260,7 @@ mod tests {
     #[test]
     fn myanimelist_xml_format() {
         let (entries, anime) = data();
-        let queued = HashSet::from([2]);
+        let queued = HashSet::from([MediaId::anime(2)]);
         let xml = myanimelist_xml(&entries, &anime, &queued, "me", "2026-01-01T00:00:00Z");
         assert!(xml.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"));
         assert!(xml.contains("<user_total_anime>3</user_total_anime>"));

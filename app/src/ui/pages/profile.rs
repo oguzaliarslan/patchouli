@@ -7,6 +7,7 @@ use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone};
 use iced::widget::{Space, button, column, container, row, text};
 use iced::{Alignment, Color, Element, Length, Task};
 use patchouli_core::list::ListStatus;
+use patchouli_core::{HistoryItem, MediaId, MediaKind};
 
 use super::Changed;
 use crate::error::CommandError;
@@ -161,7 +162,8 @@ fn recap(history: &HistoryView, year: i32) -> Recap {
     let mut per_anime: HashMap<i32, i64> = HashMap::new();
     let mut per_genre: HashMap<String, i64> = HashMap::new();
     let (mut episodes, mut minutes) = (0, 0);
-    for item in &history.items {
+    let watched = |i: &&HistoryItem| i.media.kind == MediaKind::Anime;
+    for item in history.items.iter().filter(watched) {
         let Some(date) = Local
             .timestamp_opt(item.time, 0)
             .single()
@@ -172,7 +174,7 @@ fn recap(history: &HistoryView, year: i32) -> Recap {
         if date.year() != year {
             continue;
         }
-        let anime = history.anime.get(&item.anime_id);
+        let anime = history.anime.get(&item.media.id);
         let length = anime
             .map(|a| i64::from(a.episode_length))
             .filter(|&l| l > 0)
@@ -182,7 +184,7 @@ fn recap(history: &HistoryView, year: i32) -> Recap {
         day.minutes += length;
         episodes += 1;
         minutes += length;
-        *per_anime.entry(item.anime_id).or_default() += 1;
+        *per_anime.entry(item.media.id).or_default() += 1;
         for genre in anime.map(|a| a.genres.as_slice()).unwrap_or_default() {
             *per_genre.entry(genre.clone()).or_default() += 1;
         }
@@ -669,12 +671,8 @@ impl State {
             ));
         }
         let title = |id: i32| {
-            format::preferred_title(
-                history.anime.get(&id),
-                &data.settings,
-                history.display_titles.get(&id).map(String::as_str),
-                id,
-            )
+            let title = history.titles.get(&MediaId::anime(id));
+            title.cloned().unwrap_or_default()
         };
         let top = recap.anime.first().map_or(1, |(_, n)| *n);
         let most = column(recap.anime.iter().take(5).map(|&(id, episodes)| {

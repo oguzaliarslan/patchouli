@@ -12,8 +12,8 @@ use std::path::Path;
 use patchouli_core::anime::{AgeRating, Status, Titles, Type};
 use patchouli_core::feed::{Condition, Element as Element_, Filter, Operator};
 use patchouli_core::{
-    Anime, AnimeSettings, Fields, FuzzyDate, HistoryItem, ListEntry, ListStatus, QueueItem,
-    ServiceId,
+    Anime, AnimeSettings, Fields, FuzzyDate, HistoryItem, ListEntry, ListStatus, MediaId,
+    QueueItem, ServiceId,
 };
 use serde_json::{Map, Value, json};
 
@@ -550,15 +550,15 @@ fn read_entries(library: &Element) -> Vec<ListEntry> {
             let anime_id = int(node.text_of("id")) as i32;
             (anime_id != 0).then(|| ListEntry {
                 id: int(node.text_of("library_id")),
-                anime_id,
-                watched_episodes: int(node.text_of("progress")) as i32,
+                media: MediaId::anime(anime_id),
+                progress: int(node.text_of("progress")) as i32,
+                volumes: 0,
                 score: int(node.text_of("score")) as i32,
                 status: ListStatus::from_i32(int(node.text_of("status")) as i32)
                     .unwrap_or_default(),
                 is_private: int(node.text_of("private")) != 0,
-                rewatched_times: int(node.text_of("rewatched_times")) as i32,
-                rewatching: int(node.text_of("rewatching")) != 0,
-                rewatching_ep: int(node.text_of("rewatching_ep")) as i32,
+                repeats: int(node.text_of("rewatched_times")) as i32,
+                repeating: int(node.text_of("rewatching")) != 0,
                 date_started: FuzzyDate::parse(node.text_of("date_start")),
                 date_completed: FuzzyDate::parse(node.text_of("date_end")),
                 last_updated: int(node.text_of("last_updated")),
@@ -584,11 +584,12 @@ fn read_history(history: &Element) -> Vec<HistoryItem> {
         .flat_map(|items| items.children_named("item"))
         .map(|item| HistoryItem {
             id: 0,
-            anime_id: item.attr_int("anime_id") as i32,
-            episode: item.attr_int("episode") as i32,
+            media: MediaId::anime(item.attr_int("anime_id") as i32),
+            progress: item.attr_int("episode") as i32,
+            volumes: 0,
             time: parse_time(item.attr("time")),
         })
-        .filter(|h| h.anime_id != 0)
+        .filter(|h| h.media.id != 0)
         .collect();
     items.sort_by_key(|h| h.time);
     items
@@ -607,11 +608,11 @@ fn apply_queue(history: &Element, entries: &mut Vec<ListEntry>, queue: &mut Vec<
         if anime_id == 0 {
             continue;
         }
-        let index = match entries.iter().position(|e| e.anime_id == anime_id) {
+        let index = match entries.iter().position(|e| e.media.id == anime_id) {
             Some(index) => index,
             None => {
                 entries.push(ListEntry {
-                    anime_id,
+                    media: MediaId::anime(anime_id),
                     ..ListEntry::default()
                 });
                 entries.len() - 1
@@ -625,8 +626,8 @@ fn apply_queue(history: &Element, entries: &mut Vec<ListEntry>, queue: &mut Vec<
         }
         let mut dirty = Fields::empty();
         if item.has_attr("episode") {
-            entry.watched_episodes = item.attr_int("episode") as i32;
-            dirty |= Fields::EPISODE;
+            entry.progress = item.attr_int("episode") as i32;
+            dirty |= Fields::PROGRESS;
         }
         if item.has_attr("score") {
             entry.score = item.attr_int("score") as i32;
@@ -637,12 +638,12 @@ fn apply_queue(history: &Element, entries: &mut Vec<ListEntry>, queue: &mut Vec<
             dirty |= Fields::STATUS;
         }
         if item.has_attr("enable_rewatching") {
-            entry.rewatching = item.attr_bool("enable_rewatching");
-            dirty |= Fields::REWATCHING;
+            entry.repeating = item.attr_bool("enable_rewatching");
+            dirty |= Fields::REPEATING;
         }
         if item.has_attr("rewatched_times") {
-            entry.rewatched_times = item.attr_int("rewatched_times") as i32;
-            dirty |= Fields::REWATCHED_TIMES;
+            entry.repeats = item.attr_int("rewatched_times") as i32;
+            dirty |= Fields::REPEATS;
         }
         if item.has_attr("notes") {
             entry.notes = item.attr("notes").to_owned();
@@ -662,14 +663,14 @@ fn apply_queue(history: &Element, entries: &mut Vec<ListEntry>, queue: &mut Vec<
     let mut items: Vec<QueueItem> = queued
         .into_iter()
         .map(|(anime_id, dirty)| QueueItem {
-            anime_id,
+            media: MediaId::anime(anime_id),
             dirty,
             time: now,
             retry_count: 0,
             last_error: None,
         })
         .collect();
-    items.sort_by_key(|q| q.anime_id);
+    items.sort_by_key(|q| q.media.id);
     queue.extend(items);
 }
 
@@ -792,32 +793,32 @@ mod tests {
         assert_eq!(data.anime[1].titles.romaji, "Tom & Jerry");
 
         // The queue is applied on top of the list.
-        let op_entry = data.entries.iter().find(|e| e.anime_id == 21).unwrap();
+        let op_entry = data.entries.iter().find(|e| e.media.id == 21).unwrap();
         assert_eq!(op_entry.id, 5001);
-        assert_eq!(op_entry.watched_episodes, 1001);
+        assert_eq!(op_entry.progress, 1001);
         assert_eq!(op_entry.score, 90);
         assert_eq!(op_entry.date_started, FuzzyDate::new(2020, 1, 0));
         assert!(
             data.entries
                 .iter()
-                .find(|e| e.anime_id == 101)
+                .find(|e| e.media.id == 101)
                 .unwrap()
                 .pending_delete
         );
         assert!(
             data.entries
                 .iter()
-                .any(|e| e.anime_id == 202 && e.status == ListStatus::Watching)
+                .any(|e| e.media.id == 202 && e.status == ListStatus::Watching)
         );
         let dirty: HashMap<i32, Fields> =
-            data.queue.iter().map(|q| (q.anime_id, q.dirty)).collect();
-        assert_eq!(dirty[&21], Fields::EPISODE | Fields::SCORE);
+            data.queue.iter().map(|q| (q.media.id, q.dirty)).collect();
+        assert_eq!(dirty[&21], Fields::PROGRESS | Fields::SCORE);
         assert_eq!(dirty[&101], Fields::empty());
-        assert_eq!(dirty[&202], Fields::EPISODE | Fields::STATUS);
+        assert_eq!(dirty[&202], Fields::PROGRESS | Fields::STATUS);
 
         // History, oldest first.
         assert_eq!(
-            data.history.iter().map(|h| h.episode).collect::<Vec<_>>(),
+            data.history.iter().map(|h| h.progress).collect::<Vec<_>>(),
             [999, 1000]
         );
         assert!(data.history[0].time > 1_700_000_000);

@@ -4,6 +4,7 @@
 //! loosely typed, so a value may come back as INTEGER, REAL, TEXT or NULL.
 //! Like Qt's `QVariant::toInt`, anything unreadable becomes 0 or empty.
 
+use patchouli_core::{MediaId, MediaKind};
 use rusqlite::Row;
 use rusqlite::types::ValueRef;
 
@@ -21,6 +22,14 @@ pub fn int(row: &Row, column: &str) -> rusqlite::Result<i64> {
             .or_else(|| parse_text(t).map(|f| f as i64))
             .unwrap_or(0),
         ValueRef::Null | ValueRef::Blob(_) => 0,
+    })
+}
+
+/// The `kind` and `media_id` columns.
+pub fn media(row: &Row) -> rusqlite::Result<MediaId> {
+    Ok(MediaId {
+        kind: MediaKind::from_i32(int32(row, "kind")?).unwrap_or_default(),
+        id: int32(row, "media_id")?,
     })
 }
 

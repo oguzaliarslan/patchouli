@@ -7,9 +7,8 @@
 
 use std::path::Path;
 
-use patchouli_core::ServiceId;
-use patchouli_db::{anime, anime_settings, history, list, queue, table_names};
-use rusqlite::{Connection, OpenFlags};
+use patchouli_core::{MediaKind, ServiceId};
+use patchouli_db::{anime, anime_settings, history, list, queue};
 use serde_json::{Map, Value};
 
 use crate::{ImportData, read_text};
@@ -52,34 +51,21 @@ pub fn read(dir: &Path) -> Result<ImportData, String> {
     data.settings.remove("meta.version");
 
     let path = dir.join(patchouli_db::FILE_NAME);
-    let conn = Connection::open_with_flags(
-        &path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|e| format!("{}: {e}", path.display()))?;
-    let tables = table_names(&conn).map_err(|e| e.to_string())?;
-    let has = |name: &str| tables.iter().any(|t| t == name);
     let err = |e: patchouli_db::Error| format!("{}: {e}", path.display());
-    if has("anime") {
-        data.anime = anime::all(&conn).map_err(err)?;
-    }
-    if has("anime_list") {
-        data.entries = list::all(&conn).map_err(err)?;
-    }
-    if has("anime_settings") {
-        data.anime_settings = anime_settings::all(&conn).map_err(err)?;
-    }
-    if has("history") {
-        data.history = history::all(&conn).map_err(err)?;
-    }
-    if has("queue") {
-        data.queue = queue::all(&conn).map_err(err)?;
-    }
+    // The copy has our tables whatever Taiga had created.
+    let conn = patchouli_db::open_copy(&path).map_err(err)?;
+    data.anime = anime::all(&conn).map_err(err)?;
+    data.entries = list::all(&conn, MediaKind::Anime).map_err(err)?;
+    data.anime_settings = anime_settings::all(&conn).map_err(err)?;
+    data.history = history::all(&conn).map_err(err)?;
+    data.queue = queue::all(&conn).map_err(err)?;
     Ok(data)
 }
 
 #[cfg(test)]
 mod tests {
+    use rusqlite::Connection;
+
     use super::*;
 
     #[test]
@@ -124,11 +110,11 @@ mod tests {
         assert_eq!(data.settings["track.update.delay"], 60);
         assert!(!data.settings.contains_key("meta.version"));
         assert_eq!(data.anime.len(), 1);
-        assert_eq!(data.entries[0].watched_episodes, 5);
-        // Tables Taiga hadn't created yet are skipped.
+        assert_eq!(data.entries[0].progress, 5);
+        // Tables Taiga hadn't created yet are empty.
         assert!(data.history.is_empty());
 
-        // Read-only: the file is untouched (no migration).
+        // Only the copy was migrated.
         assert_eq!(std::fs::read(&path).unwrap(), before);
         let _ = std::fs::remove_dir_all(&dir);
     }

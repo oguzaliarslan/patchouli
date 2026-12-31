@@ -24,6 +24,7 @@ use iced::{
     Alignment, Element, Length, Padding, Point, Size, Subscription, Task, Theme, keyboard, window,
 };
 use patchouli_core::list::ListEntry;
+use patchouli_core::{MediaId, MediaKind};
 use patchouli_settings::{ColorScheme, ListAction, Settings};
 use tokio::sync::mpsc;
 
@@ -183,8 +184,8 @@ pub enum Message {
     SaveEntries(Vec<ListEntry>),
     EntrySaved(Result<bool, CommandError>),
     EntriesSaved(usize, usize, &'static str),
-    RemoveEntry(i32, String),
-    RemoveEntries(Vec<i32>),
+    RemoveEntry(MediaId, String),
+    RemoveEntries(Vec<MediaId>),
     Play {
         anime_id: i32,
         title: String,
@@ -301,7 +302,10 @@ impl Posters {
 pub struct Data {
     pub settings: Settings,
     pub accounts: Vec<AccountStatus>,
+    /// The anime in the list.
     pub list: Vec<ListItem>,
+    /// The manga in the list.
+    pub manga: Vec<ListItem>,
     pub queue: Vec<QueueItem>,
     pub tracking: Option<TrackingState>,
     pub torrents: Option<patchouli_feed::Feed>,
@@ -333,7 +337,20 @@ impl Data {
     }
 
     pub fn item(&self, anime_id: i32) -> Option<&ListItem> {
-        self.list.iter().find(|i| i.entry.anime_id == anime_id)
+        self.item_of(MediaId::anime(anime_id))
+    }
+
+    pub fn item_of(&self, media: MediaId) -> Option<&ListItem> {
+        self.items(media.kind)
+            .iter()
+            .find(|i| i.entry.media == media)
+    }
+
+    pub fn items(&self, kind: MediaKind) -> &[ListItem] {
+        match kind {
+            MediaKind::Anime => &self.list,
+            MediaKind::Manga => &self.manga,
+        }
     }
 
     pub fn title(&self, item: &ListItem) -> String {
@@ -552,6 +569,7 @@ impl App {
                 settings,
                 accounts: crate::sync::accounts_get(app.state()),
                 list: Vec::new(),
+                manga: Vec::new(),
                 queue: Vec::new(),
                 tracking: Some(crate::tracking::tracking_get(app.state())),
                 torrents: crate::torrents::torrents_get(app.state()),
@@ -967,7 +985,9 @@ impl App {
             }
             Message::List(result) => match result {
                 Ok(list) => {
-                    self.data.list = list;
+                    (self.data.list, self.data.manga) = list
+                        .into_iter()
+                        .partition(|i| i.entry.media.kind == MediaKind::Anime);
                     let page =
                         self.pages
                             .changed(self.page, pages::Changed::List, &self.app, &self.data);
@@ -1211,15 +1231,15 @@ impl App {
                 let message = if failed > 0 {
                     format!("{label}: {failed} of {total} failed.")
                 } else {
-                    format!("{label}: {total} anime.")
+                    format!("{label}: {}.", format::plural(total, "entry", "entries"))
                 };
                 Task::batch([notify(message), self.reload_list()])
             }
-            Message::RemoveEntry(anime_id, title) => confirm(
+            Message::RemoveEntry(media, title) => confirm(
                 "Remove from list",
                 &format!("Remove “{title}” from your list?"),
                 "Remove",
-                move || Message::RemoveEntries(vec![anime_id]),
+                move || Message::RemoveEntries(vec![media]),
             ),
             Message::Play {
                 anime_id,
@@ -1273,7 +1293,10 @@ impl App {
                     random: false,
                 }),
                 ListAction::Page => {
-                    match format::page_url(self.data.settings.sync_service, anime_id) {
+                    match format::page_url(
+                        self.data.settings.sync_service,
+                        MediaId::anime(anime_id),
+                    ) {
                         Some(url) => self.handle(Message::OpenUrl(url)),
                         None => Task::none(),
                     }
@@ -1327,7 +1350,6 @@ impl App {
                     self.data.sync.unauthorized = unauthorized;
                     Task::none()
                 }
-                patchouli_sync::SyncEvent::MangaListChanged => Task::none(),
                 _ => Task::batch([self.reload_list(), self.reload_accounts()]),
             },
             Event::LibraryAvailable => blocking(
@@ -1338,10 +1360,6 @@ impl App {
             Event::DiscoverChanged => {
                 self.pages
                     .changed(self.page, pages::Changed::Discover, &self.app, &self.data)
-            }
-            Event::MangaListChanged => {
-                self.pages
-                    .changed(self.page, pages::Changed::MangaList, &self.app, &self.data)
             }
             Event::MangaLibraryChanged => self.pages.changed(
                 self.page,
@@ -1481,7 +1499,8 @@ impl App {
             Page::List => Some(
                 data.list
                     .iter()
-                    .filter(|i| !(data.settings.app_hide_nsfw && format::is_nsfw(i.anime.as_ref())))
+                    .chain(&data.manga)
+                    .filter(|i| !(data.settings.app_hide_nsfw && i.is_adult()))
                     .count(),
             ),
             Page::Torrents => Some(selected),
@@ -1507,7 +1526,7 @@ impl App {
         let account = data.account();
         let username = account.and_then(|a| a.username.clone());
         let subtitle = match data.connected() {
-            Some(c) => format!("{} · {} titles", c.name, data.list.len()),
+            Some(c) => format!("{} · {} titles", c.name, data.list.len() + data.manga.len()),
             None => "Sign in".into(),
         };
         let chip = button(

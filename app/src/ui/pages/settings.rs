@@ -1621,12 +1621,12 @@ impl State {
         ]
         .spacing(16);
         if let Some(status) = self.mirror.as_ref().filter(|m| m.enabled) {
-            page = page.push(self.mirror_panel(status));
+            page = page.push(self.mirror_panel(status, data));
         }
         page.into()
     }
 
-    fn mirror_panel<'a>(&'a self, status: &'a MirrorStatus) -> Element<'a, Message> {
+    fn mirror_panel<'a>(&'a self, status: &'a MirrorStatus, data: &Data) -> Element<'a, Message> {
         const SHOWN: usize = 20;
         let waiting = status.pending.saturating_sub(status.failed.len());
         let mut note = if waiting > 0 {
@@ -1656,7 +1656,7 @@ impl State {
                         button(text(failure.title.clone()))
                             .padding(0)
                             .style(theme::link)
-                            .on_press(Message::OpenAnime(failure.anime_id, DialogTab::Details)),
+                            .on_press(super::open_media(failure.media, data)),
                         widgets::small(failure.error.clone()),
                     ]
                     .spacing(8),
@@ -2362,7 +2362,7 @@ impl State {
         let mut choices: Vec<Opt<i32>> = data
             .list
             .iter()
-            .map(|item| Opt(item.entry.anime_id, data.title(item)))
+            .map(|item| Opt(item.entry.media.id, data.title(item)))
             .collect();
         choices.sort_by_key(|a| a.1.to_lowercase());
         let anime = column![

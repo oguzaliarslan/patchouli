@@ -14,7 +14,7 @@ use patchouli_core::service::ServiceId;
 use serde::{Deserialize, Serialize};
 
 use super::search::Choice;
-use super::{Changed, Target, anime_menu};
+use super::{Changed, Target, media_menu};
 use crate::error::CommandError;
 use crate::host::AppHandle;
 use crate::ui::format::{self, LIST_STATUSES};
@@ -390,7 +390,7 @@ impl State {
             .list
             .iter()
             .filter(|i| !i.entry.pending_delete)
-            .map(|i| (i.entry.anime_id, &i.entry))
+            .map(|i| (i.entry.media.id, &i.entry))
             .collect();
         let words: Vec<String> = self
             .filter
@@ -404,7 +404,7 @@ impl State {
             .iter()
             .enumerate()
             .filter(|(_, a)| {
-                !(hide && format::is_nsfw(Some(a)))
+                !(hide && format::is_nsfw(a))
                     && !(hide_listed && entries.contains_key(&a.id))
                     && matches(a, &words)
             })
@@ -584,7 +584,7 @@ impl State {
                 else {
                     return Task::none();
                 };
-                Task::done(anime_menu(&Target::from_anime(anime, data), data))
+                Task::done(media_menu(&Target::from_anime(anime, data), data))
             }
         }
     }
@@ -780,7 +780,10 @@ fn interactive<'a>(
             .on_press(Message::OpenAnime(anime.id, DialogTab::Details)),
     )
     .on_right_press(wrap(Msg::Menu(anime.id)));
-    if let Some(url) = format::page_url(data.settings.sync_service, anime.id) {
+    if let Some(url) = format::page_url(
+        data.settings.sync_service,
+        patchouli_core::MediaId::anime(anime.id),
+    ) {
         area = area.on_middle_press(Message::OpenUrl(url));
     }
     area.into()

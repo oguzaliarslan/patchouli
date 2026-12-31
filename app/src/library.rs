@@ -3,7 +3,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use patchouli_core::{Anime, AnimeSettings, HistoryItem, ListEntry, QueueItem};
+use patchouli_core::{
+    Anime, AnimeSettings, HistoryItem, ListEntry, MediaId, MediaKind, QueueItem, ServiceId,
+};
 use patchouli_db::{anime, anime_settings, history, list, queue};
 use serde::Serialize;
 
@@ -21,20 +23,23 @@ pub struct AnimeDetails {
     pub page_url: Option<String>,
 }
 
-fn details(state: &AppState, id: i32) -> CommandResult<AnimeDetails> {
-    let db = state.db.lock()?;
-    let service = state.settings.get().sync_service;
+fn details(
+    db: &patchouli_db::Connection,
+    service: ServiceId,
+    id: i32,
+) -> CommandResult<AnimeDetails> {
+    let media = MediaId::anime(id);
     Ok(AnimeDetails {
-        anime: anime::get(&db, id)?,
-        entry: list::get(&db, id)?.filter(|e| !e.pending_delete),
-        settings: anime_settings::get(&db, id)?,
-        queued: queue::get(&db, id)?,
+        anime: anime::get(db, id)?,
+        entry: list::get(db, media)?.filter(|e| !e.pending_delete),
+        settings: anime_settings::get(db, id)?,
+        queued: queue::get(db, media)?,
         page_url: patchouli_sync::anime_page_url(service, id).ok(),
     })
 }
 
 pub fn anime_get(state: &AppState, id: i32) -> CommandResult<AnimeDetails> {
-    details(state, id)
+    details(&*state.db.lock()?, state.settings.get().sync_service, id)
 }
 
 /// Fetches the anime from the service again. If the service no longer has it,
@@ -54,19 +59,13 @@ pub async fn anime_refresh(state: &AppState, id: i32) -> CommandResult<AnimeDeta
         let db = db.lock()?;
         match &fetched {
             Some(item) => anime::upsert(&db, item)?,
-            None if queue::get(&db, id)?.is_none() => {
-                list::delete(&db, id)?;
+            None if queue::get(&db, MediaId::anime(id))?.is_none() => {
+                list::delete(&db, MediaId::anime(id))?;
                 anime::delete(&db, id)?;
             }
             None => {}
         }
-        Ok(AnimeDetails {
-            anime: anime::get(&db, id)?,
-            entry: list::get(&db, id)?.filter(|e| !e.pending_delete),
-            settings: anime_settings::get(&db, id)?,
-            queued: queue::get(&db, id)?,
-            page_url: patchouli_sync::anime_page_url(service, id).ok(),
-        })
+        details(&db, service, id)
     })
     .await?
 }
@@ -97,28 +96,39 @@ pub fn anime_settings_save(state: &AppState, settings: AnimeSettings) -> Command
 pub struct HistoryView {
     /// Newest first.
     pub items: Vec<HistoryItem>,
-    /// The anime the items refer to, by ID.
+    /// The anime the items refer to, by ID, for the yearly recap.
     pub anime: HashMap<i32, Anime>,
-    pub display_titles: HashMap<i32, String>,
+    /// The titles of what the items refer to.
+    pub titles: HashMap<MediaId, String>,
 }
 
 pub fn history_get(state: &AppState) -> CommandResult<HistoryView> {
     let db = state.db.lock()?;
     let mut items = history::all(&db)?;
     items.reverse();
+    let mut custom = display_titles(&db)?;
     let mut anime = HashMap::new();
+    let mut titles = HashMap::new();
     for item in &items {
-        if let std::collections::hash_map::Entry::Vacant(slot) = anime.entry(item.anime_id)
-            && let Some(found) = anime::get(&db, item.anime_id)?
-        {
-            slot.insert(found);
+        if titles.contains_key(&item.media) {
+            continue;
         }
+        let id = item.media.id;
+        let title = match item.media.kind {
+            MediaKind::Anime => {
+                let found = anime::get(&db, id)?;
+                let title = found.as_ref().map(|a| state.title(&a.titles));
+                anime.extend(found.map(|a| (id, a)));
+                custom.remove(&id).or(title)
+            }
+            MediaKind::Manga => patchouli_db::manga::get(&db, id)?.map(|m| state.title(&m.titles)),
+        };
+        titles.insert(item.media, title.unwrap_or_else(|| format!("#{id}")));
     }
-    let display_titles = display_titles(&db)?;
     Ok(HistoryView {
         items,
         anime,
-        display_titles,
+        titles,
     })
 }
 

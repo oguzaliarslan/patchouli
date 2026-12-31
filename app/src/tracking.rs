@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use crate::host::{AppHandle, Event};
 use patchouli_anitomy::{Element, ElementKind};
-use patchouli_core::{Anime, ListEntry};
+use patchouli_core::{Anime, ListEntry, MediaId};
 use patchouli_db::{anime, list};
 use patchouli_detect::{Player, PlayerType};
 use patchouli_recognition::scanner::is_inside_library_folders;
@@ -105,7 +105,7 @@ impl Library for DbLibrary<'_> {
 
     fn entry(&self, id: i32) -> Option<ListEntry> {
         let db = self.0.db.lock().ok()?;
-        list::get(&db, id).ok().flatten()
+        list::get(&db, MediaId::anime(id)).ok().flatten()
     }
 }
 
@@ -346,7 +346,7 @@ fn notify_playing(_app: &AppHandle, state: &AppState, now: &NowPlaying) {
     if !wanted {
         return;
     }
-    let title = anime.as_ref().map(|a| state.title(a));
+    let title = anime.as_ref().map(|a| state.title(&a.titles));
     let (heading, body) = notification_text(now, anime.as_ref(), title.as_deref());
     crate::host::notify(&heading, &body);
 }
@@ -387,13 +387,13 @@ pub fn increment(app: &AppHandle, state: &AppState, anime_id: i32) -> Option<(St
     let watched = library
         .entry(anime_id)
         .filter(|e| patchouli_track::is_in_list(Some(e)))
-        .map_or(0, |e| e.watched_episodes);
+        .map_or(0, |e| e.progress);
     let episode = watched + 1;
     if item.episode_count > 0 && episode > item.episode_count {
         return None;
     }
     commit(app, state, anime_id, episode);
-    Some((state.title(&item), episode))
+    Some((state.title(&item.titles), episode))
 }
 
 fn notify_confirmation(_app: &AppHandle, state: &AppState, update: UpdateState) {

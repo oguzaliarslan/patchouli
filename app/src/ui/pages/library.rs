@@ -160,7 +160,7 @@ impl State {
             let anime = view.anime.get(&group.anime_id);
             let item = data.item(group.anime_id);
             let title = format::preferred_title(
-                anime,
+                anime.map(|a| &a.titles),
                 &data.settings,
                 item.and_then(|i| i.display_title.as_deref()),
                 group.anime_id,
@@ -170,7 +170,7 @@ impl State {
                 .iter()
                 .flat_map(|f| f.episodes.iter().copied())
                 .collect();
-            let watched = item.map_or(0, |i| i.entry.watched_episodes);
+            let watched = item.map_or(0, |i| i.entry.progress);
             let next = numbers.iter().copied().filter(|&n| n > watched).min();
             let distinct = numbers.iter().collect::<BTreeSet<_>>().len();
             let mut detail = if numbers.is_empty() {

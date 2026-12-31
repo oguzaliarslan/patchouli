@@ -5,7 +5,7 @@ use iced::{Alignment, Element, Length, Task};
 use patchouli_core::anime::{Anime, Status as AiringStatus, Type as AnimeType};
 use patchouli_core::service::ServiceId;
 
-use super::{Changed, Target, anime_menu};
+use super::{Changed, Target, media_menu};
 use crate::discover::{RecommendationGroup, SimilarResult, Suggestion};
 use crate::error::CommandError;
 use crate::host::AppHandle;
@@ -168,7 +168,7 @@ impl State {
             .map(|res| {
                 res.items
                     .iter()
-                    .filter(|a| !(hide && format::is_nsfw(Some(a))))
+                    .filter(|a| !(hide && format::is_nsfw(a)))
                     .collect()
             })
             .unwrap_or_default()
@@ -183,7 +183,7 @@ impl State {
                 let items: Vec<&Anime> = g
                     .items
                     .iter()
-                    .filter(|a| !(hide && format::is_nsfw(Some(a))))
+                    .filter(|a| !(hide && format::is_nsfw(a)))
                     .collect();
                 (g, items)
             })
@@ -196,7 +196,7 @@ impl State {
         self.sequels
             .iter()
             .flatten()
-            .filter(|s| !(hide && format::is_nsfw(Some(&s.anime))))
+            .filter(|s| !(hide && format::is_nsfw(&s.anime)))
             .collect()
     }
 
@@ -385,7 +385,10 @@ impl State {
                 move |s| {
                     crate::sync::list_save_entry(
                         s,
-                        format::new_entry(anime_id, patchouli_core::list::ListStatus::PlanToWatch),
+                        format::new_entry(
+                            patchouli_core::MediaId::anime(anime_id),
+                            patchouli_core::list::ListStatus::PlanToWatch,
+                        ),
                     )
                 },
                 move |r| match r {
@@ -419,7 +422,7 @@ impl State {
                 } else {
                     return Task::none();
                 };
-                Task::done(anime_menu(&target, data))
+                Task::done(media_menu(&target, data))
             }
         }
     }

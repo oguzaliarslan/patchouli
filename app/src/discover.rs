@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use crate::host::{AppHandle, Event};
 use patchouli_core::anime::Status;
-use patchouli_core::{Anime, ListEntry, ListStatus, ServiceId};
+use patchouli_core::{Anime, ListEntry, ListStatus, MediaKind, ServiceId};
 use patchouli_db::related::{self, Kind};
 use patchouli_db::{anime, list, meta};
 use serde::Serialize;
@@ -51,10 +51,10 @@ fn seeds(entries: &[ListEntry]) -> impl Iterator<Item = &ListEntry> {
 /// Anime to check, never-checked first, then the most recently updated.
 fn due(entries: &[ListEntry], checked: &HashMap<i32, i64>, now: i64, force: bool) -> Vec<i32> {
     let mut due: Vec<&ListEntry> = seeds(entries)
-        .filter(|e| force || checked.get(&e.anime_id).is_none_or(|t| now - t >= RECHECK))
+        .filter(|e| force || checked.get(&e.media.id).is_none_or(|t| now - t >= RECHECK))
         .collect();
-    due.sort_by_key(|e| (checked.contains_key(&e.anime_id), -e.last_updated));
-    due.into_iter().map(|e| e.anime_id).collect()
+    due.sort_by_key(|e| (checked.contains_key(&e.media.id), -e.last_updated));
+    due.into_iter().map(|e| e.media.id).collect()
 }
 
 /// Fetches sequels and recommendations of anime that are due. Returns how
@@ -71,7 +71,7 @@ async fn refresh(app: &AppHandle, force: bool) -> patchouli_sync::Result<usize> 
     let db = std::sync::Arc::clone(&state.db);
     let mut ids = crate::host::spawn_blocking(move || -> patchouli_db::Result<Vec<i32>> {
         let db = db.lock().unwrap_or_else(|e| e.into_inner());
-        let entries = list::all(&db)?;
+        let entries = list::all(&db, MediaKind::Anime)?;
         Ok(due(&entries, &related::checked(&db)?, now, force))
     })
     .await
@@ -176,11 +176,11 @@ fn sequel_suggestions(
     anime: &HashMap<i32, Anime>,
     dismissed: &HashSet<i32>,
 ) -> Vec<(i32, i32)> {
-    let in_list: HashSet<i32> = entries.iter().map(|e| e.anime_id).collect();
+    let in_list: HashSet<i32> = entries.iter().map(|e| e.media.id).collect();
     let completed: HashMap<i32, &ListEntry> = entries
         .iter()
         .filter(|e| e.status == ListStatus::Completed && !e.pending_delete)
-        .map(|e| (e.anime_id, e))
+        .map(|e| (e.media.id, e))
         .collect();
     let mut seen = HashSet::new();
     let mut result: Vec<(i32, i32, i64)> = rows
@@ -217,7 +217,7 @@ fn recommendation_groups(
     anime: &HashMap<i32, Anime>,
     dismissed: &HashSet<i32>,
 ) -> Vec<(i32, Vec<i32>)> {
-    let in_list: HashSet<i32> = entries.iter().map(|e| e.anime_id).collect();
+    let in_list: HashSet<i32> = entries.iter().map(|e| e.media.id).collect();
     let mut liked: Vec<&ListEntry> = seeds(entries).filter(|e| e.score >= LIKED_SCORE).collect();
     if liked.is_empty() {
         // Unscored lists: what was completed most recently.
@@ -231,7 +231,7 @@ fn recommendation_groups(
     for seed in liked {
         let items: Vec<i32> = rows
             .iter()
-            .filter(|r| r.anime_id == seed.anime_id && r.kind == Kind::Recommendation)
+            .filter(|r| r.anime_id == seed.media.id && r.kind == Kind::Recommendation)
             .map(|r| r.related_id)
             .filter(|id| !in_list.contains(id) && !dismissed.contains(id))
             .filter(|id| anime.contains_key(id) && !used.contains(id))
@@ -239,7 +239,7 @@ fn recommendation_groups(
             .collect();
         if items.len() >= 3 {
             used.extend(items.iter().copied());
-            groups.push((seed.anime_id, items));
+            groups.push((seed.media.id, items));
             if groups.len() == 6 {
                 break;
             }
@@ -259,7 +259,7 @@ struct Data {
 fn load(state: &AppState) -> CommandResult<Data> {
     let db = state.db.lock()?;
     Ok(Data {
-        entries: list::all(&db)?,
+        entries: list::all(&db, MediaKind::Anime)?,
         rows: related::all(&db)?,
         anime: anime::all(&db)?.into_iter().map(|a| (a.id, a)).collect(),
         titles: crate::library::display_titles(&db)?,
@@ -271,7 +271,7 @@ fn title(data: &Data, state: &AppState, id: i32) -> String {
     data.titles.get(&id).cloned().unwrap_or_else(|| {
         data.anime
             .get(&id)
-            .map_or_else(|| format!("#{id}"), |a| state.title(a))
+            .map_or_else(|| format!("#{id}"), |a| state.title(&a.titles))
     })
 }
 
@@ -536,11 +536,13 @@ pub async fn similar_for_anime(app: AppHandle, anime_id: i32) -> CommandResult<V
 
 #[cfg(test)]
 mod tests {
+    use patchouli_core::MediaId;
+
     use super::*;
 
     fn entry(anime_id: i32, status: ListStatus, score: i32, updated: i64) -> ListEntry {
         ListEntry {
-            anime_id,
+            media: MediaId::anime(anime_id),
             status,
             score,
             last_updated: updated,

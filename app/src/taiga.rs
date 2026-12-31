@@ -176,7 +176,7 @@ fn write(
             anime_settings::upsert(tx, settings)?;
         }
         for item in &data.history {
-            history::add(tx, item.anime_id, item.episode, item.time)?;
+            history::add(tx, item.media, item.progress, item.volumes, item.time)?;
         }
         for item in &data.queue {
             queue::upsert(tx, item)?;
@@ -196,7 +196,7 @@ pub fn taiga_dismiss(state: &AppState) -> CommandResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use patchouli_core::{Fields, HistoryItem, ListEntry, QueueItem};
+    use patchouli_core::{Fields, HistoryItem, ListEntry, MediaId, MediaKind, QueueItem};
 
     use super::*;
 
@@ -206,12 +206,12 @@ mod tests {
         list::upsert(
             &db,
             &ListEntry {
-                anime_id: 1,
+                media: MediaId::anime(1),
                 ..ListEntry::default()
             },
         )
         .unwrap();
-        history::add(&db, 1, 1, 100).unwrap();
+        history::add(&db, MediaId::anime(1), 1, 0, 100).unwrap();
 
         let data = ImportData {
             anime: vec![patchouli_core::Anime {
@@ -220,19 +220,20 @@ mod tests {
             }],
             service: Some(ServiceId::MyAnimeList),
             entries: vec![ListEntry {
-                anime_id: 21,
-                watched_episodes: 5,
+                media: MediaId::anime(21),
+                progress: 5,
                 ..ListEntry::default()
             }],
             history: vec![HistoryItem {
                 id: 0,
-                anime_id: 21,
-                episode: 5,
+                media: MediaId::anime(21),
+                progress: 5,
+                volumes: 0,
                 time: 1_714_000_000,
             }],
             queue: vec![QueueItem {
-                anime_id: 21,
-                dirty: Fields::EPISODE,
+                media: MediaId::anime(21),
+                dirty: Fields::PROGRESS,
                 time: 1,
                 retry_count: 0,
                 last_error: None,
@@ -241,14 +242,14 @@ mod tests {
         };
         write(&db, ServiceId::MyAnimeList, &data).unwrap();
 
-        let entries = list::all(&db).unwrap();
+        let entries = list::all(&db, MediaKind::Anime).unwrap();
         assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].anime_id, 21);
+        assert_eq!(entries[0].media.id, 21);
         assert_eq!(anime::count(&db).unwrap(), 1);
         let history = history::all(&db).unwrap();
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].time, 1_714_000_000);
-        assert_eq!(queue::all(&db).unwrap()[0].dirty, Fields::EPISODE);
+        assert_eq!(queue::all(&db).unwrap()[0].dirty, Fields::PROGRESS);
         assert_eq!(
             meta::get(&db, META_SERVICE).unwrap().as_deref(),
             Some("myanimelist")

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use patchouli_core::{Fields, ListEntry, ListStatus, ServiceId};
+use patchouli_core::{Fields, ListEntry, ListStatus, MediaId, MediaKind, ServiceId};
 use patchouli_sync::myanimelist::{Endpoints, MyAnimeList};
 use patchouli_sync::oauth::exchange_code;
 use patchouli_sync::{CredentialStore, Credentials, MemoryCredentialStore};
@@ -66,11 +66,14 @@ async fn fetch_list_follows_paging() {
         .mount(&server)
         .await;
 
-    let remote = client(&server, None).fetch_list("someone").await.unwrap();
+    let remote = client(&server, None)
+        .fetch_list(MediaKind::Anime, "someone")
+        .await
+        .unwrap();
     assert_eq!(remote.anime.len(), 2);
     assert_eq!(remote.entries.len(), 2);
     assert_eq!(remote.entries[0].score, 70);
-    assert_eq!(remote.entries[0].watched_episodes, 3);
+    assert_eq!(remote.entries[0].progress, 3);
     assert_eq!(remote.entries[1].status, ListStatus::PlanToWatch);
 }
 
@@ -154,19 +157,19 @@ async fn save_entry_patches_form_fields() {
         .await;
 
     let entry = ListEntry {
-        anime_id: 21,
-        watched_episodes: 3,
+        media: MediaId::anime(21),
+        progress: 3,
         score: 95,
         status: ListStatus::Watching,
         ..ListEntry::default()
     };
     let saved = client(&server, None)
-        .save_entry(&entry, Fields::EPISODE | Fields::SCORE)
+        .save_entry(&entry, Fields::PROGRESS | Fields::SCORE)
         .await
         .unwrap();
     let remote = saved.entry.unwrap();
     assert_eq!(remote.score, 90);
-    assert_eq!(remote.watched_episodes, 3);
+    assert_eq!(remote.progress, 3);
 }
 
 #[tokio::test]
@@ -180,7 +183,7 @@ async fn deleting_a_missing_entry_succeeds() {
         .await;
 
     let entry = ListEntry {
-        anime_id: 21,
+        media: MediaId::anime(21),
         ..ListEntry::default()
     };
     client(&server, None).delete_entry(&entry).await.unwrap();

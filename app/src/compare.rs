@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use patchouli_core::{Anime, Fields, ListEntry, ListStatus, ServiceId};
+use patchouli_core::{Anime, Fields, ListEntry, ListStatus, MediaId, MediaKind, ServiceId};
 use patchouli_db::{anime, list};
 use patchouli_sync::{Account, Client, RemoteList};
 use serde::{Deserialize, Serialize};
@@ -64,16 +64,16 @@ pub struct Comparison {
 /// Fields of `a` and `b` that differ, scores at whole points out of 10.
 pub fn differences(a: &ListEntry, b: &ListEntry) -> Vec<&'static str> {
     let mut fields = Vec::new();
-    if a.status != b.status || a.rewatching != b.rewatching {
+    if a.status != b.status || a.repeating != b.repeating {
         fields.push("status");
     }
-    if a.watched_episodes != b.watched_episodes {
+    if a.progress != b.progress {
         fields.push("progress");
     }
     if a.score / 10 != b.score / 10 {
         fields.push("score");
     }
-    if a.rewatched_times != b.rewatched_times {
+    if a.repeats != b.repeats {
         fields.push("rewatches");
     }
     if a.date_started != b.date_started {
@@ -116,7 +116,7 @@ fn rows(lists: &Lists) -> Vec<Row> {
         .other
         .entries
         .iter()
-        .map(|e| (e.anime_id, e))
+        .map(|e| (e.media.id, e))
         .collect();
     let side = |id: i32, titles: &HashMap<i32, String>, entry: Option<&ListEntry>| Side {
         anime_id: id,
@@ -127,15 +127,15 @@ fn rows(lists: &Lists) -> Vec<Row> {
     let mut rows = Vec::new();
     let mut matched = HashSet::new();
     for entry in &lists.main.entries {
-        let target = lists.to_other.get(&entry.anime_id).copied().unwrap_or(0);
-        let main = Some(side(entry.anime_id, &main_titles, Some(entry)));
+        let target = lists.to_other.get(&entry.media.id).copied().unwrap_or(0);
+        let main = Some(side(entry.media.id, &main_titles, Some(entry)));
         let (kind, other, fields) = if target == 0 {
             (Kind::NoMatch, None, Vec::new())
         } else {
             matched.insert(target);
             let title = other_titles
                 .get(&target)
-                .or_else(|| main_titles.get(&entry.anime_id))
+                .or_else(|| main_titles.get(&entry.media.id))
                 .cloned()
                 .unwrap_or_default();
             let other_side = |e: Option<&ListEntry>| Side {
@@ -157,7 +157,7 @@ fn rows(lists: &Lists) -> Vec<Row> {
             }
         };
         rows.push(Row {
-            key: format!("{}:{target}", entry.anime_id),
+            key: format!("{}:{target}", entry.media.id),
             kind,
             main,
             other,
@@ -165,21 +165,21 @@ fn rows(lists: &Lists) -> Vec<Row> {
         });
     }
     for entry in &lists.other.entries {
-        if matched.contains(&entry.anime_id) {
+        if matched.contains(&entry.media.id) {
             continue;
         }
-        let source = lists.to_main.get(&entry.anime_id).copied().unwrap_or(0);
-        let other = Some(side(entry.anime_id, &other_titles, Some(entry)));
+        let source = lists.to_main.get(&entry.media.id).copied().unwrap_or(0);
+        let other = Some(side(entry.media.id, &other_titles, Some(entry)));
         let main = (source != 0).then(|| Side {
             anime_id: source,
             title: other_titles
-                .get(&entry.anime_id)
+                .get(&entry.media.id)
                 .cloned()
                 .unwrap_or_default(),
             entry: None,
         });
         rows.push(Row {
-            key: format!("{source}:{}", entry.anime_id),
+            key: format!("{source}:{}", entry.media.id),
             kind: if source == 0 {
                 Kind::NoMatch
             } else {
@@ -244,13 +244,19 @@ fn now() -> i64 {
 pub async fn compare_lists(state: &AppState) -> CommandResult<Comparison> {
     let ((main, main_account), (other, other_account)) = sessions(state)?;
     let (main_list, other_list) = tokio::try_join!(
-        main.fetch_list(&main_account.username),
-        other.fetch_list(&other_account.username),
+        main.fetch_list(MediaKind::Anime, &main_account.username),
+        other.fetch_list(MediaKind::Anime, &other_account.username),
     )?;
-    let main_ids: Vec<i32> = main_list.entries.iter().map(|e| e.anime_id).collect();
-    let other_ids: Vec<i32> = other_list.entries.iter().map(|e| e.anime_id).collect();
-    let to_other = state.sync.match_ids(&main, &other, &main_ids).await?;
-    let to_main = state.sync.match_ids(&other, &main, &other_ids).await?;
+    let main_ids: Vec<i32> = main_list.entries.iter().map(|e| e.media.id).collect();
+    let other_ids: Vec<i32> = other_list.entries.iter().map(|e| e.media.id).collect();
+    let to_other = state
+        .sync
+        .match_ids(&main, &other, MediaKind::Anime, &main_ids)
+        .await?;
+    let to_main = state
+        .sync
+        .match_ids(&other, &main, MediaKind::Anime, &other_ids)
+        .await?;
     let comparison = Comparison {
         main_service: main.service(),
         main_name: main.service().name(),
@@ -319,14 +325,14 @@ pub async fn compare_apply(
                 Some(entry) => {
                     let copy = ListEntry {
                         id: 0,
-                        anime_id: other_side.anime_id,
+                        media: MediaId::anime(other_side.anime_id),
                         ..entry.clone()
                     };
                     other.save_entry(&copy, Fields::all()).await.map(|_| ())
                 }
                 None => {
                     other
-                        .delete_anime(&other_account.username, other_side.anime_id)
+                        .delete_media(&other_account.username, MediaId::anime(other_side.anime_id))
                         .await
                 }
             },
@@ -341,14 +347,14 @@ pub async fn compare_apply(
                     Target::Other => {
                         other_side.entry = main_side.entry.clone().map(|e| ListEntry {
                             id: 0,
-                            anime_id: other_side.anime_id,
+                            media: MediaId::anime(other_side.anime_id),
                             ..e
                         });
                     }
                     Target::Main => {
                         main_side.entry = other_side.entry.clone().map(|e| ListEntry {
                             id: 0,
-                            anime_id: main_side.anime_id,
+                            media: MediaId::anime(main_side.anime_id),
                             ..e
                         });
                     }
@@ -387,7 +393,7 @@ async fn copy_to_main(
     entry: Option<&ListEntry>,
 ) -> patchouli_sync::Result<()> {
     let Some(entry) = entry else {
-        state.sync.remove_entry(anime_id)?;
+        state.sync.remove_entry(MediaId::anime(anime_id))?;
         return Ok(());
     };
     let known = anime::get(
@@ -410,12 +416,12 @@ async fn copy_to_main(
     }
     let local_id = list::get(
         &state.db.lock().unwrap_or_else(|e| e.into_inner()),
-        anime_id,
+        MediaId::anime(anime_id),
     )?
     .map_or(0, |e| e.id);
     state.sync.import_entry(ListEntry {
         id: local_id,
-        anime_id,
+        media: MediaId::anime(anime_id),
         status: if entry.status == ListStatus::NotInList {
             ListStatus::PlanToWatch
         } else {
@@ -434,8 +440,8 @@ mod tests {
 
     fn entry(anime_id: i32, episodes: i32, score: i32) -> ListEntry {
         ListEntry {
-            anime_id,
-            watched_episodes: episodes,
+            media: MediaId::anime(anime_id),
+            progress: episodes,
             score,
             status: ListStatus::Watching,
             ..ListEntry::default()
@@ -460,7 +466,7 @@ mod tests {
         );
         let mut started = entry(1, 3, 0);
         started.date_started = FuzzyDate::new(2024, 1, 2);
-        started.rewatching = true;
+        started.repeating = true;
         assert_eq!(
             differences(&started, &entry(1, 3, 0)),
             ["status", "started"]
@@ -472,6 +478,7 @@ mod tests {
         // Main (AniList) IDs 1–4, other (MyAnimeList) IDs 101–105.
         let main = RemoteList {
             anime: (1..=4).map(named).collect(),
+            manga: Vec::new(),
             entries: vec![
                 entry(1, 3, 80),
                 entry(2, 5, 0),
@@ -481,6 +488,7 @@ mod tests {
         };
         let other = RemoteList {
             anime: (101..=105).map(named).collect(),
+            manga: Vec::new(),
             entries: vec![
                 entry(101, 3, 80),
                 entry(102, 6, 0),

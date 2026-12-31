@@ -24,7 +24,7 @@ mutation (
     startedAt: $startedAt
     completedAt: $completedAt
   ) {
-    ...MangaListFragment
+    ...MediaListFragment
     media {
       ...MangaFragment
     }

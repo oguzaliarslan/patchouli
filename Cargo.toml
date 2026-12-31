@@ -27,7 +27,7 @@ patchouli-manga = { path = "crates/manga" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 bitflags = { version = "2", features = ["serde"] }
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.37", features = ["backup", "bundled"] }
 regex = "1"
 unicode-normalization = "0.1"
 unicode-general-category = "1"

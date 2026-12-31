@@ -2,8 +2,10 @@
 
 use std::sync::{Arc, Mutex};
 
-use patchouli_core::{ListStatus, MangaFields, MangaListEntry, MangaStatus, MangaType, ServiceId};
-use patchouli_db::{Connection, manga, manga_list};
+use patchouli_core::{
+    Fields, ListEntry, ListStatus, MangaStatus, MangaType, MediaId, MediaKind, ServiceId,
+};
+use patchouli_db::{Connection, list, manga, queue};
 use patchouli_sync::anilist::AniList;
 use patchouli_sync::myanimelist::{Endpoints, MyAnimeList};
 use patchouli_sync::{Account, Client, Credentials, SyncEvent, Synchronizer, manga_page_url};
@@ -126,18 +128,14 @@ async fn anilist_fetch_manga_list_dedups_and_parses_volumes() {
         .await;
 
     let client = Client::AniList(AniList::with_url("tok", server.uri()));
-    let remote = client.fetch_manga_list("reader").await.unwrap();
+    let remote = client.fetch_list(MediaKind::Manga, "reader").await.unwrap();
     assert_eq!(remote.entries.len(), 2);
     assert_eq!(remote.manga.len(), 2);
-    assert_eq!(remote.entries[0].read_chapters, 120);
-    assert_eq!(remote.entries[0].read_volumes, 14);
+    assert_eq!(remote.entries[0].progress, 120);
+    assert_eq!(remote.entries[0].volumes, 14);
     assert_eq!(remote.manga[0].chapters, -1);
     assert_eq!(remote.manga[0].volumes, 42);
     assert_eq!(remote.manga[0].authors, ["Kentaro Miura"]);
-    assert_eq!(
-        client.manga_page_url(30002),
-        "https://anilist.co/manga/30002"
-    );
 }
 
 #[tokio::test]
@@ -207,39 +205,49 @@ async fn anilist_synchronizer_saves_deletes_and_syncs_manga() {
         .mount(&server)
         .await;
 
+    Mock::given(method("POST"))
+        .and(body_string_contains("type: ANIME"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "MediaListCollection": { "lists": [] } }
+        })))
+        .with_priority(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+
     let (sync, db, events) = al_sync(&server);
-    // Insert a stale entry that should be pruned by synchronize_manga.
-    manga_list::upsert(
+    // Insert a stale entry that should be pruned by synchronize.
+    list::upsert(
         &db.lock().unwrap(),
-        &MangaListEntry {
+        &ListEntry {
             id: 999,
-            manga_id: 99999,
-            read_chapters: 1,
+            media: MediaId::manga(99999),
+            progress: 1,
             status: ListStatus::PlanToWatch,
-            ..MangaListEntry::default()
+            ..ListEntry::default()
         },
     )
     .unwrap();
 
-    sync.save_manga_entry(MangaListEntry {
-        manga_id: 30002,
-        read_chapters: 50,
-        read_volumes: 6,
+    sync.save_entry(ListEntry {
+        media: MediaId::manga(30002),
+        progress: 50,
+        volumes: 6,
         status: ListStatus::Watching,
-        ..MangaListEntry::default()
+        ..ListEntry::default()
     })
     .unwrap();
 
-    sync.synchronize_manga().await.unwrap();
+    sync.synchronize().await.unwrap();
 
     {
         let db = db.lock().unwrap();
-        assert!(manga_list::queue::all(&db).unwrap().is_empty());
-        assert_eq!(manga_list::get(&db, 99999).unwrap(), None);
-        let saved = manga_list::get(&db, 30002).unwrap().unwrap();
+        assert!(queue::all(&db).unwrap().is_empty());
+        assert_eq!(list::get(&db, MediaId::manga(99999)).unwrap(), None);
+        let saved = list::get(&db, MediaId::manga(30002)).unwrap().unwrap();
         assert_eq!(saved.id, 777);
-        assert_eq!(saved.read_chapters, 50);
-        assert_eq!(saved.read_volumes, 6);
+        assert_eq!(saved.progress, 50);
+        assert_eq!(saved.volumes, 6);
         assert_eq!(
             manga::get(&db, 30002).unwrap().unwrap().titles.romaji,
             "Manga 30002"
@@ -247,16 +255,16 @@ async fn anilist_synchronizer_saves_deletes_and_syncs_manga() {
     }
 
     // Delete and flush manga queue.
-    assert!(sync.delete_manga_entry(30002).unwrap());
-    sync.process_manga_queue().await.unwrap();
+    assert!(sync.remove_entry(MediaId::manga(30002)).unwrap());
+    sync.process_queue().await.unwrap();
     {
         let db = db.lock().unwrap();
-        assert_eq!(manga_list::get(&db, 30002).unwrap(), None);
-        assert!(manga_list::queue::all(&db).unwrap().is_empty());
+        assert_eq!(list::get(&db, MediaId::manga(30002)).unwrap(), None);
+        assert!(queue::all(&db).unwrap().is_empty());
     }
 
     let evs = events.lock().unwrap();
-    assert!(evs.contains(&SyncEvent::MangaListChanged));
+    assert!(evs.contains(&SyncEvent::ListChanged));
     assert!(evs.contains(&SyncEvent::Busy { busy: true }));
     assert!(evs.contains(&SyncEvent::Busy { busy: false }));
 }
@@ -318,15 +326,15 @@ async fn mal_fetch_manga_list_follows_paging() {
         .await;
 
     let client = Client::MyAnimeList(mal_client(&server));
-    let remote = client.fetch_manga_list("reader").await.unwrap();
+    let remote = client.fetch_list(MediaKind::Manga, "reader").await.unwrap();
     assert_eq!(remote.manga.len(), 2);
     assert_eq!(remote.entries.len(), 2);
     assert_eq!(remote.manga[0].id, 1);
     assert_eq!(remote.manga[0].chapters, 162);
     assert_eq!(remote.manga[1].chapters, -1);
     assert_eq!(remote.entries[0].status, ListStatus::Watching);
-    assert_eq!(remote.entries[0].read_chapters, 40);
-    assert_eq!(remote.entries[0].read_volumes, 5);
+    assert_eq!(remote.entries[0].progress, 40);
+    assert_eq!(remote.entries[0].volumes, 5);
     assert_eq!(remote.entries[0].score, 90);
     assert_eq!(remote.entries[1].status, ListStatus::PlanToWatch);
 }
@@ -390,33 +398,33 @@ async fn mal_save_delete_fetch_and_search_manga() {
         .await;
 
     let client = Client::MyAnimeList(mal_client(&server));
-    let entry = MangaListEntry {
-        manga_id: 2,
-        read_chapters: 100,
-        read_volumes: 12,
+    let entry = ListEntry {
+        media: MediaId::manga(2),
+        progress: 100,
+        volumes: 12,
         status: ListStatus::Watching,
-        rereading: true,
-        reread_times: 1,
-        ..MangaListEntry::default()
+        repeating: true,
+        repeats: 1,
+        ..ListEntry::default()
     };
     let saved = client
-        .save_manga_entry(
+        .save_entry(
             &entry,
-            MangaFields::CHAPTER
-                | MangaFields::VOLUME
-                | MangaFields::STATUS
-                | MangaFields::REREADING
-                | MangaFields::REREAD_TIMES,
+            Fields::PROGRESS
+                | Fields::VOLUMES
+                | Fields::STATUS
+                | Fields::REPEATING
+                | Fields::REPEATS,
         )
         .await
         .unwrap();
     let remote = saved.entry.unwrap();
-    assert_eq!(remote.read_chapters, 100);
-    assert_eq!(remote.read_volumes, 12);
+    assert_eq!(remote.progress, 100);
+    assert_eq!(remote.volumes, 12);
     assert_eq!(remote.score, 100);
-    assert!(remote.rereading);
+    assert!(remote.repeating);
 
-    client.delete_manga_entry(&entry).await.unwrap();
+    client.delete_entry(&entry).await.unwrap();
 
     let fetched = client.fetch_manga(2).await.unwrap().unwrap();
     assert_eq!(fetched.id, 2);
@@ -450,38 +458,35 @@ async fn mal_synchronizer_flushes_manga_queue_without_touching_anime() {
 
     let (sync, db) = mal_sync(&server);
     // Anime ID 1 (Cowboy Bebop) and Manga ID 1 (Monster) coexist cleanly!
-    patchouli_db::list::upsert(
+    list::upsert(
         &db.lock().unwrap(),
-        &patchouli_core::ListEntry {
-            anime_id: 1,
-            watched_episodes: 26,
+        &ListEntry {
+            media: MediaId::anime(1),
+            progress: 26,
             status: ListStatus::Completed,
-            ..Default::default()
+            ..ListEntry::default()
         },
     )
     .unwrap();
 
-    sync.save_manga_entry(MangaListEntry {
-        manga_id: 1,
-        read_chapters: 15,
-        read_volumes: 2,
+    sync.save_entry(ListEntry {
+        media: MediaId::manga(1),
+        progress: 15,
+        volumes: 2,
         status: ListStatus::Watching,
-        ..MangaListEntry::default()
+        ..ListEntry::default()
     })
     .unwrap();
-    sync.process_manga_queue().await.unwrap();
+    sync.process_queue().await.unwrap();
 
     let db = db.lock().unwrap();
     assert_eq!(
-        patchouli_db::list::get(&db, 1)
-            .unwrap()
-            .unwrap()
-            .watched_episodes,
+        list::get(&db, MediaId::anime(1)).unwrap().unwrap().progress,
         26
     );
-    let manga_entry = manga_list::get(&db, 1).unwrap().unwrap();
-    assert_eq!(manga_entry.read_chapters, 15);
-    assert_eq!(manga_entry.read_volumes, 2);
+    let manga_entry = list::get(&db, MediaId::manga(1)).unwrap().unwrap();
+    assert_eq!(manga_entry.progress, 15);
+    assert_eq!(manga_entry.volumes, 2);
     assert_eq!(manga_entry.score, 80);
-    assert!(manga_list::queue::all(&db).unwrap().is_empty());
+    assert!(queue::all(&db).unwrap().is_empty());
 }

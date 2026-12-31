@@ -1,12 +1,12 @@
-//! The manga reader and the user's manga list, for the UI.
+//! The manga library and reader, for the UI.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use patchouli_core::{ListStatus, Manga, MangaListEntry, ServiceId};
+use patchouli_core::{ListEntry, ListStatus, Manga, MediaId, ServiceId};
 pub use patchouli_db::manga_reader::{LibraryChapter, LibrarySeries};
-use patchouli_db::{manga as db_manga, manga_list, manga_reader};
+use patchouli_db::{list, manga as db_manga, manga_reader};
 use patchouli_manga::decode::DecodePool;
 pub use patchouli_manga::decode::DecodedPage;
 pub use patchouli_manga::model::{
@@ -14,7 +14,6 @@ pub use patchouli_manga::model::{
     SourceKind, Status,
 };
 use patchouli_manga::source::{self, MangaSource};
-use serde::Serialize;
 
 use crate::AppState;
 use crate::error::{CommandError, CommandResult};
@@ -271,7 +270,7 @@ pub fn chapter_mark_progress(
                 manga_id,
                 number,
                 chapter.volume_num,
-                manga_list::get(&db, manga_id)?.filter(|e| !e.pending_delete),
+                list::get(&db, MediaId::manga(manga_id))?.filter(|e| !e.pending_delete),
                 db_manga::get(&db, manga_id)?.as_ref(),
             ),
             _ => None,
@@ -280,104 +279,7 @@ pub fn chapter_mark_progress(
     app.emit(Event::MangaLibraryChanged);
 
     let Some(entry) = next else { return Ok(false) };
-    let changed = state.sync.save_manga_entry(entry)?;
-    if changed {
-        app.emit(Event::MangaListChanged);
-    }
-    Ok(changed)
-}
-
-// -------------------------------------------------------------------------
-// Manga Tracker List (AniList / MyAnimeList)
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MangaListItem {
-    pub entry: MangaListEntry,
-    pub manga: Option<Manga>,
-}
-
-/// Returns the user's cached AniList / MyAnimeList manga list, excluding
-/// entries pending deletion.
-pub fn manga_list_get(state: &AppState) -> CommandResult<Vec<MangaListItem>> {
-    let db = state.db.lock()?;
-    read_manga_list(&db)
-}
-
-/// Fetches the latest manga list from the connected service (AniList / MAL) and
-/// returns the updated list.
-pub async fn manga_list_refresh(
-    app: &AppHandle,
-    state: &AppState,
-) -> CommandResult<Vec<MangaListItem>> {
-    state
-        .sync
-        .fetch_manga_list()
-        .await
-        .map_err(CommandError::from_sync)?;
-    app.emit(Event::MangaListChanged);
-
-    let db = Arc::clone(&state.db);
-    crate::host::spawn_blocking(move || -> CommandResult<Vec<MangaListItem>> {
-        let db = db.lock()?;
-        read_manga_list(&db)
-    })
-    .await?
-}
-
-/// Saves an edited manga list entry and queues it for sync to AniList / MAL.
-pub fn manga_save_entry(
-    app: &AppHandle,
-    state: &AppState,
-    entry: MangaListEntry,
-) -> CommandResult<()> {
-    state.sync.save_manga_entry(entry)?;
-    app.emit(Event::MangaListChanged);
-    Ok(())
-}
-
-/// Marks a manga list entry for deletion and queues it for sync to AniList / MAL.
-pub fn manga_delete_entry(app: &AppHandle, state: &AppState, manga_id: i32) -> CommandResult<()> {
-    state.sync.delete_manga_entry(manga_id)?;
-    app.emit(Event::MangaListChanged);
-    Ok(())
-}
-
-/// Searches manga on the connected tracking service (AniList / MAL) and upserts
-/// the returned metadata into the local `manga` table.
-pub async fn manga_search(state: &AppState, query: String) -> CommandResult<Vec<Manga>> {
-    let (client, _) = state
-        .sync
-        .session()
-        .ok_or(patchouli_sync::Error::NotLoggedIn)?;
-    let results = client
-        .search_manga(&query)
-        .await
-        .map_err(CommandError::from_sync)?;
-
-    let db = Arc::clone(&state.db);
-    crate::host::spawn_blocking(move || -> CommandResult<Vec<Manga>> {
-        let db = db.lock()?;
-        db_manga::upsert_many(&db, &results)?;
-        Ok(results)
-    })
-    .await?
-}
-
-// -------------------------------------------------------------------------
-// Internal helpers
-
-fn read_manga_list(db: &patchouli_db::Connection) -> CommandResult<Vec<MangaListItem>> {
-    let mut manga_by_id: HashMap<i32, Manga> =
-        db_manga::all(db)?.into_iter().map(|m| (m.id, m)).collect();
-    Ok(manga_list::all(db)?
-        .into_iter()
-        .filter(|e| !e.pending_delete)
-        .map(|entry| MangaListItem {
-            manga: manga_by_id.remove(&entry.manga_id),
-            entry,
-        })
-        .collect())
+    Ok(state.sync.save_entry(entry)?)
 }
 
 fn is_chapter_completed(read_page: i32, page_count: i32) -> bool {
@@ -393,9 +295,9 @@ fn build_auto_progress_entry(
     tracker_manga_id: i32,
     chapter_num: f32,
     volume_num: Option<i32>,
-    existing: Option<MangaListEntry>,
+    existing: Option<ListEntry>,
     manga_meta: Option<&Manga>,
-) -> Option<MangaListEntry> {
+) -> Option<ListEntry> {
     if !chapter_num.is_finite() {
         return None;
     }
@@ -404,21 +306,21 @@ fn build_auto_progress_entry(
         return None;
     }
 
-    let mut entry = existing.unwrap_or_else(|| MangaListEntry {
-        manga_id: tracker_manga_id,
+    let mut entry = existing.unwrap_or_else(|| ListEntry {
+        media: MediaId::manga(tracker_manga_id),
         status: ListStatus::Watching,
-        ..MangaListEntry::default()
+        ..ListEntry::default()
     });
 
-    if floored <= entry.read_chapters {
+    if floored <= entry.progress {
         return None;
     }
 
-    entry.read_chapters = floored;
+    entry.progress = floored;
     if let Some(vol) = volume_num
-        && vol > entry.read_volumes
+        && vol > entry.volumes
     {
-        entry.read_volumes = vol;
+        entry.volumes = vol;
     }
     if matches!(
         entry.status,
@@ -458,12 +360,12 @@ mod tests {
 
     #[test]
     fn auto_progress_only_advances_above_current_chapters() {
-        let existing = MangaListEntry {
-            manga_id: 30002,
-            read_chapters: 10,
-            read_volumes: 1,
+        let existing = ListEntry {
+            media: MediaId::manga(30002),
+            progress: 10,
+            volumes: 1,
             status: ListStatus::Watching,
-            ..MangaListEntry::default()
+            ..ListEntry::default()
         };
         // Fractional chapter 10.5 floors to 10, which does not exceed 10.
         assert!(
@@ -473,8 +375,8 @@ mod tests {
         // Chapter 11.2 floors to 11 > 10.
         let updated = build_auto_progress_entry(30002, 11.2, Some(2), Some(existing), None)
             .expect("should advance chapter progress");
-        assert_eq!(updated.read_chapters, 11);
-        assert_eq!(updated.read_volumes, 2);
+        assert_eq!(updated.progress, 11);
+        assert_eq!(updated.volumes, 2);
         assert_eq!(updated.status, ListStatus::Watching);
 
         // Reaching final chapter marks completed.
@@ -487,16 +389,16 @@ mod tests {
             30002,
             12.0,
             None,
-            Some(MangaListEntry {
-                manga_id: 30002,
-                read_chapters: 11,
+            Some(ListEntry {
+                media: MediaId::manga(30002),
+                progress: 11,
                 status: ListStatus::PlanToWatch,
-                ..MangaListEntry::default()
+                ..ListEntry::default()
             }),
             Some(&meta),
         )
         .expect("should complete");
-        assert_eq!(completed.read_chapters, 12);
+        assert_eq!(completed.progress, 12);
         assert_eq!(completed.status, ListStatus::Completed);
     }
 

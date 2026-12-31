@@ -3,9 +3,10 @@
 use std::sync::Arc;
 
 use crate::host::{AppHandle, Event};
-use patchouli_core::{Anime, ListEntry, QueueItem, ServiceId};
+use patchouli_core::anime::{AgeRating, Titles};
+use patchouli_core::{Anime, ListEntry, Manga, MediaId, MediaKind, QueueItem, ServiceId};
 use patchouli_db::queue::mirror as mirror_queue;
-use patchouli_db::{anime, list, meta, queue};
+use patchouli_db::{anime, list, manga, meta, queue};
 use patchouli_sync::anilist::AniList;
 use patchouli_sync::myanimelist::MyAnimeList;
 use patchouli_sync::oauth::{OAuthConfig, PendingLogin};
@@ -317,35 +318,77 @@ pub async fn sync_now(state: &AppState) -> CommandResult<()> {
         .map_err(CommandError::from_sync)
 }
 
+/// An entry of the list, with its anime or manga.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListItem {
     pub entry: ListEntry,
     pub anime: Option<Anime>,
+    pub manga: Option<Manga>,
     /// Custom title from per-anime settings.
     pub display_title: Option<String>,
     /// Has changes not yet sent to the service.
     pub queued: bool,
 }
 
-/// List entries with their anime, excluding entries waiting to be deleted.
+impl ListItem {
+    pub fn titles(&self) -> Option<&Titles> {
+        match (&self.anime, &self.manga) {
+            (Some(anime), _) => Some(&anime.titles),
+            (_, Some(manga)) => Some(&manga.titles),
+            _ => None,
+        }
+    }
+
+    pub fn image_url(&self) -> &str {
+        match (&self.anime, &self.manga) {
+            (Some(anime), _) => &anime.image_url,
+            (_, Some(manga)) => &manga.image_url,
+            _ => "",
+        }
+    }
+
+    pub fn is_adult(&self) -> bool {
+        match (&self.anime, &self.manga) {
+            (Some(anime), _) => is_adult(anime.age_rating, &anime.genres),
+            (_, Some(manga)) => is_adult(manga.age_rating, &manga.genres),
+            _ => false,
+        }
+    }
+}
+
+/// Adult content.
+pub fn is_adult(rating: AgeRating, genres: &[String]) -> bool {
+    rating == AgeRating::R18
+        || (rating == AgeRating::Unknown && genres.iter().any(|g| g == "Hentai"))
+}
+
+/// The anime and manga in the list, without entries waiting to be deleted.
 pub fn list_get(state: &AppState) -> CommandResult<Vec<ListItem>> {
+    use std::collections::{HashMap, HashSet};
     let db = state.db.lock()?;
-    let mut anime: std::collections::HashMap<i32, Anime> =
-        anime::all(&db)?.into_iter().map(|a| (a.id, a)).collect();
+    let mut anime: HashMap<i32, Anime> = anime::all(&db)?.into_iter().map(|a| (a.id, a)).collect();
+    let mut manga: HashMap<i32, Manga> = manga::all(&db)?.into_iter().map(|m| (m.id, m)).collect();
     let mut titles = crate::library::display_titles(&db)?;
-    let queued: std::collections::HashSet<i32> =
-        queue::all(&db)?.iter().map(|q| q.anime_id).collect();
-    Ok(list::all(&db)?
-        .into_iter()
-        .filter(|e| !e.pending_delete)
-        .map(|entry| ListItem {
-            anime: anime.remove(&entry.anime_id),
-            display_title: titles.remove(&entry.anime_id),
-            queued: queued.contains(&entry.anime_id),
-            entry,
-        })
-        .collect())
+    let queued: HashSet<MediaId> = queue::all(&db)?.iter().map(|q| q.media).collect();
+    let mut items = Vec::new();
+    for kind in MediaKind::ALL {
+        for entry in list::all(&db, kind)? {
+            if entry.pending_delete {
+                continue;
+            }
+            let id = entry.media.id;
+            let is_anime = kind == MediaKind::Anime;
+            items.push(ListItem {
+                anime: is_anime.then(|| anime.remove(&id)).flatten(),
+                manga: (!is_anime).then(|| manga.remove(&id)).flatten(),
+                display_title: is_anime.then(|| titles.remove(&id)).flatten(),
+                queued: queued.contains(&entry.media),
+                entry,
+            });
+        }
+    }
+    Ok(items)
 }
 
 /// Saves an edited entry and queues it. Returns whether anything changed.
@@ -353,14 +396,14 @@ pub fn list_save_entry(state: &AppState, entry: ListEntry) -> CommandResult<bool
     Ok(state.sync.save_entry(entry)?)
 }
 
-pub fn list_remove_entry(state: &AppState, anime_id: i32) -> CommandResult<bool> {
-    Ok(state.sync.remove_entry(anime_id)?)
+pub fn list_remove_entry(state: &AppState, media: MediaId) -> CommandResult<bool> {
+    Ok(state.sync.remove_entry(media)?)
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MirrorFailure {
-    pub anime_id: i32,
+    pub media: MediaId,
     pub title: String,
     pub error: String,
 }
@@ -387,15 +430,20 @@ pub fn mirror_status(state: &AppState) -> CommandResult<MirrorStatus> {
         .iter()
         .filter_map(|item| {
             let error = item.last_error.clone()?;
-            let title = titles.remove(&item.anime_id).unwrap_or_else(|| {
-                anime::get(&db, item.anime_id)
-                    .ok()
-                    .flatten()
-                    .map_or_else(|| format!("#{}", item.anime_id), |a| state.title(&a))
-            });
+            let id = item.media.id;
+            let title = match item.media.kind {
+                MediaKind::Anime => titles.remove(&id).or_else(|| {
+                    let anime = anime::get(&db, id).ok().flatten()?;
+                    Some(state.title(&anime.titles))
+                }),
+                MediaKind::Manga => {
+                    let manga = manga::get(&db, id).ok().flatten();
+                    manga.map(|m| state.title(&m.titles))
+                }
+            };
             Some(MirrorFailure {
-                anime_id: item.anime_id,
-                title,
+                media: item.media,
+                title: title.unwrap_or_else(|| format!("#{id}")),
                 error,
             })
         })
@@ -442,6 +490,25 @@ pub async fn anime_search(state: &AppState, params: SearchParams) -> CommandResu
     crate::host::spawn_blocking(move || -> CommandResult<Vec<Anime>> {
         let db = db.lock()?;
         anime::upsert_many(&db, &results)?;
+        Ok(results)
+    })
+    .await?
+}
+
+/// Searches manga on the current service and stores the results.
+pub async fn manga_search(state: &AppState, query: String) -> CommandResult<Vec<Manga>> {
+    let (client, _) = state
+        .sync
+        .session()
+        .ok_or(patchouli_sync::Error::NotLoggedIn)?;
+    let results = client
+        .search_manga(&query)
+        .await
+        .map_err(CommandError::from_sync)?;
+    let db = Arc::clone(&state.db);
+    crate::host::spawn_blocking(move || -> CommandResult<Vec<Manga>> {
+        let db = db.lock()?;
+        manga::upsert_many(&db, &results)?;
         Ok(results)
     })
     .await?

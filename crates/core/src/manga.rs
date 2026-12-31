@@ -1,8 +1,7 @@
-use bitflags::bitflags;
 use serde::{Deserialize, Serialize};
 
-use crate::anime::{AgeRating, TitleLanguage, Titles, UNKNOWN_ID};
-use crate::{FuzzyDate, ListStatus};
+use crate::FuzzyDate;
+use crate::anime::{AgeRating, Titles, UNKNOWN_ID};
 
 pub const UNKNOWN_CHAPTER_COUNT: i32 = -1;
 pub const UNKNOWN_VOLUME_COUNT: i32 = -1;
@@ -101,76 +100,6 @@ impl Default for Manga {
     }
 }
 
-impl Manga {
-    pub fn preferred_title(&self, language: TitleLanguage) -> &str {
-        self.titles.preferred(language)
-    }
-}
-
-bitflags! {
-    /// Fields of a manga list entry that changed locally and must be sent to the service.
-    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-    pub struct MangaFields: u32 {
-        const CHAPTER        = 1 << 0;
-        const VOLUME         = 1 << 1;
-        const SCORE          = 1 << 2;
-        const STATUS         = 1 << 3;
-        const REREADING      = 1 << 4;
-        const REREAD_TIMES   = 1 << 5;
-        const DATE_STARTED   = 1 << 6;
-        const DATE_COMPLETED = 1 << 7;
-        const NOTES          = 1 << 8;
-        const PRIVATE        = 1 << 9;
-    }
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MangaListEntry {
-    pub id: i64,
-    pub manga_id: i32,
-    pub read_chapters: i32,
-    pub read_volumes: i32,
-    pub status: ListStatus,
-    /// 0–100
-    pub score: i32,
-    pub rereading: bool,
-    pub reread_times: i32,
-    pub date_started: FuzzyDate,
-    pub date_completed: FuzzyDate,
-    pub notes: String,
-    pub is_private: bool,
-    pub last_updated: i64,
-    pub pending_delete: bool,
-}
-
-/// A read manga chapter (`manga_history` table).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MangaHistoryItem {
-    /// Row id, assigned by the database.
-    pub id: i64,
-    pub manga_id: i32,
-    pub chapter: i32,
-    pub volume: i32,
-    /// Seconds since the Unix epoch.
-    pub time: i64,
-}
-
-/// A manga list entry change waiting to be sent to the sync service (`manga_queue` table).
-///
-/// There is at most one item per manga. Further changes are merged into `dirty`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MangaQueueItem {
-    pub manga_id: i32,
-    pub dirty: MangaFields,
-    /// Seconds since the Unix epoch.
-    pub time: i64,
-    pub retry_count: i32,
-    pub last_error: Option<String>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,42 +143,5 @@ mod tests {
         assert_eq!(m.volumes, UNKNOWN_VOLUME_COUNT);
         assert_eq!(m.status, MangaStatus::Unknown);
         assert_eq!(m.r#type, MangaType::Unknown);
-    }
-
-    #[test]
-    fn manga_fields_bits_are_distinct() {
-        let all = [
-            MangaFields::CHAPTER,
-            MangaFields::VOLUME,
-            MangaFields::SCORE,
-            MangaFields::STATUS,
-            MangaFields::REREADING,
-            MangaFields::REREAD_TIMES,
-            MangaFields::DATE_STARTED,
-            MangaFields::DATE_COMPLETED,
-            MangaFields::NOTES,
-            MangaFields::PRIVATE,
-        ];
-        let mut combined = MangaFields::empty();
-        for flag in all {
-            assert!(!combined.intersects(flag));
-            combined |= flag;
-        }
-        assert_eq!(combined, MangaFields::all());
-    }
-
-    #[test]
-    fn preferred_title_falls_back() {
-        let m = Manga {
-            titles: Titles {
-                romaji: "Berserk".into(),
-                english: String::new(),
-                japanese: "ベルセルク".into(),
-                synonyms: vec![],
-            },
-            ..Manga::default()
-        };
-        assert_eq!(m.preferred_title(TitleLanguage::English), "Berserk");
-        assert_eq!(m.preferred_title(TitleLanguage::Native), "ベルセルク");
     }
 }

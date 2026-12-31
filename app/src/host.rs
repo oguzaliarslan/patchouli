@@ -29,8 +29,6 @@ pub enum Event {
     LibraryAvailable,
     /// Sequels or recommendations changed.
     DiscoverChanged,
-    /// The user's tracked manga list changed.
-    MangaListChanged,
     /// Local or remote manga library sources, series, or chapters changed.
     MangaLibraryChanged,
     /// The torrent feed changed.

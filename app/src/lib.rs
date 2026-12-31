@@ -73,9 +73,9 @@ impl AppState {
     }
 
     /// The title in the language chosen in the settings.
-    fn title(&self, anime: &patchouli_core::Anime) -> String {
+    fn title(&self, titles: &patchouli_core::anime::Titles) -> String {
         let language = self.settings.get().app_title_language;
-        anime.titles.preferred(language).to_owned()
+        titles.preferred(language).to_owned()
     }
 }
 
@@ -102,7 +102,8 @@ pub fn app_info(state: &AppState) -> CommandResult<AppInfo> {
         portable: state.portable,
         schema_version: migrations::version(&db)?,
         anime_count: anime::count(&db)?,
-        list_count: list::all(&db)?.len(),
+        list_count: list::all(&db, patchouli_core::MediaKind::Anime)?.len()
+            + list::all(&db, patchouli_core::MediaKind::Manga)?.len(),
         history_count: history::all(&db)?.len(),
         queue_count: queue::all(&db)?.len(),
     })
@@ -191,9 +192,6 @@ fn init_state(
                 // New anime in the list can match more files.
                 available::schedule(&handle);
             }
-        }
-        if event == patchouli_sync::SyncEvent::MangaListChanged {
-            handle.emit(Event::MangaListChanged);
         }
         if let patchouli_sync::SyncEvent::Error { message, .. } = &event {
             log::warn!("Sync: {message}");

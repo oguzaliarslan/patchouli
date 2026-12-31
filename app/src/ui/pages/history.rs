@@ -1,17 +1,17 @@
-//! History: episodes marked as watched, by day.
+//! History: episodes watched and chapters read, by day.
 
 use chrono::{Duration, Local, TimeZone};
 use iced::widget::{button, column, container, mouse_area, row, text};
 use iced::{Alignment, Element, Length, Task};
-use patchouli_core::HistoryItem;
+use patchouli_core::{HistoryItem, MediaId, MediaKind};
 
-use super::{Changed, Target, anime_menu};
+use super::{Changed, Target, media_menu, open_media};
 use crate::error::CommandError;
 use crate::host::AppHandle;
 use crate::library::HistoryView;
 use crate::ui::format;
 use crate::ui::icons::{self, Icon};
-use crate::ui::{Data, DialogTab, Message, blocking, confirm, notify, theme, widgets};
+use crate::ui::{Data, Message, blocking, confirm, notify, theme, widgets};
 
 #[derive(Debug, Clone)]
 pub enum Msg {
@@ -21,7 +21,7 @@ pub enum Msg {
     Clear,
     Cleared,
     Done(Result<(), CommandError>),
-    Menu(i32),
+    Menu(MediaId),
 }
 
 fn wrap(msg: Msg) -> Message {
@@ -113,7 +113,7 @@ impl State {
                 }
                 confirm(
                     "Clear history",
-                    "Clear your whole watch history? Your list is not affected.",
+                    "Clear your whole history? Your list is not affected.",
                     "Clear",
                     || wrap(Msg::Cleared),
                 )
@@ -133,24 +133,12 @@ impl State {
                     Err(e) => Task::batch([notify(e.message), reload]),
                 }
             }
-            Msg::Menu(anime_id) => {
-                let Some(history) = &self.history else {
+            Msg::Menu(media) => {
+                let Some(title) = self.history.as_ref().and_then(|h| h.titles.get(&media)) else {
                     return Task::none();
                 };
-                let anime = history.anime.get(&anime_id);
-                let title = format::preferred_title(
-                    anime,
-                    &data.settings,
-                    history.display_titles.get(&anime_id).map(String::as_str),
-                    anime_id,
-                );
-                let target = Target {
-                    anime_id,
-                    anime: anime.cloned(),
-                    entry: data.item(anime_id).map(|i| i.entry.clone()),
-                    title,
-                };
-                Task::done(anime_menu(&target, data))
+                let target = Target::from_id(media, title.clone(), data);
+                Task::done(media_menu(&target, data))
             }
         }
     }
@@ -185,9 +173,9 @@ impl State {
             return widgets::page(page);
         };
         if history.items.is_empty() {
-            return widgets::page(
-                page.push(widgets::empty("Episodes you mark as watched appear here.")),
-            );
+            return widgets::page(page.push(widgets::empty(
+                "Episodes you watch and chapters you read appear here.",
+            )));
         }
         let mut groups: Vec<(String, Vec<&HistoryItem>)> = Vec::new();
         for item in &history.items {
@@ -213,30 +201,28 @@ impl State {
         history: &'a HistoryView,
         data: &'a Data,
     ) -> Element<'a, Message> {
-        let anime = history.anime.get(&item.anime_id);
-        let title = format::preferred_title(
-            anime,
-            &data.settings,
-            history
-                .display_titles
-                .get(&item.anime_id)
-                .map(String::as_str),
-            item.anime_id,
-        );
+        let media = item.media;
+        let title = history.titles.get(&media).cloned().unwrap_or_default();
+        let what = match media.kind {
+            MediaKind::Anime => format!("Episode {}", item.progress),
+            MediaKind::Manga if item.progress == 0 => format!("Volume {}", item.volumes),
+            MediaKind::Manga => format!("Chapter {}", item.progress),
+        };
+        let open = open_media(media, data);
         let line = row![
             container(widgets::small(format::format_clock(item.time))).width(80),
             button(text(title.clone()))
                 .padding(0)
                 .style(theme::link)
-                .on_press(Message::OpenAnime(item.anime_id, DialogTab::Details)),
-            widgets::muted(format!("Episode {}", item.episode)),
+                .on_press(open.clone()),
+            widgets::muted(what.clone()),
             widgets::spacer(),
             widgets::tip_over(
                 button(icons::icon(Icon::Close, 14.0))
                     .padding(4)
                     .style(theme::ghost)
                     .on_press_maybe((!self.busy).then_some(wrap(Msg::Remove(item.id)))),
-                &format!("Remove episode {} of {title} from history", item.episode),
+                &format!("Remove {title}, {}, from history", what.to_lowercase()),
             ),
         ]
         .spacing(12)
@@ -245,8 +231,8 @@ impl State {
             container(line).padding([4, 4]).width(Length::Fill),
             widgets::divider()
         ])
-        .on_double_click(Message::OpenAnime(item.anime_id, DialogTab::Details))
-        .on_right_press(wrap(Msg::Menu(item.anime_id)))
+        .on_double_click(open.clone())
+        .on_right_press(wrap(Msg::Menu(media)))
         .into()
     }
 }

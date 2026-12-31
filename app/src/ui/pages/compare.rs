@@ -473,13 +473,13 @@ fn entry_text<'a>(
     let mut parts = vec![
         mark(
             "status",
-            if entry.rewatching {
+            if entry.repeating {
                 "Rewatching".into()
             } else {
                 format::status_label(entry.status).into()
             },
         ),
-        mark("progress", format!("ep {}", entry.watched_episodes)),
+        mark("progress", format!("ep {}", entry.progress)),
         mark(
             "score",
             if entry.score > 0 {
@@ -490,10 +490,7 @@ fn entry_text<'a>(
         ),
     ];
     if fields.contains(&"rewatches") {
-        parts.push(mark(
-            "rewatches",
-            format!("rewatched {}×", entry.rewatched_times),
-        ));
+        parts.push(mark("rewatches", format!("rewatched {}×", entry.repeats)));
     }
     if fields.contains(&"started") {
         parts.push(mark(

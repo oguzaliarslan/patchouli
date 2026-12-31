@@ -63,8 +63,8 @@ pub fn decide_update(
     };
     let in_list = is_in_list(entry);
     let entry = entry.filter(|_| in_list);
-    let completed = entry.is_some_and(|e| e.status == ListStatus::Completed && !e.rewatching);
-    let watched = entry.map_or(0, |e| e.watched_episodes);
+    let completed = entry.is_some_and(|e| e.status == ListStatus::Completed && !e.repeating);
+    let watched = entry.map_or(0, |e| e.progress);
     if completed || number < watched || (number == watched && anime.episode_count != 1) {
         return decision(Action::Deny, Reason::AlreadyWatched);
     }
@@ -78,6 +78,7 @@ pub fn decide_update(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use patchouli_core::MediaId;
 
     fn anime(episodes: i32) -> Anime {
         Anime {
@@ -89,8 +90,8 @@ mod tests {
 
     fn entry(watched: i32, status: ListStatus) -> ListEntry {
         ListEntry {
-            anime_id: 1,
-            watched_episodes: watched,
+            media: MediaId::anime(1),
+            progress: watched,
             status,
             ..ListEntry::default()
         }
@@ -136,7 +137,7 @@ mod tests {
         );
         // Rewatching a completed anime is fine.
         let rewatch = ListEntry {
-            rewatching: true,
+            repeating: true,
             ..entry(4, ListStatus::Completed)
         };
         assert_eq!(

@@ -1,7 +1,7 @@
 use patchouli_core::anime::{AgeRating, Status, Titles, Type};
 use patchouli_core::manga::{UNKNOWN_CHAPTER_COUNT, UNKNOWN_VOLUME_COUNT};
 use patchouli_core::{
-    Anime, FuzzyDate, ListEntry, ListStatus, Manga, MangaListEntry, MangaStatus, MangaType,
+    Anime, FuzzyDate, ListEntry, ListStatus, Manga, MangaStatus, MangaType, MediaId, MediaKind,
 };
 use serde_json::Value;
 
@@ -170,23 +170,23 @@ pub fn parse_media(json: &Value) -> Option<Anime> {
 
 /// Parses a `MediaList` object (`MediaListFragment` with `media { id }`).
 /// `None` if it has no media ID.
-pub fn parse_list_entry(json: &Value) -> Option<ListEntry> {
-    let anime_id = int32(&json["media"]["id"]);
-    if anime_id == 0 {
+pub fn parse_list_entry(kind: MediaKind, json: &Value) -> Option<ListEntry> {
+    let media_id = int32(&json["media"]["id"]);
+    if media_id == 0 {
         return None;
     }
     let status = json["status"].as_str().unwrap_or_default();
     Some(ListEntry {
         id: int(&json["id"]),
-        anime_id,
-        watched_episodes: int32(&json["progress"]),
+        media: MediaId { kind, id: media_id },
+        progress: int32(&json["progress"]),
+        volumes: int32(&json["progressVolumes"]),
         // Requested with `score(format: POINT_100)`.
         score: json["score"].as_f64().unwrap_or_default() as i32,
         status: list_status(status),
         is_private: json["private"].as_bool().unwrap_or_default(),
-        rewatched_times: int32(&json["repeat"]),
-        rewatching: status == "REPEATING",
-        rewatching_ep: 0,
+        repeats: int32(&json["repeat"]),
+        repeating: status == "REPEATING",
         date_started: fuzzy_date(&json["startedAt"]),
         date_completed: fuzzy_date(&json["completedAt"]),
         last_updated: int(&json["updatedAt"]),
@@ -267,32 +267,6 @@ pub fn parse_manga(json: &Value) -> Option<Manga> {
     Some(manga)
 }
 
-/// Parses a manga `MediaList` object (`MangaListFragment` with `media { id }`).
-/// `None` if it has no media ID.
-pub fn parse_manga_list_entry(json: &Value) -> Option<MangaListEntry> {
-    let manga_id = int32(&json["media"]["id"]);
-    if manga_id == 0 {
-        return None;
-    }
-    let status = json["status"].as_str().unwrap_or_default();
-    Some(MangaListEntry {
-        id: int(&json["id"]),
-        manga_id,
-        read_chapters: int32(&json["progress"]),
-        read_volumes: int32(&json["progressVolumes"]),
-        status: list_status(status),
-        score: json["score"].as_f64().unwrap_or_default() as i32,
-        rereading: status == "REPEATING",
-        reread_times: int32(&json["repeat"]),
-        date_started: fuzzy_date(&json["startedAt"]),
-        date_completed: fuzzy_date(&json["completedAt"]),
-        notes: string(&json["notes"]),
-        is_private: json["private"].as_bool().unwrap_or_default(),
-        last_updated: int(&json["updatedAt"]),
-        pending_delete: false,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -370,16 +344,16 @@ mod tests {
             "updatedAt": 1731700000,
             "media": { "id": 21 }
         });
-        let entry = parse_list_entry(&json).unwrap();
+        let entry = parse_list_entry(MediaKind::Anime, &json).unwrap();
         assert_eq!(entry.id, 5001);
-        assert_eq!(entry.anime_id, 21);
+        assert_eq!(entry.media.id, 21);
         assert_eq!(entry.status, ListStatus::Watching);
-        assert!(entry.rewatching);
+        assert!(entry.repeating);
         assert_eq!(entry.score, 85);
         assert!(entry.is_private);
         assert_eq!(entry.notes, "");
         assert_eq!(entry.date_started, FuzzyDate::new(2024, 1, 0));
-        assert!(parse_list_entry(&json!({ "media": {} })).is_none());
+        assert!(parse_list_entry(MediaKind::Anime, &json!({ "media": {} })).is_none());
     }
 
     #[test]
@@ -448,14 +422,14 @@ mod tests {
             "updatedAt": 1731700000,
             "media": { "id": 30002 }
         });
-        let entry = parse_manga_list_entry(&entry_json).unwrap();
+        let entry = parse_list_entry(MediaKind::Manga, &entry_json).unwrap();
         assert_eq!(entry.id, 9001);
-        assert_eq!(entry.manga_id, 30002);
-        assert_eq!(entry.read_chapters, 120);
-        assert_eq!(entry.read_volumes, 14);
+        assert_eq!(entry.media.id, 30002);
+        assert_eq!(entry.progress, 120);
+        assert_eq!(entry.volumes, 14);
         assert_eq!(entry.score, 95);
-        assert!(entry.rereading);
-        assert_eq!(entry.reread_times, 2);
+        assert!(entry.repeating);
+        assert_eq!(entry.repeats, 2);
         assert!(entry.is_private);
         assert_eq!(entry.notes, "masterpiece");
     }

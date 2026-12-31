@@ -134,7 +134,7 @@ fn commands(data: &Data) -> Vec<Command> {
                 status => super::format::status_label(status).to_owned(),
             },
             keywords,
-            action: Message::OpenAnime(item.entry.anime_id, super::DialogTab::Details),
+            action: Message::OpenAnime(item.entry.media.id, super::DialogTab::Details),
             anime: true,
         });
     }

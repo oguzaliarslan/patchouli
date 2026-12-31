@@ -197,7 +197,7 @@ fn title_of(item: &FeedItem, data: &Data) -> String {
     };
     let list_item = data.item(id);
     let title = format::preferred_title(
-        list_item.and_then(|i| i.anime.as_ref()),
+        list_item.and_then(|i| i.titles()),
         &data.settings,
         list_item.and_then(|i| i.display_title.as_deref()),
         id,

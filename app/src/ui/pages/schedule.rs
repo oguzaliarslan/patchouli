@@ -5,7 +5,7 @@ use iced::widget::{Space, button, column, container, mouse_area, row, text};
 use iced::{Alignment, Element, Length, Task};
 use serde::{Deserialize, Serialize};
 
-use super::{Changed, Target, anime_menu};
+use super::{Changed, Target, media_menu};
 use crate::host::AppHandle;
 use crate::sync::ListItem;
 use crate::ui::format::{self, NextAiring};
@@ -83,7 +83,7 @@ fn rows(data: &Data) -> Vec<Row<'_>> {
             }
             Scope::List => format::follows_airing(&i.entry),
         })
-        .filter(|i| !(hide && format::is_nsfw(i.anime.as_ref())))
+        .filter(|i| !(hide && i.is_adult()))
         .filter_map(|item| format::next_airing(item.anime.as_ref()).map(|next| Row { item, next }))
         .collect();
     rows.sort_by_key(|r| r.next.time);
@@ -109,7 +109,7 @@ fn slots_between<'a>(rows: &[Row<'a>], start: i64, end: i64) -> Vec<Slot<'a>> {
                 time: row.next.time + k * WEEK_SECONDS,
                 estimate: k != 0,
                 behind: if k == 0 {
-                    (row.next.episode - 1 - row.item.entry.watched_episodes).max(0)
+                    (row.next.episode - 1 - row.item.entry.progress).max(0)
                 } else {
                     0
                 },
@@ -175,7 +175,7 @@ impl State {
                 Task::none()
             }
             Msg::Menu(anime_id) => match data.item(anime_id) {
-                Some(item) => Task::done(anime_menu(&Target::from_item(item, data), data)),
+                Some(item) => Task::done(media_menu(&Target::from_item(item, data), data)),
                 None => Task::none(),
             },
         }
@@ -422,7 +422,7 @@ fn week_slot<'a>(slot: &Slot<'a>, data: &'a Data) -> Element<'a, Message> {
             button(text(title.clone()).size(12).font(widgets::BOLD))
                 .padding(0)
                 .style(theme::link)
-                .on_press(Message::OpenAnime(item.entry.anime_id, DialogTab::Details)),
+                .on_press(Message::OpenAnime(item.entry.media.id, DialogTab::Details)),
         ]
         .spacing(8),
         widgets::small(detail),
@@ -446,7 +446,7 @@ fn week_slot<'a>(slot: &Slot<'a>, data: &'a Data) -> Element<'a, Message> {
         }),
         &slot_tip(slot, &title),
     );
-    with_menu(tipped, item.entry.anime_id)
+    with_menu(tipped, item.entry.media.id)
 }
 
 fn month_view<'a>(
@@ -509,12 +509,12 @@ fn month_view<'a>(
                 .width(Length::Fill)
                 .style(theme::plain)
                 .on_press(Message::OpenAnime(
-                    slot.item.entry.anime_id,
+                    slot.item.entry.media.id,
                     DialogTab::Details,
                 ));
                 list = list.push(with_menu(
                     widgets::tip_over(chip, &slot_tip(slot, &title)),
-                    slot.item.entry.anime_id,
+                    slot.item.entry.media.id,
                 ));
             }
             container(list)
@@ -570,7 +570,7 @@ fn list_view<'a>(rows: &[Row<'a>], data: &'a Data) -> Element<'a, Message> {
             let item = r.item;
             let title = data.title(item);
             let total = item.anime.as_ref().map_or(0, |a| a.episode_count);
-            let behind = r.next.episode - 1 - item.entry.watched_episodes;
+            let behind = r.next.episode - 1 - item.entry.progress;
             let url = item
                 .anime
                 .as_ref()
@@ -593,7 +593,7 @@ fn list_view<'a>(rows: &[Row<'a>], data: &'a Data) -> Element<'a, Message> {
                     button(text(title.clone()).font(widgets::BOLD))
                         .padding(0)
                         .style(theme::link)
-                        .on_press(Message::OpenAnime(item.entry.anime_id, DialogTab::Details)),
+                        .on_press(Message::OpenAnime(item.entry.media.id, DialogTab::Details)),
                     widgets::small(detail),
                 ]
                 .spacing(4)
@@ -604,7 +604,7 @@ fn list_view<'a>(rows: &[Row<'a>], data: &'a Data) -> Element<'a, Message> {
             .align_y(Alignment::Center);
             list = list.push(with_menu(
                 container(line).padding([8, 4]),
-                item.entry.anime_id,
+                item.entry.media.id,
             ));
         }
         page = page.push(column![widgets::h2(label), list].spacing(8));

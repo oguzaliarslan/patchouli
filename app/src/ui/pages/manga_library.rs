@@ -383,7 +383,7 @@ impl State {
                 view.link_searching = true;
                 future(
                     app,
-                    move |app| async move { crate::manga::manga_search(app.state(), query).await },
+                    move |app| async move { crate::sync::manga_search(app.state(), query).await },
                     move |r| wrap(Msg::LinkResults(seq, r)),
                 )
             }
@@ -751,7 +751,7 @@ impl State {
                 let lang = data.settings.app_title_language;
                 let mut list = column![].spacing(4);
                 for manga in results.iter().take(8) {
-                    let title = manga.preferred_title(lang).to_owned();
+                    let title = manga.titles.preferred(lang).to_owned();
                     let mut detail = Vec::new();
                     if manga.chapters > 0 {
                         detail.push(format::plural(

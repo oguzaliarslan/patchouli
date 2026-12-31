@@ -21,10 +21,7 @@ pub mod oauth;
 mod search;
 
 pub use accounts::{Account, AccountsFile};
-pub use client::{
-    Client, Related, RemoteList, RemoteMangaList, SavedEntry, SavedMangaEntry, anime_page_url,
-    manga_page_url,
-};
+pub use client::{Client, Related, RemoteList, SavedEntry, anime_page_url, manga_page_url};
 pub use credentials::{CredentialStore, Credentials, MemoryCredentialStore};
 pub use engine::{SyncEvent, Synchronizer};
 pub use error::{Error, Result};
@@ -37,8 +34,6 @@ pub mod gql {
     pub const MANGA: &str = include_str!("../gql/anilist/Manga.gql");
     pub const MANGA_FRAGMENT: &str = include_str!("../gql/anilist/MangaFragment.gql");
     pub const MANGA_LIST_COLLECTION: &str = include_str!("../gql/anilist/MangaListCollection.gql");
-    pub const MANGA_LIST_FRAGMENT: &str = include_str!("../gql/anilist/MangaListFragment.gql");
-    pub const MANGA_LIST_ID: &str = include_str!("../gql/anilist/MangaListId.gql");
     pub const MANGA_SEARCH: &str = include_str!("../gql/anilist/MangaSearch.gql");
     pub const MEDIA: &str = include_str!("../gql/anilist/Media.gql");
     pub const MEDIA_FRAGMENT: &str = include_str!("../gql/anilist/MediaFragment.gql");

@@ -1,4 +1,4 @@
-//! The anime list: status tabs, a sortable table or cards, multi-select and
+//! The list, anime or manga: status tabs, a sortable table or cards, multi-select and
 //! a quick inspector.
 
 use std::cell::RefCell;
@@ -9,21 +9,20 @@ use iced::widget::{
     Space, button, column, container, mouse_area, row, scrollable, text, text_editor,
 };
 use iced::{Alignment, Element, Length, Task, keyboard};
-use patchouli_core::anime::Type as AnimeType;
 use patchouli_core::date::FuzzyDate;
 use patchouli_core::list::{ListEntry, ListStatus};
+use patchouli_core::{MediaId, MediaKind};
 use serde::{Deserialize, Serialize};
 
-use super::{Changed, Target, anime_menu, batch_menu, list_action};
+use super::{Changed, Target, batch_menu, list_action, media_menu, open_media};
 use crate::export::ExportFormat;
 use crate::host::AppHandle;
 use crate::sync::ListItem;
 use crate::ui::dialog::StatusChoice;
-use crate::ui::format::{self, LIST_STATUSES, list_status};
+use crate::ui::format::{self, LIST_STATUSES, Totals, Unit, list_status};
 use crate::ui::icons::Icon;
 use crate::ui::{
-    Data, DialogTab, MenuEntry, Message, blocking, confirm, notify, pref, save_pref, set, theme,
-    widgets,
+    Data, MenuEntry, Message, blocking, confirm, notify, pref, save_pref, set, theme, widgets,
 };
 
 const ROW_HEIGHT: f32 = 48.0;
@@ -72,8 +71,11 @@ const DROP_ORDER: [Column; 6] = [
 ];
 
 /// The columns that fit in `width` with a readable title.
-fn columns_for(width: f32) -> Vec<(Column, &'static str, f32)> {
+fn columns_for(kind: MediaKind, width: f32) -> Vec<(Column, &'static str, f32)> {
     let mut columns = COLUMNS.to_vec();
+    if kind == MediaKind::Manga {
+        columns.retain(|c| c.0 != Column::Season);
+    }
     for dropped in DROP_ORDER {
         let fixed: f32 = columns.iter().map(|c| c.2).sum();
         if width - fixed >= TITLE_MIN_WIDTH {
@@ -128,13 +130,13 @@ pub enum Tab {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TypeChoice(Option<AnimeType>);
+pub struct TypeChoice(Option<&'static str>);
 
 impl std::fmt::Display for TypeChoice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.0 {
             None => f.write_str("All types"),
-            Some(t) => f.write_str(format::type_label(t)),
+            Some(t) => f.write_str(t),
         }
     }
 }
@@ -154,6 +156,7 @@ impl std::fmt::Display for SortChoice {
 
 #[derive(Debug, Clone)]
 pub enum Msg {
+    Kind(MediaKind),
     Tab(Tab),
     View(View),
     Inspector,
@@ -173,11 +176,11 @@ pub enum Msg {
     Export,
     ExportTo(ExportFormat),
     Exported(Result<usize, crate::error::CommandError>),
-    ConfirmRemove(Vec<i32>),
+    ConfirmRemove(Vec<MediaId>),
     // Inspector
     DraftStatus(StatusChoice),
-    DraftStep(i32),
-    DraftEpisodes(String),
+    DraftStep(Unit, i32),
+    DraftNumber(Unit, String),
     DraftScore(format::ScoreOption),
     DraftNotes(text_editor::Action),
     SaveDraft,
@@ -188,12 +191,13 @@ fn wrap(msg: Msg) -> Message {
 }
 
 struct CacheKey {
+    media: MediaKind,
     list_gen: u64,
     list_ptr: usize,
     list_len: usize,
     tab: Tab,
     filter: String,
-    kind: Option<AnimeType>,
+    format: Option<&'static str>,
     primary: Sort,
     secondary: Option<Sort>,
     hide_nsfw: bool,
@@ -212,7 +216,7 @@ struct RowCache {
 
 pub struct State {
     filter: String,
-    kind: Option<AnimeType>,
+    format: Option<&'static str>,
     selection: HashSet<i32>,
     /// Where a Shift range starts.
     anchor: Option<i32>,
@@ -224,7 +228,8 @@ pub struct State {
     draft: Option<ListEntry>,
     draft_base: Option<ListEntry>,
     notes: text_editor::Content,
-    episodes: String,
+    /// The episode or chapter, and the volume, being typed.
+    numbers: [String; 2],
     /// Bumped whenever `data.list` reloads or the page opens.
     list_gen: u64,
     /// Cached filtered & sorted indices into `data.list`, plus tab counts.
@@ -235,7 +240,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             filter: String::new(),
-            kind: None,
+            format: None,
             selection: HashSet::new(),
             anchor: None,
             focus: None,
@@ -244,11 +249,16 @@ impl Default for State {
             draft: None,
             draft_base: None,
             notes: text_editor::Content::new(),
-            episodes: String::new(),
+            numbers: Default::default(),
             list_gen: 0,
             cache: RefCell::new(RowCache::default()),
         }
     }
+}
+
+/// Whether the anime or the manga is shown.
+fn kind(data: &Data) -> MediaKind {
+    pref(data, "ui.list.kind").unwrap_or_default()
 }
 
 fn tab(data: &Data) -> Tab {
@@ -311,6 +321,8 @@ fn available_hash(available: &HashMap<i32, Vec<i32>>) -> u64 {
 
 impl State {
     fn ensure_cache(&self, data: &Data) {
+        let media = kind(data);
+        let items = data.items(media);
         let tab = tab(data);
         let primary = sort(data);
         let second = secondary(data);
@@ -323,8 +335,8 @@ impl State {
         } else {
             0
         };
-        let list_ptr = data.list.as_ptr() as usize;
-        let list_len = data.list.len();
+        let list_ptr = items.as_ptr() as usize;
+        let list_len = items.len();
 
         {
             let cache = self.cache.borrow();
@@ -334,7 +346,8 @@ impl State {
                 && k.list_len == list_len
                 && k.tab == tab
                 && k.filter == self.filter
-                && k.kind == self.kind
+                && k.media == media
+                && k.format == self.format
                 && k.primary == primary
                 && k.secondary == second
                 && k.hide_nsfw == hide_nsfw
@@ -350,8 +363,8 @@ impl State {
         let mut status_counts = [0usize; 5];
         let needle = self.filter.trim().to_lowercase();
         let mut rows: Vec<(usize, &ListItem, String)> = Vec::new();
-        for (idx, item) in data.list.iter().enumerate() {
-            if hide_nsfw && format::is_nsfw(item.anime.as_ref()) {
+        for (idx, item) in items.iter().enumerate() {
+            if hide_nsfw && item.is_adult() {
                 continue;
             }
             visible_count += 1;
@@ -366,7 +379,7 @@ impl State {
             if !tab_ok {
                 continue;
             }
-            if self.kind.is_some() && item.anime.as_ref().map(|a| a.r#type) != self.kind {
+            if self.format.is_some_and(|f| f != format::item_type(item)) {
                 continue;
             }
             if !needle.is_empty() {
@@ -374,14 +387,11 @@ impl State {
                     .display_title
                     .as_deref()
                     .is_some_and(|t| t.to_lowercase().contains(&needle));
-                if !matched && let Some(a) = &item.anime {
-                    matched = a.titles.romaji.to_lowercase().contains(&needle)
-                        || a.titles.english.to_lowercase().contains(&needle)
-                        || a.titles.japanese.to_lowercase().contains(&needle)
-                        || a.titles
-                            .synonyms
-                            .iter()
-                            .any(|s| s.to_lowercase().contains(&needle));
+                if !matched && let Some(t) = item.titles() {
+                    matched = [&t.romaji, &t.english, &t.japanese]
+                        .into_iter()
+                        .chain(&t.synonyms)
+                        .any(|t| t.to_lowercase().contains(&needle));
                 }
                 if !matched {
                     continue;
@@ -412,14 +422,9 @@ impl State {
                 Column::Progress => format::progress_ratio(x)
                     .partial_cmp(&format::progress_ratio(y))
                     .unwrap_or(Ordering::Equal)
-                    .then(x.entry.watched_episodes.cmp(&y.entry.watched_episodes)),
+                    .then(x.entry.progress.cmp(&y.entry.progress)),
                 Column::Score => x.entry.score.cmp(&y.entry.score),
-                Column::Type => {
-                    format::type_label(x.anime.as_ref().map_or(AnimeType::Unknown, |a| a.r#type))
-                        .cmp(format::type_label(
-                            y.anime.as_ref().map_or(AnimeType::Unknown, |a| a.r#type),
-                        ))
-                }
+                Column::Type => format::item_type(x).cmp(format::item_type(y)),
                 Column::Season => compare_dates(
                     &x.anime.as_ref().map(|a| a.date_started).unwrap_or_default(),
                     &y.anime.as_ref().map(|a| a.date_started).unwrap_or_default(),
@@ -462,7 +467,8 @@ impl State {
             list_len,
             tab,
             filter: self.filter.clone(),
-            kind: self.kind,
+            media,
+            format: self.format,
             primary,
             secondary: second,
             hide_nsfw,
@@ -475,11 +481,12 @@ impl State {
     /// The rows shown, filtered and sorted (served from cache when inputs are unchanged).
     fn rows<'a>(&self, data: &'a Data) -> Vec<&'a ListItem> {
         self.ensure_cache(data);
+        let items = data.items(kind(data));
         self.cache
             .borrow()
             .indices
             .iter()
-            .filter_map(|&idx| data.list.get(idx))
+            .filter_map(|&idx| items.get(idx))
             .collect()
     }
 
@@ -491,7 +498,7 @@ impl State {
     /// The selection, without rows hidden by a filter or tab.
     fn selected(&self, rows: &[&ListItem]) -> HashSet<i32> {
         rows.iter()
-            .map(|r| r.entry.anime_id)
+            .map(|r| r.entry.media.id)
             .filter(|id| self.selection.contains(id))
             .collect()
     }
@@ -508,7 +515,7 @@ impl State {
             self.anchor = Some(id);
             return;
         }
-        let ids: Vec<i32> = rows.iter().map(|r| r.entry.anime_id).collect();
+        let ids: Vec<i32> = rows.iter().map(|r| r.entry.media.id).collect();
         let from = if range {
             self.anchor.and_then(|a| ids.iter().position(|&i| i == a))
         } else {
@@ -528,7 +535,7 @@ impl State {
     /// The anime the inspector shows: the focused row, else the first.
     fn inspected<'a>(&self, rows: &[&'a ListItem]) -> Option<&'a ListItem> {
         self.focus
-            .and_then(|f| rows.iter().find(|r| r.entry.anime_id == f).copied())
+            .and_then(|f| rows.iter().find(|r| r.entry.media.id == f).copied())
             .or_else(|| rows.first().copied())
     }
 
@@ -537,8 +544,7 @@ impl State {
     fn sync_draft(&mut self, data: &Data) {
         let rows = self.rows(data);
         let entry = self.inspected(&rows).map(|i| i.entry.clone());
-        let other =
-            entry.as_ref().map(|e| e.anime_id) != self.draft_base.as_ref().map(|e| e.anime_id);
+        let other = entry.as_ref().map(|e| e.media) != self.draft_base.as_ref().map(|e| e.media);
         let draft = self.draft_with_notes();
         if other
             || same(draft.as_ref(), self.draft_base.as_ref())
@@ -552,11 +558,13 @@ impl State {
     fn set_draft(&mut self, entry: Option<ListEntry>) {
         self.notes =
             text_editor::Content::with_text(entry.as_ref().map_or("", |e| e.notes.as_str()));
-        self.episodes = entry
-            .as_ref()
-            .map(|e| e.watched_episodes.to_string())
-            .unwrap_or_default();
+        self.show_numbers(entry.as_ref());
         self.draft = entry;
+    }
+
+    fn show_numbers(&mut self, entry: Option<&ListEntry>) {
+        self.numbers = [Unit::Progress, Unit::Volumes]
+            .map(|unit| entry.map_or_else(String::new, |e| unit.read(e).to_string()));
     }
 
     fn draft_with_notes(&self) -> Option<ListEntry> {
@@ -598,14 +606,12 @@ impl State {
                     .skip(first * per_row)
                     .take((last - first) * per_row)
                 {
-                    if let Some(a) = &item.anime {
-                        out.push(a.image_url.clone());
-                    }
+                    out.push(item.image_url().to_owned());
                 }
             }
             View::Table if inspector_shown(data) => {
-                if let Some(a) = self.inspected(&rows).and_then(|i| i.anime.as_ref()) {
-                    out.push(a.image_url.clone());
+                if let Some(item) = self.inspected(&rows) {
+                    out.push(item.image_url().to_owned());
                 }
             }
             View::Table => {}
@@ -640,6 +646,16 @@ impl State {
 
     pub fn update(&mut self, msg: Msg, app: &AppHandle, data: &Data) -> Task<Message> {
         match msg {
+            Msg::Kind(kind) => {
+                self.selection.clear();
+                self.anchor = None;
+                self.focus = None;
+                self.format = None;
+                Task::batch([
+                    Task::done(save_pref("ui.list.kind", kind)),
+                    self.reset_scroll(),
+                ])
+            }
             Msg::Tab(tab) => Task::batch([
                 Task::done(save_pref("ui.list.status", tab)),
                 self.reset_scroll(),
@@ -654,8 +670,8 @@ impl State {
                 self.sync_draft(data);
                 self.reset_scroll()
             }
-            Msg::Type(TypeChoice(kind)) => {
-                self.kind = kind;
+            Msg::Type(TypeChoice(format)) => {
+                self.format = format;
                 self.sync_draft(data);
                 self.reset_scroll()
             }
@@ -722,9 +738,12 @@ impl State {
                 let m = widgets::modifiers();
                 self.select(id, &rows, m.command(), m.shift());
                 self.sync_draft(data);
-                // In cards, a plain click opens the anime.
+                // In cards, a plain click opens the anime; manga has only its menu.
                 if view_mode(data) == View::Cards && !m.command() && !m.shift() {
-                    return Task::done(Message::OpenAnime(id, DialogTab::Details));
+                    return match kind(data) {
+                        MediaKind::Anime => Task::done(open_media(MediaId::anime(id), data)),
+                        MediaKind::Manga => self.update(Msg::RightClick(id), app, data),
+                    };
                 }
                 Task::none()
             }
@@ -734,7 +753,7 @@ impl State {
                     return Task::none();
                 }
                 let rows = self.rows(data);
-                match rows.iter().find(|r| r.entry.anime_id == id) {
+                match rows.iter().find(|r| r.entry.media.id == id) {
                     Some(item) => {
                         Task::done(list_action(true, &Target::from_item(item, data), data))
                     }
@@ -743,7 +762,7 @@ impl State {
             }
             Msg::MiddleClick(id) => {
                 let rows = self.rows(data);
-                match rows.iter().find(|r| r.entry.anime_id == id) {
+                match rows.iter().find(|r| r.entry.media.id == id) {
                     Some(item) => {
                         Task::done(list_action(false, &Target::from_item(item, data), data))
                     }
@@ -754,17 +773,17 @@ impl State {
                 let rows = self.rows(data);
                 let selected = self.selected(&rows);
                 if selected.len() > 1 && selected.contains(&id) {
-                    let targets: Vec<Target> = rows
+                    let items: Vec<&ListItem> = rows
                         .iter()
-                        .filter(|r| selected.contains(&r.entry.anime_id))
-                        .map(|r| Target::from_item(r, data))
+                        .filter(|r| selected.contains(&r.entry.media.id))
+                        .copied()
                         .collect();
-                    return Task::done(batch_menu(&targets, data));
+                    return Task::done(batch_menu(&items, data));
                 }
                 self.select(id, &rows, false, false);
                 self.sync_draft(data);
-                match rows.iter().find(|r| r.entry.anime_id == id) {
-                    Some(item) => Task::done(anime_menu(&Target::from_item(item, data), data)),
+                match rows.iter().find(|r| r.entry.media.id == id) {
+                    Some(item) => Task::done(media_menu(&Target::from_item(item, data), data)),
                     None => Task::none(),
                 }
             }
@@ -779,20 +798,12 @@ impl State {
             }
             Msg::Step(id, delta) => {
                 let rows = self.rows(data);
-                let Some(item) = rows.iter().find(|r| r.entry.anime_id == id) else {
+                let Some(item) = rows.iter().find(|r| r.entry.media.id == id) else {
                     return Task::none();
                 };
-                let next = item.entry.watched_episodes + delta;
-                let total = item.anime.as_ref().map_or(0, |a| a.episode_count);
-                if next < 0 || (total > 0 && next > total) {
+                let Some(entry) = moved(&item.entry, Totals::of(item), Unit::Progress, delta)
+                else {
                     return Task::none();
-                }
-                let entry = if delta > 0 {
-                    format::with_episode_watched(item.anime.as_ref(), Some(&item.entry), id, next)
-                } else {
-                    let mut e = item.entry.clone();
-                    e.watched_episodes = next;
-                    e
                 };
                 Task::done(Message::SaveEntry(entry))
             }
@@ -846,71 +857,56 @@ impl State {
                 let count = ids.len();
                 confirm(
                     "Remove from list",
-                    &format!("Remove {count} anime from your list?"),
+                    &format!(
+                        "Remove {} from your list?",
+                        format::plural(count, "entry", "entries")
+                    ),
                     "Remove",
                     move || Message::RemoveEntries(ids),
                 )
             }
-            Msg::DraftStatus(StatusChoice(status)) => {
+            Msg::DraftStatus(StatusChoice(_, status)) => {
                 let rows = self.rows(data);
-                let total = self.total(&rows);
+                let totals = self.totals(&rows);
                 if let Some(draft) = self.draft_with_notes() {
                     let notes = draft.notes.clone();
-                    let mut next = format::with_status(&draft, status, total);
+                    let mut next = format::with_status(&draft, status, totals);
                     next.notes = notes;
-                    self.episodes = next.watched_episodes.to_string();
+                    self.show_numbers(Some(&next));
                     self.draft = Some(next);
                 }
                 Task::none()
             }
-            Msg::DraftStep(delta) => {
+            Msg::DraftStep(unit, delta) => {
                 let rows = self.rows(data);
-                let item = self.inspected(&rows);
-                let total = item
-                    .and_then(|i| i.anime.as_ref())
-                    .map_or(0, |a| a.episode_count);
-                if let Some(draft) = self.draft_with_notes() {
-                    let episode = draft.watched_episodes + delta;
-                    if episode < 0 || (total > 0 && episode > total) {
-                        return Task::none();
-                    }
-                    let next = if delta > 0 {
-                        let mut updated = format::with_episode_watched(
-                            item.and_then(|i| i.anime.as_ref()),
-                            Some(&draft),
-                            draft.anime_id,
-                            episode,
-                        );
-                        updated.notes = draft.notes;
-                        updated
-                    } else {
-                        let mut updated = draft;
-                        updated.watched_episodes = episode;
-                        updated
-                    };
-                    self.episodes = next.watched_episodes.to_string();
+                let totals = self.totals(&rows);
+                if let Some(next) = self
+                    .draft_with_notes()
+                    .and_then(|draft| moved(&draft, totals, unit, delta))
+                {
+                    self.show_numbers(Some(&next));
                     self.draft = Some(next);
                 }
                 Task::none()
             }
-            Msg::DraftEpisodes(value) => {
+            Msg::DraftNumber(unit, value) => {
                 let rows = self.rows(data);
-                let total = self.total(&rows);
+                let total = self.totals(&rows).get(unit);
                 let digits: String = value.chars().filter(char::is_ascii_digit).collect();
                 if let Some(draft) = &mut self.draft {
-                    let mut episodes = if digits.is_empty() {
+                    let mut number = if digits.is_empty() {
                         0
                     } else {
                         digits.parse::<i32>().unwrap_or(i32::MAX)
                     };
                     if total > 0 {
-                        episodes = episodes.min(total);
+                        number = number.min(total);
                     }
-                    draft.watched_episodes = episodes;
-                    self.episodes = if digits.is_empty() {
+                    unit.set(draft, number);
+                    self.numbers[unit as usize] = if digits.is_empty() {
                         String::new()
                     } else {
-                        episodes.to_string()
+                        number.to_string()
                     };
                 }
                 Task::none()
@@ -942,10 +938,8 @@ impl State {
         }
     }
 
-    fn total(&self, rows: &[&ListItem]) -> i32 {
-        self.inspected(rows)
-            .and_then(|i| i.anime.as_ref())
-            .map_or(0, |a| a.episode_count)
+    fn totals(&self, rows: &[&ListItem]) -> Totals {
+        self.inspected(rows).map(Totals::of).unwrap_or_default()
     }
 
     fn on_key(&mut self, action: KeyAction, rows: &[&ListItem], data: &Data) -> Task<Message> {
@@ -956,12 +950,12 @@ impl State {
             KeyAction::Move(delta, shift) => {
                 let index = self
                     .focus
-                    .and_then(|f| rows.iter().position(|r| r.entry.anime_id == f));
+                    .and_then(|f| rows.iter().position(|r| r.entry.media.id == f));
                 let next = match index {
                     Some(i) => (i as i64 + delta).clamp(0, rows.len() as i64 - 1) as usize,
                     None => 0,
                 };
-                let id = rows[next].entry.anime_id;
+                let id = rows[next].entry.media.id;
                 self.select(id, rows, false, shift);
                 self.sync_draft(data);
                 // Keep the row in view.
@@ -976,11 +970,17 @@ impl State {
                 Task::none()
             }
             KeyAction::Open => match self.focus {
-                Some(id) => Task::done(Message::OpenAnime(id, DialogTab::Details)),
+                Some(id) => Task::done(open_media(
+                    MediaId {
+                        kind: kind(data),
+                        id,
+                    },
+                    data,
+                )),
                 None => Task::none(),
             },
             KeyAction::SelectAll => {
-                self.selection = rows.iter().map(|r| r.entry.anime_id).collect();
+                self.selection = rows.iter().map(|r| r.entry.media.id).collect();
                 Task::none()
             }
         }
@@ -988,13 +988,21 @@ impl State {
 
     pub fn view<'a>(&'a self, data: &'a Data) -> Element<'a, Message> {
         let view = view_mode(data);
-        let mut actions: Vec<Element<'a, Message>> = vec![
-            widgets::btn(
-                "Export",
-                (!data.list.is_empty()).then_some(wrap(Msg::Export)),
-            )
-            .into(),
-        ];
+        let kind = kind(data);
+        let mut actions: Vec<Element<'a, Message>> = vec![widgets::segmented(
+            &[(MediaKind::Anime, "Anime"), (MediaKind::Manga, "Manga")],
+            kind,
+            |k| wrap(Msg::Kind(k)),
+        )];
+        if kind == MediaKind::Anime {
+            actions.push(
+                widgets::btn(
+                    "Export",
+                    (!data.list.is_empty()).then_some(wrap(Msg::Export)),
+                )
+                .into(),
+            );
+        }
         if view == View::Table && inspector_fits(data) {
             actions.push(
                 button(text("Inspector"))
@@ -1025,31 +1033,24 @@ impl State {
         for (i, status) in LIST_STATUSES.iter().copied().enumerate() {
             tabs.push((
                 Tab::Status(status),
-                format::status_label(status).to_owned(),
+                format::status_name(kind, status).to_owned(),
                 Some(status_counts[i]),
             ));
         }
 
         let selected = self.selected(&rows);
+        let mut types: Vec<&'static str> = data.items(kind).iter().map(format::item_type).collect();
+        types.sort_unstable();
+        types.dedup();
         let types: Vec<TypeChoice> = std::iter::once(TypeChoice(None))
-            .chain(
-                [
-                    AnimeType::Tv,
-                    AnimeType::Ova,
-                    AnimeType::Movie,
-                    AnimeType::Special,
-                    AnimeType::Ona,
-                    AnimeType::Music,
-                ]
-                .into_iter()
-                .map(|t| TypeChoice(Some(t))),
-            )
+            .chain(types.into_iter().map(|t| TypeChoice(Some(t))))
             .collect();
         let mut toolbar = row![
             widgets::input("Filter by title", &self.filter)
                 .on_input(|v| wrap(Msg::Filter(v)))
                 .width(260),
-            widgets::select(types, Some(TypeChoice(self.kind)), |t| wrap(Msg::Type(t))).width(140),
+            widgets::select(types, Some(TypeChoice(self.format)), |t| wrap(Msg::Type(t)))
+                .width(140),
         ]
         .spacing(8)
         .align_y(Alignment::Center);
@@ -1091,10 +1092,14 @@ impl State {
         }
         toolbar = toolbar.push(count);
 
-        let body: Element<'a, Message> = if data.list.is_empty() {
-            widgets::empty("Your list is empty. Log in under Settings › Accounts, then sync.")
+        let body: Element<'a, Message> = if data.items(kind).is_empty() {
+            widgets::empty(if data.connected().is_some() {
+                "Nothing here yet. Add something from Search."
+            } else {
+                "Your list is empty. Log in under Settings › Accounts, then sync."
+            })
         } else if rows.is_empty() {
-            widgets::empty("No anime match these filters.")
+            widgets::empty("Nothing matches these filters.")
         } else if view == View::Table {
             let table = self.table(&rows, &selected, data);
             if inspector_shown(data) {
@@ -1111,7 +1116,7 @@ impl State {
 
         container(
             column![
-                widgets::header("Anime List", actions),
+                widgets::header("List", actions),
                 widgets::tabs(tabs, tab, |t| wrap(Msg::Tab(t))),
                 Space::new().height(theme::space::MD),
                 toolbar,
@@ -1133,7 +1138,7 @@ impl State {
     ) -> Element<'a, Message> {
         let primary = sort(data);
         let second = secondary(data);
-        let columns = columns_for(table_width(data));
+        let columns = columns_for(kind(data), table_width(data));
         let header = row(columns.iter().map(|&(column, label, width)| {
             let mut content = row![
                 text(label.to_uppercase())
@@ -1187,7 +1192,7 @@ impl State {
             body = body.push(self.table_row(
                 item,
                 &columns,
-                selected.contains(&item.entry.anime_id),
+                selected.contains(&item.entry.media.id),
                 data,
             ));
         }
@@ -1216,8 +1221,9 @@ impl State {
         selected: bool,
         data: &'a Data,
     ) -> Element<'a, Message> {
-        let id = item.entry.anime_id;
-        let total = item.anime.as_ref().map_or(0, |a| a.episode_count);
+        let id = item.entry.media.id;
+        let totals = Totals::of(item);
+        let total = totals.progress;
         let title = data.title(item);
         let available = format::availability(item, &data.available);
         let airing = format::follows_airing(&item.entry)
@@ -1244,8 +1250,8 @@ impl State {
         if let Some(airing) = airing {
             title_cell = title_cell.push(widgets::badge(format::airing_badge(airing, data.now)));
         }
-        if item.entry.rewatching {
-            title_cell = title_cell.push(widgets::badge("rewatching"));
+        if item.entry.repeating {
+            title_cell = title_cell.push(widgets::badge("again"));
         }
         if item.queued {
             title_cell = title_cell.push(widgets::badge_styled("unsent", theme::badge_accent));
@@ -1267,20 +1273,16 @@ impl State {
                 .on_press_maybe(enabled.then_some(wrap(Msg::Step(id, delta))))
         };
         let progress = row![
-            step(Icon::Minus, -1, item.entry.watched_episodes > 0),
+            step(Icon::Minus, -1, item.entry.progress > 0),
             column![
                 widgets::progress(format::progress_ratio(item), available_ratio, 4.0),
-                text(format::episodes_text(item.entry.watched_episodes, total))
+                text(format::progress_text(&item.entry, totals))
                     .size(theme::type_scale::CAPTION)
                     .style(theme::muted),
             ]
             .spacing(theme::space::XS)
             .width(Length::Fill),
-            step(
-                Icon::Plus,
-                1,
-                total <= 0 || item.entry.watched_episodes < total
-            ),
+            step(Icon::Plus, 1, total <= 0 || item.entry.progress < total),
         ]
         .spacing(theme::space::XS)
         .align_y(Alignment::Center);
@@ -1324,9 +1326,7 @@ impl State {
                         progress.take().map_or_else(|| small("".into()), Into::into)
                     }
                     Column::Score => small(format::format_score(item.entry.score, format_score)),
-                    Column::Type => small(
-                        format::type_label(anime.map_or(AnimeType::Unknown, |a| a.r#type)).into(),
-                    ),
+                    Column::Type => small(format::item_type(item).into()),
                     Column::Season => small(
                         anime
                             .map_or_else(|| "—".into(), |a| format::format_season(&a.date_started)),
@@ -1373,7 +1373,7 @@ impl State {
         for index in first..last {
             let mut line = row![].spacing(CARD_GAP);
             for item in rows.iter().skip(index * per_row).take(per_row) {
-                let multi = selected.len() > 1 && selected.contains(&item.entry.anime_id);
+                let multi = selected.len() > 1 && selected.contains(&item.entry.media.id);
                 line = line.push(card(item, multi, data));
             }
             body = body.push(container(line).height(CARD_HEIGHT + CARD_GAP));
@@ -1396,34 +1396,32 @@ impl State {
             return Space::new().width(INSPECTOR_WIDTH).into();
         };
         let title = data.title(item);
-        let total = item.anime.as_ref().map_or(0, |a| a.episode_count);
-        let url = item
-            .anime
-            .as_ref()
-            .map(|a| a.image_url.as_str())
-            .unwrap_or("");
+        let totals = Totals::of(item);
+        let url = item.image_url();
         let changed = !same(self.draft_with_notes().as_ref(), Some(&item.entry));
 
         let mut info = column![text(title.clone()).font(widgets::BOLD).size(14)]
             .spacing(4)
             .width(Length::Fill);
+        let mut detail = format::item_type(item).to_owned();
         if let Some(anime) = &item.anime {
-            info = info.push(widgets::small(format!(
-                "{} · {}",
-                format::type_label(anime.r#type),
+            detail.push_str(&format!(
+                " · {}",
                 format::format_season(&anime.date_started)
-            )));
-            if !anime.genres.is_empty() {
-                info = info.push(
-                    row(anime
-                        .genres
-                        .iter()
-                        .take(3)
-                        .map(|g| widgets::badge(g.clone())))
+            ));
+        }
+        info = info.push(widgets::small(detail));
+        let genres = match (&item.anime, &item.manga) {
+            (Some(anime), _) => anime.genres.as_slice(),
+            (_, Some(manga)) => manga.genres.as_slice(),
+            _ => &[],
+        };
+        if !genres.is_empty() {
+            info = info.push(
+                row(genres.iter().take(3).map(|g| widgets::badge(g.clone())))
                     .spacing(4)
                     .wrap(),
-                );
-            }
+            );
         }
         let head = row![widgets::poster(&data.posters, url, &title, 72.0), info].spacing(12);
 
@@ -1432,35 +1430,40 @@ impl State {
         } else {
             draft.status
         };
-        let statuses: Vec<StatusChoice> = LIST_STATUSES.iter().copied().map(StatusChoice).collect();
+        let media = item.entry.media;
+        let statuses = LIST_STATUSES.map(|s| StatusChoice(media.kind, s));
         let options = format::score_options(data.score_format());
         let score = format::nearest_option(&options, draft.score);
-        let mini = |icon: Icon, delta: i32, enabled: bool| {
-            let glyph = if enabled {
-                crate::ui::icons::icon(icon, theme::icon_size::SM)
-            } else {
-                crate::ui::icons::icon_disabled(icon, theme::icon_size::SM)
+        let number = |label: &'static str, unit: Unit| {
+            let value = unit.read(draft);
+            let total = totals.get(unit);
+            let mini = |icon: Icon, delta: i32, enabled: bool| {
+                let glyph = if enabled {
+                    crate::ui::icons::icon(icon, theme::icon_size::SM)
+                } else {
+                    crate::ui::icons::icon_disabled(icon, theme::icon_size::SM)
+                };
+                button(container(glyph).center(20))
+                    .padding(4)
+                    .style(theme::secondary)
+                    .on_press_maybe(enabled.then_some(wrap(Msg::DraftStep(unit, delta))))
             };
-            button(container(glyph).center(20))
-                .padding(4)
-                .style(theme::secondary)
-                .on_press_maybe(enabled.then_some(wrap(Msg::DraftStep(delta))))
-        };
-        let episodes = column![
-            widgets::label("Episodes"),
-            row![
-                mini(Icon::Minus, -1, draft.watched_episodes > 0),
-                widgets::input("0", &self.episodes)
-                    .on_input(|v| wrap(Msg::DraftEpisodes(v)))
-                    .align_x(Alignment::Center)
-                    .width(Length::Fill),
-                mini(Icon::Plus, 1, total <= 0 || draft.watched_episodes < total),
+            column![
+                widgets::label(label),
+                row![
+                    mini(Icon::Minus, -1, value > 0),
+                    widgets::input("0", &self.numbers[unit as usize])
+                        .on_input(move |v| wrap(Msg::DraftNumber(unit, v)))
+                        .align_x(Alignment::Center)
+                        .width(Length::Fill),
+                    mini(Icon::Plus, 1, total <= 0 || value < total),
+                ]
+                .spacing(theme::space::XS)
+                .align_y(Alignment::Center),
             ]
             .spacing(theme::space::XS)
-            .align_y(Alignment::Center),
-        ]
-        .spacing(theme::space::XS)
-        .width(Length::FillPortion(1));
+            .width(Length::FillPortion(1))
+        };
         let score = column![
             widgets::label("Score"),
             widgets::select(options, score, |o| wrap(Msg::DraftScore(o))).width(Length::Fill),
@@ -1468,18 +1471,33 @@ impl State {
         .spacing(theme::space::XS)
         .width(Length::FillPortion(1));
 
+        let numbers: Element<'a, Message> = match media.kind {
+            MediaKind::Anime => row![number("Episodes", Unit::Progress), score]
+                .spacing(theme::space::MD)
+                .into(),
+            MediaKind::Manga => column![
+                row![
+                    number("Chapters", Unit::Progress),
+                    number("Volumes", Unit::Volumes)
+                ]
+                .spacing(theme::space::MD),
+                score,
+            ]
+            .spacing(theme::space::LG)
+            .into(),
+        };
         container(
             column![
                 head,
                 column![
                     widgets::label("Status"),
-                    widgets::select(statuses, Some(StatusChoice(status)), |s| wrap(
+                    widgets::select(statuses, Some(StatusChoice(media.kind, status)), |s| wrap(
                         Msg::DraftStatus(s)
                     ))
                     .width(Length::Fill),
                 ]
                 .spacing(theme::space::XS),
-                row![episodes, score].spacing(theme::space::MD),
+                numbers,
                 column![
                     widgets::label("Notes"),
                     text_editor(&self.notes)
@@ -1492,8 +1510,11 @@ impl State {
                 .spacing(theme::space::XS),
                 row![
                     widgets::btn(
-                        "Full details",
-                        Some(Message::OpenAnime(item.entry.anime_id, DialogTab::Details))
+                        match media.kind {
+                            MediaKind::Anime => "Full details",
+                            MediaKind::Manga => "Open page",
+                        },
+                        Some(open_media(media, data))
                     ),
                     widgets::spacer(),
                     widgets::primary("Save", changed.then_some(wrap(Msg::SaveDraft))),
@@ -1525,18 +1546,29 @@ fn scroll_to(y: f32) -> Task<Message> {
     )
 }
 
+/// The entry one step on or back, or `None` at the ends.
+fn moved(entry: &ListEntry, totals: Totals, unit: Unit, delta: i32) -> Option<ListEntry> {
+    if delta > 0 {
+        return format::stepped(entry, totals, unit);
+    }
+    let mut updated = entry.clone();
+    unit.set(&mut updated, unit.read(entry) - 1);
+    (unit.read(&updated) >= 0).then_some(updated)
+}
+
 /// Compares what the inspector edits; saving also changes fields such as `last_updated`.
 fn same(a: Option<&ListEntry>, b: Option<&ListEntry>) -> bool {
     match (a, b) {
         (None, None) => true,
         (Some(a), Some(b)) => {
-            a.anime_id == b.anime_id
+            a.media == b.media
                 && a.status == b.status
-                && a.watched_episodes == b.watched_episodes
+                && a.progress == b.progress
+                && a.volumes == b.volumes
                 && a.score == b.score
                 && a.notes == b.notes
-                && a.rewatching == b.rewatching
-                && a.rewatched_times == b.rewatched_times
+                && a.repeating == b.repeating
+                && a.repeats == b.repeats
                 && a.date_started == b.date_started
                 && a.date_completed == b.date_completed
         }
@@ -1583,19 +1615,16 @@ fn view_switch<'a>(view: View) -> Element<'a, Message> {
 }
 
 fn card<'a>(item: &'a ListItem, selected: bool, data: &'a Data) -> Element<'a, Message> {
-    let id = item.entry.anime_id;
+    let id = item.entry.media.id;
     let title = data.title(item);
-    let total = item.anime.as_ref().map_or(0, |a| a.episode_count);
+    let totals = Totals::of(item);
+    let total = totals.progress;
     let available = format::availability(item, &data.available);
     let airing = format::follows_airing(&item.entry)
         .then(|| format::next_airing(item.anime.as_ref()))
         .flatten();
-    let url = item
-        .anime
-        .as_ref()
-        .map(|a| a.image_url.as_str())
-        .unwrap_or("");
-    let mut detail = format::episodes_text(item.entry.watched_episodes, total);
+    let url = item.image_url();
+    let mut detail = format::progress_text(&item.entry, totals);
     if item.entry.score > 0 {
         detail.push_str(&format!(
             " · {}",
@@ -1667,12 +1696,12 @@ mod tests {
         // From the narrowest table (800 px window) to a wide one.
         for width in (420..=2400).step_by(10) {
             let width = width as f32;
-            let columns = columns_for(width);
+            let columns = columns_for(MediaKind::Anime, width);
             let fixed: f32 = columns.iter().map(|c| c.2).sum();
             assert_eq!(columns[0].0, Column::Title);
             assert_eq!(columns[1].0, Column::Progress);
             assert!(width - fixed >= TITLE_MIN_WIDTH, "{width}: {columns:?}");
         }
-        assert_eq!(columns_for(2000.0).len(), COLUMNS.len());
+        assert_eq!(columns_for(MediaKind::Anime, 2000.0).len(), COLUMNS.len());
     }
 }

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use crate::host::{AppHandle, Event};
 use patchouli_core::feed::Preset;
-use patchouli_core::{Anime, AnimeSettings, ListEntry};
+use patchouli_core::{Anime, AnimeSettings, ListEntry, MediaKind};
 use patchouli_db::{anime, anime_settings, list, meta};
 use patchouli_feed::download::{self, SortBy};
 use patchouli_feed::{Archive, Feed, FeedItem, Library, State as ItemState};
@@ -98,9 +98,9 @@ async fn examine(app: &AppHandle, state: &AppState, raw: &Feed) -> CommandResult
         let recognizer = state.recognition.get(state)?;
         let entries = {
             let db = state.db.lock()?;
-            list::all(&db)?
+            list::all(&db, MediaKind::Anime)?
                 .into_iter()
-                .map(|e| (e.anime_id, e))
+                .map(|e| (e.media.id, e))
                 .collect()
         };
         let available = state.available.episodes();
@@ -618,10 +618,12 @@ async fn notify_new_episodes(app: &AppHandle, feed: Feed) {
         let display = crate::library::display_titles(&db).unwrap_or_default();
         let episodes = collect_new_episodes(&feed.items, &mut notified, |item| {
             let resolved = item.anime_id.and_then(|id| {
-                display
-                    .get(&id)
-                    .cloned()
-                    .or_else(|| anime::get(&db, id).ok().flatten().map(|a| state.title(&a)))
+                display.get(&id).cloned().or_else(|| {
+                    anime::get(&db, id)
+                        .ok()
+                        .flatten()
+                        .map(|a| state.title(&a.titles))
+                })
             });
             resolved
                 .filter(|t| !t.is_empty())

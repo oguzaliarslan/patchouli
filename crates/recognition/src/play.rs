@@ -4,7 +4,7 @@ use patchouli_core::{Anime, ListEntry, ListStatus};
 
 /// The episode after the last watched one; episode 1 again once completed.
 pub fn next_episode(anime: &Anime, entry: Option<&ListEntry>) -> i32 {
-    let watched = entry.map_or(0, |e| e.watched_episodes);
+    let watched = entry.map_or(0, |e| e.progress);
     let next = watched + 1;
     if anime.episode_count > 0 && next > anime.episode_count {
         1
@@ -16,7 +16,7 @@ pub fn next_episode(anime: &Anime, entry: Option<&ListEntry>) -> i32 {
 /// A random episode up to the next unwatched one, so nothing is spoiled,
 /// unless the anime is completed. `None` if there's nothing to pick.
 pub fn random_episode(anime: &Anime, entry: Option<&ListEntry>) -> Option<i32> {
-    let watched = entry.map_or(0, |e| e.watched_episodes);
+    let watched = entry.map_or(0, |e| e.progress);
     let completed = entry.is_some_and(|e| e.status == ListStatus::Completed);
     let mut max = if completed {
         anime.episode_count
@@ -47,7 +47,7 @@ mod tests {
 
     fn entry(watched: i32, status: ListStatus) -> ListEntry {
         ListEntry {
-            watched_episodes: watched,
+            progress: watched,
             status,
             ..ListEntry::default()
         }
