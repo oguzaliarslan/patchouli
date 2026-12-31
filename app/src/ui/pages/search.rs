@@ -1,14 +1,14 @@
-//! Search the list service by title, or browse a season.
+//! Search the list service for anime or manga, or browse a season.
 
 use chrono::Datelike;
 use iced::widget::{button, column, mouse_area, row, text};
 use iced::{Alignment, Element, Length, Task};
-use patchouli_core::SeasonName;
 use patchouli_core::anime::{Anime, Status as AiringStatus, Type as AnimeType};
 use patchouli_core::service::ServiceId;
+use patchouli_core::{Manga, MediaKind, SeasonName};
 use patchouli_sync::SearchParams;
 
-use super::{Changed, Target, anime_menu};
+use super::{Changed, Target, media_menu};
 use crate::error::CommandError;
 use crate::host::AppHandle;
 use crate::ui::format;
@@ -37,13 +37,14 @@ impl std::fmt::Display for Year {
 
 #[derive(Debug, Clone)]
 pub enum Msg {
+    Kind(MediaKind),
     Text(String),
     Season(Choice<SeasonName>),
     Year(Year),
     Type(Choice<AnimeType>),
     Status(Choice<AiringStatus>),
     Submit,
-    Results(u64, ServiceId, Result<Vec<Anime>, CommandError>),
+    Results(u64, ServiceId, Result<Found, CommandError>),
     Menu(i32),
 }
 
@@ -51,13 +52,21 @@ fn wrap(msg: Msg) -> Message {
     Message::Page(super::Msg::Search(msg))
 }
 
+/// What a search found; one of them is empty.
+#[derive(Debug, Clone, Default)]
+pub struct Found {
+    anime: Vec<Anime>,
+    manga: Vec<Manga>,
+}
+
 #[derive(Default)]
 pub struct State {
+    kind: MediaKind,
     service: Option<ServiceId>,
     params: SearchParams,
     searching: bool,
     request_id: u64,
-    results: Option<Result<Vec<Anime>, CommandError>>,
+    results: Option<Result<Found, CommandError>>,
 }
 
 pub fn seasons() -> Vec<Choice<SeasonName>> {
@@ -133,7 +142,7 @@ impl State {
         Task::none()
     }
 
-    fn current_results(&self, data: &Data) -> Option<&Result<Vec<Anime>, CommandError>> {
+    fn current_results(&self, data: &Data) -> Option<&Result<Found, CommandError>> {
         if self
             .service
             .is_some_and(|s| s != data.settings.sync_service)
@@ -143,23 +152,32 @@ impl State {
         self.results.as_ref()
     }
 
-    fn results<'a>(&'a self, data: &Data) -> Vec<&'a Anime> {
+    /// The results shown, as cards need them.
+    fn results<'a>(&'a self, data: &Data) -> (Vec<&'a Anime>, Vec<&'a Manga>) {
         let hide = data.settings.app_hide_nsfw;
-        match self.current_results(data) {
-            Some(Ok(results)) => results
+        let Some(Ok(found)) = self.current_results(data) else {
+            return Default::default();
+        };
+        let adult = |m: &Manga| crate::sync::is_adult(m.age_rating, &m.genres);
+        (
+            found
+                .anime
                 .iter()
-                .filter(|a| !(hide && format::is_nsfw(Some(a))))
+                .filter(|a| !(hide && format::is_nsfw(a)))
                 .collect(),
-            _ => Vec::new(),
-        }
+            found.manga.iter().filter(|m| !(hide && adult(m))).collect(),
+        )
     }
 
     pub fn posters(&self, data: &Data, out: &mut Vec<String>) {
-        out.extend(self.results(data).iter().map(|a| a.image_url.clone()));
+        let (anime, manga) = self.results(data);
+        out.extend(anime.iter().map(|a| a.image_url.clone()));
+        out.extend(manga.iter().map(|m| m.image_url.clone()));
     }
 
     fn browsing_season(&self) -> bool {
-        self.params.text.trim().is_empty()
+        self.kind == MediaKind::Anime
+            && self.params.text.trim().is_empty()
             && self.params.season.is_some()
             && self.params.year.is_some()
     }
@@ -171,6 +189,13 @@ impl State {
 
     pub fn update(&mut self, msg: Msg, app: &AppHandle, data: &Data) -> Task<Message> {
         match msg {
+            Msg::Kind(kind) => {
+                self.kind = kind;
+                self.results = None;
+                self.searching = false;
+                self.request_id += 1;
+                return self.update(Msg::Submit, app, data);
+            }
             Msg::Text(text) => self.params.text = text,
             Msg::Season(c) => self.params.season = c.0,
             Msg::Year(y) => self.params.year = y.0,
@@ -185,11 +210,24 @@ impl State {
                 self.request_id += 1;
                 let id = self.request_id;
                 let service = data.settings.sync_service;
+                let kind = self.kind;
                 let mut params = self.params.clone();
                 params.text = params.text.trim().to_owned();
                 return future(
                     app,
-                    move |app| async move { crate::sync::anime_search(app.state(), params).await },
+                    move |app| async move {
+                        let state = app.state();
+                        Ok(match kind {
+                            MediaKind::Anime => Found {
+                                anime: crate::sync::anime_search(state, params).await?,
+                                ..Found::default()
+                            },
+                            MediaKind::Manga => Found {
+                                manga: crate::sync::manga_search(state, params.text).await?,
+                                ..Found::default()
+                            },
+                        })
+                    },
                     move |r| wrap(Msg::Results(id, service, r)),
                 );
             }
@@ -200,15 +238,21 @@ impl State {
                 self.searching = false;
                 self.results = Some(results);
             }
-            Msg::Menu(anime_id) => {
-                let Some(anime) = self
-                    .current_results(data)
-                    .and_then(|r| r.as_ref().ok())
-                    .and_then(|all| all.iter().find(|a| a.id == anime_id))
-                else {
-                    return Task::none();
+            Msg::Menu(id) => {
+                let (anime, manga) = self.results(data);
+                let target = match self.kind {
+                    MediaKind::Anime => anime
+                        .iter()
+                        .find(|a| a.id == id)
+                        .map(|a| Target::from_anime(a, data)),
+                    MediaKind::Manga => manga
+                        .iter()
+                        .find(|m| m.id == id)
+                        .map(|m| Target::from_manga(m, data)),
                 };
-                return Task::done(anime_menu(&Target::from_anime(anime, data), data));
+                if let Some(target) = target {
+                    return Task::done(media_menu(&target, data));
+                }
             }
         }
         Task::none()
@@ -222,35 +266,47 @@ impl State {
         } else {
             "Search"
         };
-        let form = row![
-            widgets::input("Search for anime", &self.params.text)
+        let mut form = row![
+            widgets::segmented(
+                &[(MediaKind::Anime, "Anime"), (MediaKind::Manga, "Manga")],
+                self.kind,
+                |k| wrap(Msg::Kind(k))
+            ),
+            widgets::input("Search by title", &self.params.text)
                 .id("search-text")
                 .on_input(|t| wrap(Msg::Text(t)))
                 .on_submit(wrap(Msg::Submit))
                 .width(Length::Fill),
-            widgets::select(seasons(), label(seasons(), self.params.season), |c| wrap(
-                Msg::Season(c)
-            ))
-            .width(130),
-            widgets::select(years(), Some(Year(self.params.year)), |y| wrap(Msg::Year(
-                y
-            )))
-            .width(110),
-            widgets::select(types(), label(types(), self.params.r#type), |c| wrap(
-                Msg::Type(c)
-            ))
-            .width(120),
-            widgets::select(statuses(), label(statuses(), self.params.status), |c| wrap(
-                Msg::Status(c)
-            ))
-            .width(150),
-            widgets::primary(
-                submit_label,
-                (self.can_search(data) && !self.searching).then_some(wrap(Msg::Submit))
-            ),
         ]
         .spacing(8)
         .align_y(Alignment::Center);
+        if self.kind == MediaKind::Anime {
+            form = form.push(
+                row![
+                    widgets::select(seasons(), label(seasons(), self.params.season), |c| wrap(
+                        Msg::Season(c)
+                    ))
+                    .width(130),
+                    widgets::select(years(), Some(Year(self.params.year)), |y| wrap(Msg::Year(
+                        y
+                    )))
+                    .width(110),
+                    widgets::select(types(), label(types(), self.params.r#type), |c| wrap(
+                        Msg::Type(c)
+                    ))
+                    .width(120),
+                    widgets::select(statuses(), label(statuses(), self.params.status), |c| wrap(
+                        Msg::Status(c)
+                    ))
+                    .width(150),
+                ]
+                .spacing(8),
+            );
+        }
+        form = form.push(widgets::primary(
+            submit_label,
+            (self.can_search(data) && !self.searching).then_some(wrap(Msg::Submit)),
+        ));
 
         let body: Element<'a, Message> = if data.connected().is_none() {
             row![
@@ -260,18 +316,27 @@ impl State {
                     Message::Navigate(super::Page::Settings)
                 ),
             ]
-            .spacing(6)
+            .spacing(8)
             .into()
         } else {
             match self.current_results(data) {
                 Some(Err(e)) => widgets::error_notice(&e.message),
-                None => widgets::empty("Search by title, or pick a season and year to browse it."),
+                None => widgets::empty(match self.kind {
+                    MediaKind::Anime => "Search by title, or pick a season and year to browse it.",
+                    MediaKind::Manga => {
+                        "Search by title, then pick a manga to add it to your list."
+                    }
+                }),
                 Some(Ok(_)) => {
-                    let results = self.results(data);
-                    if results.is_empty() {
+                    let (anime, manga) = self.results(data);
+                    let cards: Vec<_> = anime
+                        .into_iter()
+                        .map(|a| result_card(a, data))
+                        .chain(manga.into_iter().map(|m| manga_card(m, data)))
+                        .collect();
+                    if cards.is_empty() {
                         widgets::empty("No results.")
                     } else {
-                        let cards = results.into_iter().map(|a| result_card(a, data)).collect();
                         widgets::grid(cards, data.width - 56.0, 150.0, 16.0)
                     }
                 }
@@ -279,6 +344,37 @@ impl State {
         };
         widgets::page(column![widgets::header("Search", vec![]), form, body].spacing(16))
     }
+}
+
+/// A manga card. Clicking it shows what can be done with it.
+fn manga_card<'a>(manga: &'a Manga, data: &'a Data) -> Element<'a, Message> {
+    let target = Target::from_manga(manga, data);
+    let mut detail = format::manga_type_label(manga.r#type).to_owned();
+    if manga.date_started.year > 0 {
+        detail.push_str(&format!(" · {}", manga.date_started.year));
+    }
+    if manga.chapters > 0 {
+        detail.push_str(&format!(" · {} ch", manga.chapters));
+    }
+    let mut content = column![
+        widgets::poster(&data.posters, &manga.image_url, &target.title, 150.0),
+        text(target.title).font(widgets::BOLD).size(14),
+        widgets::small(detail),
+    ]
+    .spacing(4)
+    .width(150);
+    if let Some(entry) = target.entry {
+        content = content.push(widgets::badge_styled(
+            format::status_name(MediaKind::Manga, entry.status),
+            theme::badge_accent,
+        ));
+    }
+    let menu = wrap(Msg::Menu(manga.id));
+    let card = button(content)
+        .padding(0)
+        .style(theme::bare)
+        .on_press(menu.clone());
+    mouse_area(card).on_right_press(menu).into()
 }
 
 /// An anime card for search and season results.
@@ -294,10 +390,10 @@ pub fn result_card<'a>(anime: &'a Anime, data: &'a Data) -> Element<'a, Message>
     }
     let mut content = column![
         widgets::poster(&data.posters, &anime.image_url, &title, 150.0),
-        text(title).font(widgets::BOLD).size(13),
+        text(title).font(widgets::BOLD).size(14),
         widgets::small(detail),
     ]
-    .spacing(5)
+    .spacing(4)
     .width(150);
     if let Some(item) = data.item(anime.id) {
         content = content.push(widgets::badge_styled(

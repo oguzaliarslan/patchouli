@@ -18,12 +18,12 @@ rfd = "0.16"
 notify-rust = "4"
 open = "5"
 minisign-verify = "0.2"
-base64 = "0.22"
+base64.workspace = true
 semver = "1"
 notify = "8"
 log.workspace = true
 tempfile = "3"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 chrono.workspace = true
 reqwest.workspace = true
 serde.workspace = true
@@ -39,9 +39,9 @@ patchouli-anitomy.workspace = true
 patchouli-recognition.workspace = true
 patchouli-detect.workspace = true
 patchouli-track.workspace = true
-patchouli-share.workspace = true
 patchouli-compat.workspace = true
 patchouli-feed.workspace = true
+patchouli-manga.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true

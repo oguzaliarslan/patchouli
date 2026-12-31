@@ -11,7 +11,6 @@ mod icons;
 mod menu;
 mod pages;
 mod palette;
-mod shelf;
 mod theme;
 mod widgets;
 
@@ -25,6 +24,7 @@ use iced::{
     Alignment, Element, Length, Padding, Point, Size, Subscription, Task, Theme, keyboard, window,
 };
 use patchouli_core::list::ListEntry;
+use patchouli_core::{MediaId, MediaKind};
 use patchouli_settings::{ColorScheme, ListAction, Settings};
 use tokio::sync::mpsc;
 
@@ -81,7 +81,7 @@ pub fn run(app: AppHandle) -> iced::Result {
     .window(settings)
     .default_font(widgets::FONT)
     .settings(iced::Settings {
-        default_text_size: iced::Pixels(13.5),
+        default_text_size: iced::Pixels(theme::type_scale::BODY),
         ..iced::Settings::default()
     })
     .antialiasing(true)
@@ -144,7 +144,6 @@ pub enum Message {
     Batch(Vec<Message>),
 
     Navigate(Page),
-    ToggleTheme,
     Settings(Edit),
     SettingsLoaded(Settings),
     SettingsSaved(Result<(), CommandError>),
@@ -170,6 +169,8 @@ pub enum Message {
     Copy(String, String),
     Poster(String, Option<image::Handle>),
     ClearPosterCache,
+    Avatar(String, Option<image::Handle>),
+    ProfileRefreshed(Result<Vec<AccountStatus>, CommandError>),
 
     OpenAnime(i32, DialogTab),
     CloseDialog,
@@ -183,8 +184,8 @@ pub enum Message {
     SaveEntries(Vec<ListEntry>),
     EntrySaved(Result<bool, CommandError>),
     EntriesSaved(usize, usize, &'static str),
-    RemoveEntry(i32, String),
-    RemoveEntries(Vec<i32>),
+    RemoveEntry(MediaId, String),
+    RemoveEntries(Vec<MediaId>),
     Play {
         anime_id: i32,
         title: String,
@@ -301,7 +302,10 @@ impl Posters {
 pub struct Data {
     pub settings: Settings,
     pub accounts: Vec<AccountStatus>,
+    /// The anime in the list.
     pub list: Vec<ListItem>,
+    /// The manga in the list.
+    pub manga: Vec<ListItem>,
     pub queue: Vec<QueueItem>,
     pub tracking: Option<TrackingState>,
     pub torrents: Option<patchouli_feed::Feed>,
@@ -310,6 +314,7 @@ pub struct Data {
     pub update: crate::update::UpdateStatus,
     pub update_progress: Option<(u64, Option<u64>)>,
     pub posters: Posters,
+    pub avatar: Option<(String, image::Handle)>,
     /// Unix seconds, refreshed every 30 s.
     pub now: i64,
     pub dark: bool,
@@ -332,7 +337,20 @@ impl Data {
     }
 
     pub fn item(&self, anime_id: i32) -> Option<&ListItem> {
-        self.list.iter().find(|i| i.entry.anime_id == anime_id)
+        self.item_of(MediaId::anime(anime_id))
+    }
+
+    pub fn item_of(&self, media: MediaId) -> Option<&ListItem> {
+        self.items(media.kind)
+            .iter()
+            .find(|i| i.entry.media == media)
+    }
+
+    pub fn items(&self, kind: MediaKind) -> &[ListItem] {
+        match kind {
+            MediaKind::Anime => &self.list,
+            MediaKind::Manga => &self.manga,
+        }
     }
 
     pub fn title(&self, item: &ListItem) -> String {
@@ -341,6 +359,14 @@ impl Data {
 
     pub fn anime_title(&self, anime: &patchouli_core::anime::Anime) -> String {
         format::anime_title(anime, &self.settings)
+    }
+
+    pub fn avatar_handle(&self) -> Option<image::Handle> {
+        let url = self.account().and_then(|a| a.avatar_url.as_deref())?;
+        self.avatar
+            .as_ref()
+            .filter(|(u, _)| u == url)
+            .map(|(_, h)| h.clone())
     }
 }
 
@@ -389,6 +415,8 @@ pub struct App {
     palette: Option<palette::State>,
     toast: Option<(u64, String)>,
     toast_id: u64,
+    avatar_loading: Option<String>,
+    profile_refreshed: HashSet<patchouli_core::ServiceId>,
     _tray: Option<tray_icon::TrayIcon>,
 }
 
@@ -476,6 +504,37 @@ fn load_poster(app: &AppHandle, url: String) -> Task<Message> {
     )
 }
 
+fn load_avatar(url: String) -> Task<Message> {
+    let key = url.clone();
+    Task::perform(
+        async move {
+            host::spawn(async move {
+                let response = patchouli_sync::http::client().get(&url).send().await.ok()?;
+                if !response.status().is_success() {
+                    return None;
+                }
+                let is_image = response
+                    .headers()
+                    .get(reqwest::header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok())
+                    .is_some_and(|v| v.to_ascii_lowercase().starts_with("image/"));
+                if !is_image {
+                    return None;
+                }
+                let bytes = response.bytes().await.ok()?;
+                if bytes.len() > 5 * 1024 * 1024 {
+                    return None;
+                }
+                Some(bytes.to_vec())
+            })
+            .await
+            .ok()
+            .flatten()
+        },
+        move |bytes| Message::Avatar(key.clone(), bytes.map(image::Handle::from_bytes)),
+    )
+}
+
 impl App {
     fn new(app: AppHandle, window_state: WindowState) -> (Self, Task<Message>) {
         let settings = app.state().settings.get();
@@ -488,8 +547,12 @@ impl App {
                 None
             }
         };
-        let page = pages::Page::from_slug(settings.extra.get("ui.page").and_then(|v| v.as_str()))
-            .unwrap_or(Page::Home);
+        let saved_page = settings
+            .extra
+            .get("ui.page")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned);
+        let page = pages::Page::from_slug(saved_page.as_deref()).unwrap_or(Page::Home);
         let initial_size = Size::new(
             window_state.width.max(800.0),
             window_state.height.max(500.0),
@@ -506,6 +569,7 @@ impl App {
                 settings,
                 accounts: crate::sync::accounts_get(app.state()),
                 list: Vec::new(),
+                manga: Vec::new(),
                 queue: Vec::new(),
                 tracking: Some(crate::tracking::tracking_get(app.state())),
                 torrents: crate::torrents::torrents_get(app.state()),
@@ -514,6 +578,7 @@ impl App {
                 update: crate::update::update_status(app.state()),
                 update_progress: None,
                 posters: Posters::default(),
+                avatar: None,
                 now: format::now_secs(),
                 dark: false,
                 width: (initial_size.width - 224.0).max(300.0),
@@ -525,16 +590,23 @@ impl App {
             palette: None,
             toast: None,
             toast_id: 0,
+            avatar_loading: None,
+            profile_refreshed: HashSet::new(),
             _tray: tray,
             app,
         };
         this.data.dark = this.resolve_dark();
+        if saved_page.as_deref() == Some("compare") {
+            this.pages.open_profile_tab(pages::profile::Tab::Compare);
+        }
         let open = this.pages.open(page, &this.app, &this.data);
+        let avatar = this.ensure_avatar();
         let tasks = Task::batch([
             window::oldest().and_then(|id| Task::done(Message::WindowOpened(id))),
             iced::system::theme().map(Message::SystemTheme),
             this.reload_list(),
             open,
+            avatar,
         ]);
         (this, tasks)
     }
@@ -592,16 +664,9 @@ impl App {
         } else {
             Subscription::none()
         };
-        let glide = if self.pages.animating(self.page) && !self.hidden {
-            window::frames()
-                .map(|now| Message::Page(pages::Msg::Home(pages::home::Msg::Frame(now))))
-        } else {
-            Subscription::none()
-        };
         Subscription::batch([
             poll,
             drag,
-            glide,
             events,
             ui_events,
             window::close_requests().map(|_| Message::CloseRequested),
@@ -627,6 +692,38 @@ impl App {
                 Err(_) => Message::Noop,
             },
         )
+    }
+
+    fn ensure_avatar(&mut self) -> Task<Message> {
+        let Some(account) = self.data.account().filter(|a| a.username.is_some()) else {
+            self.data.avatar = None;
+            self.avatar_loading = None;
+            return Task::none();
+        };
+        if let Some(url) = account.avatar_url.clone().filter(|u| !u.is_empty()) {
+            if self.data.avatar.as_ref().is_some_and(|(u, _)| u == &url)
+                || self.avatar_loading.as_deref() == Some(url.as_str())
+            {
+                return Task::none();
+            }
+            self.avatar_loading = Some(url.clone());
+            return load_avatar(url);
+        }
+        let service = account.service;
+        self.data.avatar = None;
+        self.avatar_loading = None;
+        if self.data.connected().is_some() && self.profile_refreshed.insert(service) {
+            return future(
+                &self.app,
+                |app| async move {
+                    let state = app.state();
+                    crate::sync::profile_refresh(state).await?;
+                    Ok(crate::sync::accounts_get(state))
+                },
+                Message::ProfileRefreshed,
+            );
+        }
+        Task::none()
     }
 
     fn show_window(&mut self) -> Task<Message> {
@@ -743,16 +840,10 @@ impl App {
             }
             Message::Menu(menu::Msg::Select(inner)) => Self::needs_posters(inner),
             Message::Palette(palette::Msg::Submit | palette::Msg::Run(_)) => true,
+            Message::Avatar(..) => false,
             Message::Page(msg) => !matches!(
                 msg,
-                pages::Msg::Torrents(_)
-                    | pages::Msg::Settings(_)
-                    | pages::Msg::Taiga(_)
-                    | pages::Msg::Home(
-                        pages::home::Msg::Frame(_)
-                            | pages::home::Msg::Liked(_)
-                            | pages::home::Msg::Seasons(_)
-                    )
+                pages::Msg::Torrents(_) | pages::Msg::Settings(_) | pages::Msg::Taiga(_)
             ),
             _ => false,
         }
@@ -854,16 +945,6 @@ impl App {
             Message::Key(key, modifiers, captured) => self.on_key(key, modifiers, captured),
 
             Message::Navigate(page) => self.navigate(page),
-            Message::ToggleTheme => {
-                let dark = !self.data.dark;
-                self.handle(set(move |s| {
-                    s.app_color_scheme = if dark {
-                        ColorScheme::Dark
-                    } else {
-                        ColorScheme::Light
-                    }
-                }))
-            }
             Message::Settings(Edit(edit)) => {
                 edit(&mut self.data.settings);
                 self.data.dark = self.resolve_dark();
@@ -894,16 +975,19 @@ impl App {
                 if !self.settings_saving && !self.settings_dirty {
                     self.data.settings = settings;
                     self.data.dark = self.resolve_dark();
+                    return self.ensure_avatar();
                 }
                 Task::none()
             }
             Message::Accounts(accounts) => {
                 self.data.accounts = accounts;
-                Task::none()
+                self.ensure_avatar()
             }
             Message::List(result) => match result {
                 Ok(list) => {
-                    self.data.list = list;
+                    (self.data.list, self.data.manga) = list
+                        .into_iter()
+                        .partition(|i| i.entry.media.kind == MediaKind::Anime);
                     let page =
                         self.pages
                             .changed(self.page, pages::Changed::List, &self.app, &self.data);
@@ -1023,6 +1107,24 @@ impl App {
                 self.data.posters.clear();
                 Task::none()
             }
+            Message::Avatar(url, handle) => {
+                if self.avatar_loading.as_deref() == Some(url.as_str()) {
+                    self.avatar_loading = None;
+                }
+                if self.data.account().and_then(|a| a.avatar_url.as_deref()) == Some(url.as_str())
+                    && let Some(h) = handle
+                {
+                    self.data.avatar = Some((url, h));
+                }
+                Task::none()
+            }
+            Message::ProfileRefreshed(result) => {
+                if let Ok(accounts) = result {
+                    self.data.accounts = accounts;
+                    return self.ensure_avatar();
+                }
+                Task::none()
+            }
 
             Message::OpenAnime(id, tab) => {
                 self.menu = None;
@@ -1129,15 +1231,15 @@ impl App {
                 let message = if failed > 0 {
                     format!("{label}: {failed} of {total} failed.")
                 } else {
-                    format!("{label}: {total} anime.")
+                    format!("{label}: {}.", format::plural(total, "entry", "entries"))
                 };
                 Task::batch([notify(message), self.reload_list()])
             }
-            Message::RemoveEntry(anime_id, title) => confirm(
+            Message::RemoveEntry(media, title) => confirm(
                 "Remove from list",
                 &format!("Remove “{title}” from your list?"),
                 "Remove",
-                move || Message::RemoveEntries(vec![anime_id]),
+                move || Message::RemoveEntries(vec![media]),
             ),
             Message::Play {
                 anime_id,
@@ -1191,7 +1293,10 @@ impl App {
                     random: false,
                 }),
                 ListAction::Page => {
-                    match format::page_url(self.data.settings.sync_service, anime_id) {
+                    match format::page_url(
+                        self.data.settings.sync_service,
+                        MediaId::anime(anime_id),
+                    ) {
                         Some(url) => self.handle(Message::OpenUrl(url)),
                         None => Task::none(),
                     }
@@ -1256,6 +1361,12 @@ impl App {
                 self.pages
                     .changed(self.page, pages::Changed::Discover, &self.app, &self.data)
             }
+            Event::MangaLibraryChanged => self.pages.changed(
+                self.page,
+                pages::Changed::MangaLibrary,
+                &self.app,
+                &self.data,
+            ),
             Event::Torrents => blocking(
                 &self.app,
                 |s| Ok(crate::torrents::torrents_get(s)),
@@ -1303,6 +1414,8 @@ impl App {
                     self.palette = None;
                 } else if self.dialog.is_some() {
                     self.dialog = None;
+                } else if !captured && self.pages.wants_escape(self.page) {
+                    return self.pages.key(self.page, key, modifiers);
                 }
                 Task::none()
             }
@@ -1329,8 +1442,12 @@ impl App {
         let content = container(self.pages.view(self.page, &self.data))
             .width(Length::Fill)
             .height(Length::Fill);
-        let body = row![self.sidebar(), widgets::vdivider(), content].height(Length::Fill);
-        let shell = column![body, widgets::divider(), self.statusbar()];
+        let shell: Element<'_, Message> = if self.pages.immersive(self.page) {
+            content.into()
+        } else {
+            let body = row![self.sidebar(), widgets::vdivider(), content].height(Length::Fill);
+            column![body, widgets::divider(), self.statusbar()].into()
+        };
 
         let mut layers = stack![container(shell).style(theme::app_background)];
         if let Some(dialog) = &self.dialog {
@@ -1346,12 +1463,12 @@ impl App {
             layers = layers.push(
                 container(
                     container(text(message.clone()))
-                        .padding([9, 16])
+                        .padding([theme::space::SM, theme::space::LG])
                         .style(theme::toast),
                 )
                 .align_bottom(Length::Fill)
                 .center_x(Length::Fill)
-                .padding(Padding::default().bottom(44)),
+                .padding(Padding::default().bottom(theme::space::XXXL)),
             );
         }
         widgets::track_cursor(layers)
@@ -1360,16 +1477,12 @@ impl App {
     fn sidebar(&self) -> Element<'_, Message> {
         let data = &self.data;
         let brand = row![
-            icons::leaf(32.0),
-            text(host::PRODUCT).size(15).font(widgets::HEAVY),
-            widgets::spacer(),
-            widgets::icon_button(
-                Icon::Contrast,
-                "Toggle light / dark theme",
-                Some(Message::ToggleTheme)
-            ),
+            icons::leaf(24.0),
+            text(host::PRODUCT)
+                .size(theme::type_scale::SUBHEAD)
+                .font(widgets::HEAVY),
         ]
-        .spacing(9)
+        .spacing(theme::space::SM)
         .align_y(Alignment::Center);
 
         let selected = data
@@ -1383,14 +1496,22 @@ impl App {
             })
             .unwrap_or(0);
         let count = |page: Page| match page {
-            Page::List => Some(data.list.len()),
+            Page::List => Some(
+                data.list
+                    .iter()
+                    .chain(&data.manga)
+                    .filter(|i| !(data.settings.app_hide_nsfw && i.is_adult()))
+                    .count(),
+            ),
             Page::Torrents => Some(selected),
             _ => None,
         };
-        let mut nav = column![brand, Space::new().height(10)].spacing(2);
+        let mut nav =
+            column![brand, Space::new().height(theme::space::SM)].spacing(theme::space::XS);
         for (group, items) in pages::NAV {
-            nav =
-                nav.push(container(widgets::label(group)).padding(Padding::from([4, 10]).top(12)));
+            nav = nav.push(container(widgets::label(group)).padding(
+                Padding::from([theme::space::XS, theme::space::MD]).top(theme::space::LG),
+            ));
             for &(page, label, icon) in *items {
                 nav = nav.push(nav_button(
                     page,
@@ -1405,25 +1526,29 @@ impl App {
         let account = data.account();
         let username = account.and_then(|a| a.username.clone());
         let subtitle = match data.connected() {
-            Some(c) => format!("{} · {} titles", c.name, data.list.len()),
+            Some(c) => format!("{} · {} titles", c.name, data.list.len() + data.manga.len()),
             None => "Sign in".into(),
         };
         let chip = button(
             row![
-                widgets::avatar(username.as_deref().unwrap_or("?"), 28.0),
+                widgets::avatar(
+                    username.as_deref().unwrap_or("?"),
+                    self.data.avatar_handle(),
+                    32.0,
+                ),
                 column![
                     text(username.clone().unwrap_or_else(|| "Not logged in".into()))
-                        .size(13)
+                        .size(theme::type_scale::BODY)
                         .font(BOLD),
                     small(subtitle),
                 ]
-                .spacing(1)
+                .spacing(theme::space::XS)
                 .width(Length::Fill),
             ]
-            .spacing(9)
+            .spacing(theme::space::SM)
             .align_y(Alignment::Center),
         )
-        .padding([6, 8])
+        .padding([theme::space::SM, theme::space::SM])
         .width(Length::Fill)
         .style(theme::nav_item(self.page == Page::Profile))
         .on_press(Message::Navigate(if username.is_some() {
@@ -1431,21 +1556,25 @@ impl App {
         } else {
             Page::Settings
         }));
-        let settings = button(icons::icon(Icon::Settings, 16.0))
-            .padding(8)
-            .style(theme::nav_item(self.page == Page::Settings))
-            .on_press(Message::Navigate(Page::Settings));
-        let footer = row![chip, widgets::tip_over(settings, "Settings")]
-            .spacing(4)
-            .align_y(Alignment::Center);
+        let settings = nav_button(
+            Page::Settings,
+            "Settings",
+            Icon::Settings,
+            None,
+            self.page == Page::Settings,
+        );
+        let footer = column![widgets::divider(), settings, chip].spacing(theme::space::SM);
 
-        container(column![
-            iced::widget::scrollable(nav)
-                .height(Length::Fill)
-                .style(theme::scrollbar),
-            footer
-        ])
-        .padding(Padding::from([14, 10]).bottom(10))
+        container(
+            column![
+                iced::widget::scrollable(nav)
+                    .height(Length::Fill)
+                    .style(theme::scrollbar),
+                footer
+            ]
+            .spacing(theme::space::SM),
+        )
+        .padding(theme::space::MD)
         .width(224)
         .height(Length::Fill)
         .style(theme::sidebar)
@@ -1474,25 +1603,28 @@ impl App {
             "Not logged in".into()
         };
         let mut bar = row![
-            container(Space::new()).width(7).height(7).style(dot),
-            icons::icon(Icon::Sync, 14.0),
-            text(sync_label).size(12),
+            container(Space::new()).width(8).height(8).style(dot),
+            text(sync_label).size(theme::type_scale::CAPTION),
         ]
-        .spacing(6)
+        .spacing(theme::space::SM)
         .align_y(Alignment::Center);
         if pending > 0 {
-            bar = bar.push(Space::new().width(14)).push(
+            bar = bar.push(Space::new().width(theme::space::LG)).push(
                 text(format!(
                     "{pending} unsent change{}",
                     if pending == 1 { "" } else { "s" }
                 ))
-                .size(12),
+                .size(theme::type_scale::CAPTION),
             );
         }
         if let Some(error) = &data.sync.error {
-            let mut error_row = row![text(error.clone()).size(12).style(theme::danger)]
-                .spacing(8)
-                .align_y(Alignment::Center);
+            let mut error_row = row![
+                text(error.clone())
+                    .size(theme::type_scale::CAPTION)
+                    .style(theme::danger)
+            ]
+            .spacing(theme::space::SM)
+            .align_y(Alignment::Center);
             if data.sync.unauthorized {
                 error_row = error_row.push(widgets::link(
                     "Log in again",
@@ -1500,11 +1632,13 @@ impl App {
                 ));
             }
             error_row = error_row.push(widgets::link("Dismiss", Message::ClearSyncError));
-            bar = bar.push(Space::new().width(14)).push(error_row);
+            bar = bar
+                .push(Space::new().width(theme::space::LG))
+                .push(error_row);
         }
         bar = bar.push(widgets::spacer()).push(self.detection_status());
         container(bar)
-            .padding([0, 12])
+            .padding([0.0, theme::space::LG])
             .height(32)
             .align_y(Alignment::Center)
             .width(Length::Fill)
@@ -1516,13 +1650,16 @@ impl App {
         use patchouli_track::Phase as UpdatePhase;
         let data = &self.data;
         if !data.settings.detection_enabled {
-            return text("Detection: off").size(12).into();
+            return text("Detection paused")
+                .size(theme::type_scale::CAPTION)
+                .style(theme::muted)
+                .into();
         }
         let Some(tracking) = &data.tracking else {
-            return text("Detection: on").size(12).into();
+            return Space::new().into();
         };
         let Some(playing) = &tracking.now_playing else {
-            return text("Detection: on").size(12).into();
+            return Space::new().into();
         };
         let update = &tracking.update;
         let episode = if playing.episodes.is_empty() {
@@ -1546,12 +1683,12 @@ impl App {
             playing.title.clone()
         };
         let mut status = row![
-            icons::icon(Icon::Play, 12.0),
+            icons::colored(Icon::Play, theme::icon_size::SM, |t| t.accent),
             text(format!("{title}{episode}{suffix}"))
-                .size(12)
+                .size(theme::type_scale::CAPTION)
                 .style(theme::soft),
         ]
-        .spacing(6)
+        .spacing(theme::space::SM)
         .align_y(Alignment::Center);
         let can_accept = self.page != Page::Home
             && matches!(
@@ -1560,9 +1697,9 @@ impl App {
             );
         if can_accept {
             status = status.push(
-                button(text("Update now").size(11.5))
-                    .padding([1, 8])
-                    .style(theme::secondary)
+                button(text("Update now").size(theme::type_scale::MICRO).font(BOLD))
+                    .padding([4, 8])
+                    .style(theme::mini_accent)
                     .on_press(Message::AcceptUpdate),
             );
         }
@@ -1577,18 +1714,30 @@ fn nav_button<'a>(
     count: Option<usize>,
     active: bool,
 ) -> Element<'a, Message> {
-    let mut content = row![icons::icon(icon, 18.0), text(label)]
-        .spacing(10)
-        .align_y(Alignment::Center);
+    let glyph = icons::colored(
+        icon,
+        theme::icon_size::MD,
+        if active { |t| t.accent } else { |t| t.muted },
+    );
+    let mut content = row![
+        glyph,
+        text(label).font(if active { BOLD } else { widgets::FONT }),
+    ]
+    .spacing(theme::space::MD)
+    .align_y(Alignment::Center);
     if let Some(count) = count.filter(|&c| c > 0) {
         content = content.push(widgets::spacer()).push(
-            container(text(count.to_string()).size(11).font(BOLD))
-                .padding([0, 6])
-                .style(theme::badge),
+            container(
+                text(count.to_string())
+                    .size(theme::type_scale::MICRO)
+                    .font(BOLD),
+            )
+            .padding([0, 8])
+            .style(theme::nav_count(active)),
         );
     }
     button(content)
-        .padding([7, 10])
+        .padding([theme::space::SM, theme::space::MD])
         .width(Length::Fill)
         .style(theme::nav_item(active))
         .on_press(Message::Navigate(page))

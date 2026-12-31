@@ -1,15 +1,15 @@
 //! Torrent feeds: checking, filtering and downloading (Taiga v1's Torrents
 //! page, `track/feed_aggregator.cpp`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::host::{AppHandle, Event};
 use patchouli_core::feed::Preset;
-use patchouli_core::{Anime, AnimeSettings, ListEntry};
-use patchouli_db::{anime_settings, list};
+use patchouli_core::{Anime, AnimeSettings, ListEntry, MediaKind};
+use patchouli_db::{anime, anime_settings, list, meta};
 use patchouli_feed::download::{self, SortBy};
 use patchouli_feed::{Archive, Feed, FeedItem, Library, State as ItemState};
 use patchouli_recognition::Recognizer;
@@ -20,6 +20,10 @@ use crate::AppState;
 use crate::error::{CommandError, CommandResult};
 
 pub const ARCHIVE_FILE: &str = "feed_archive.json";
+/// `meta` key holding episode keys already notified for torrent feeds, as JSON.
+const META_NOTIFIED: &str = "torrents.notified";
+const MAX_NOTIFIED: usize = 500;
+const MAX_NOTIFICATION_LINES: usize = 5;
 
 pub struct Torrents {
     /// The last feed as fetched, before filtering, so filters can be rerun.
@@ -94,9 +98,9 @@ async fn examine(app: &AppHandle, state: &AppState, raw: &Feed) -> CommandResult
         let recognizer = state.recognition.get(state)?;
         let entries = {
             let db = state.db.lock()?;
-            list::all(&db)?
+            list::all(&db, MediaKind::Anime)?
                 .into_iter()
-                .map(|e| (e.anime_id, e))
+                .map(|e| (e.media.id, e))
                 .collect()
         };
         let available = state.available.episodes();
@@ -264,6 +268,10 @@ pub fn torrents_archive_clear(app: AppHandle, state: &AppState) -> CommandResult
         archive.clear();
         archive.save(max)?;
     }
+    let db = lock(&state.db);
+    if let Err(e) = meta::set(&db, META_NOTIFIED, "[]") {
+        log::warn!("Torrent notified state: {e}");
+    }
     refilter(&app);
     Ok(())
 }
@@ -428,11 +436,13 @@ async fn download_items(app: &AppHandle, state: &AppState, links: Vec<String>) -
         downloaded: Vec::new(),
         errors: Vec::new(),
     };
+    let mut downloaded_keys = Vec::new();
     for item in &items {
         match download_item(app, state, &settings, item).await {
             Ok(()) => {
                 lock(&state.torrents.archive).add(&item.title);
                 result.downloaded.push(item.title.clone());
+                downloaded_keys.push(notification_key(item));
             }
             Err(e) => {
                 log::warn!("Torrent download: {e}");
@@ -444,8 +454,21 @@ async fn download_items(app: &AppHandle, state: &AppState, links: Vec<String>) -
         let handle = app.clone();
         let max_count = settings.torrent_archive_max_count as usize;
         let _ = crate::host::spawn_blocking(move || {
-            if let Err(e) = lock(&handle.state().torrents.archive).save(max_count) {
+            let state = handle.state();
+            if let Err(e) = lock(&state.torrents.archive).save(max_count) {
                 log::warn!("Torrent archive: {e}");
+            }
+            let db = lock(&state.db);
+            let mut notified = load_notified(&db);
+            let mut changed = false;
+            for key in downloaded_keys {
+                if !notified.contains(&key) {
+                    notified.push(key);
+                    changed = true;
+                }
+            }
+            if changed && let Err(e) = save_notified(&db, &mut notified) {
+                log::warn!("Torrent notified state: {e}");
             }
         })
         .await;
@@ -476,6 +499,156 @@ pub async fn torrents_download(
     Ok(result)
 }
 
+/// Key identifying an episode for notification deduplication.
+///
+/// Recognised items collapse by `(anime_id, episode_number)` so releases from
+/// multiple fansub groups — using English or Japanese titles — count as one
+/// episode.
+fn notification_key(item: &FeedItem) -> String {
+    let episode = item.episode.number.trim();
+    if let Some(id) = item.anime_id {
+        format!("anime:{id}:{episode}")
+    } else {
+        let raw = if item.episode.title.is_empty() {
+            item.title.trim().to_owned()
+        } else {
+            let title = item.episode.title.trim();
+            let season = item
+                .parsed
+                .element(patchouli_anitomy::ElementKind::Season)
+                .and_then(|s| s.trim().parse::<i32>().ok())
+                .filter(|&s| s > 1);
+            match season {
+                Some(season) => format!("{title} Season {season}"),
+                None => title.to_owned(),
+            }
+        };
+        let normalized = patchouli_recognition::normalize(&raw);
+        let key = if normalized.is_empty() {
+            raw.to_lowercase()
+        } else {
+            normalized
+        };
+        format!("title:{key}:{episode}")
+    }
+}
+
+fn load_notified(db: &patchouli_db::Connection) -> Vec<String> {
+    meta::get(db, META_NOTIFIED)
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_notified(
+    db: &patchouli_db::Connection,
+    notified: &mut Vec<String>,
+) -> patchouli_db::Result<()> {
+    let excess = notified.len().saturating_sub(MAX_NOTIFIED);
+    notified.drain(..excess);
+    let json = serde_json::to_string(notified).unwrap_or_else(|_| "[]".into());
+    meta::set(db, META_NOTIFIED, &json)
+}
+
+/// Picks selected items that haven't been notified yet, collapsing multiple
+/// releases of the same episode into one entry.
+fn collect_new_episodes<F>(
+    items: &[FeedItem],
+    notified: &mut Vec<String>,
+    mut resolve_title: F,
+) -> Vec<(String, String)>
+where
+    F: FnMut(&FeedItem) -> String,
+{
+    let mut seen: HashSet<String> = notified.iter().cloned().collect();
+    let mut episodes = Vec::new();
+    for item in items.iter().filter(|i| i.state == ItemState::Selected) {
+        let key = notification_key(item);
+        if !seen.insert(key.clone()) {
+            continue;
+        }
+        notified.push(key);
+        let title = resolve_title(item);
+        let number = item.episode.number.trim().to_owned();
+        episodes.push((title, number));
+    }
+    episodes
+}
+
+fn format_episode(title: &str, episode: &str) -> String {
+    if episode.is_empty() {
+        title.to_owned()
+    } else {
+        format!("{title} #{episode}")
+    }
+}
+
+fn notification_text(episodes: &[(String, String)]) -> (String, String) {
+    let heading = if episodes.len() == 1 {
+        "New episode available".to_owned()
+    } else {
+        format!("{} new episodes available", episodes.len())
+    };
+    let mut lines: Vec<String> = episodes
+        .iter()
+        .take(MAX_NOTIFICATION_LINES)
+        .map(|(title, episode)| format_episode(title, episode))
+        .collect();
+    if episodes.len() > MAX_NOTIFICATION_LINES {
+        lines.push(format!("+{} more", episodes.len() - MAX_NOTIFICATION_LINES));
+    }
+    (heading, lines.join("\n"))
+}
+
+fn fallback_title(item: &FeedItem) -> String {
+    if item.episode.title.is_empty() {
+        item.title.clone()
+    } else {
+        item.episode.title.clone()
+    }
+}
+
+async fn notify_new_episodes(app: &AppHandle, feed: Feed) {
+    let handle = app.clone();
+    let episodes = crate::host::spawn_blocking(move || -> Vec<(String, String)> {
+        let state = handle.state();
+        let db = lock(&state.db);
+        let mut notified = load_notified(&db);
+        let display = crate::library::display_titles(&db).unwrap_or_default();
+        let episodes = collect_new_episodes(&feed.items, &mut notified, |item| {
+            let resolved = item.anime_id.and_then(|id| {
+                display.get(&id).cloned().or_else(|| {
+                    anime::get(&db, id)
+                        .ok()
+                        .flatten()
+                        .map(|a| state.title(&a.titles))
+                })
+            });
+            resolved
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| fallback_title(item))
+        });
+        if !episodes.is_empty()
+            && let Err(e) = save_notified(&db, &mut notified)
+        {
+            log::warn!("Torrent notified state: {e}");
+        }
+        episodes
+    })
+    .await
+    .unwrap_or_default();
+
+    if episodes.is_empty() {
+        return;
+    }
+    let (heading, body) = notification_text(&episodes);
+    let _ = crate::host::spawn_blocking(move || {
+        crate::host::notify(&heading, &body);
+    })
+    .await;
+}
+
 /// Checks the feed on schedule when automatic checks are on.
 pub fn start(app: &AppHandle) {
     let app = app.clone();
@@ -496,27 +669,12 @@ pub fn start(app: &AppHandle) {
             }
             match check(&app, state, None).await {
                 Ok(feed) => {
-                    let selected: Vec<&FeedItem> = feed
-                        .items
-                        .iter()
-                        .filter(|i| i.state == ItemState::Selected)
-                        .collect();
-                    if selected.is_empty() {
+                    if !feed.items.iter().any(|i| i.state == ItemState::Selected) {
                         continue;
                     }
                     match settings.torrent_new_action {
                         TorrentNewAction::Notify => {
-                            let title = format!("{} new torrents", selected.len());
-                            let body = selected
-                                .iter()
-                                .take(5)
-                                .map(|i| i.episode.title.as_str())
-                                .collect::<Vec<_>>()
-                                .join(", ");
-                            let _ = crate::host::spawn_blocking(move || {
-                                crate::host::notify(&title, &body);
-                            })
-                            .await;
+                            notify_new_episodes(&app, feed).await;
                         }
                         TorrentNewAction::Download => {
                             download_items(&app, state, Vec::new()).await;
@@ -545,10 +703,191 @@ pub fn file_folder(data_dir: &Path, settings: &patchouli_settings::Settings) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use patchouli_feed::EpisodeInfo;
+
+    fn selected_item(anime_id: Option<i32>, raw_title: &str, episode: &str) -> FeedItem {
+        FeedItem {
+            title: format!("[Group] {raw_title} - {episode} [1080p].mkv"),
+            anime_id,
+            state: ItemState::Selected,
+            episode: EpisodeInfo {
+                title: raw_title.into(),
+                number: episode.into(),
+                ..EpisodeInfo::default()
+            },
+            ..FeedItem::default()
+        }
+    }
 
     #[test]
     fn encodes_queries() {
         assert_eq!(encode("Frieren: Beyond 2"), "Frieren%3A+Beyond+2");
         assert_eq!(host("https://nyaa.si/?page=rss"), "nyaa.si");
+    }
+
+    #[test]
+    fn deduplicates_releases_and_remembers_notified() {
+        let items = vec![
+            selected_item(Some(1), "Sousou no Frieren", "7"),
+            selected_item(Some(1), "Frieren: Beyond Journey's End", "7"),
+            selected_item(Some(1), "Sousou no Frieren", "7"),
+            selected_item(Some(2), "Dandadan", "3"),
+            FeedItem {
+                state: ItemState::DiscardedNormal,
+                ..selected_item(Some(3), "Ignored Show", "1")
+            },
+        ];
+        let resolve = |item: &FeedItem| match item.anime_id {
+            Some(1) => "Frieren".into(),
+            Some(2) => "Dandadan".into(),
+            _ => fallback_title(item),
+        };
+        let mut notified = Vec::new();
+        let first = collect_new_episodes(&items, &mut notified, resolve);
+        assert_eq!(
+            first,
+            vec![
+                ("Frieren".into(), "7".into()),
+                ("Dandadan".into(), "3".into()),
+            ]
+        );
+
+        // Checking the same feed again does not re-notify any episode.
+        let second = collect_new_episodes(&items, &mut notified, resolve);
+        assert!(second.is_empty());
+
+        // A new episode of the same anime is notified.
+        let next_week = vec![
+            selected_item(Some(1), "Sousou no Frieren", "7"),
+            selected_item(Some(1), "Frieren: Beyond Journey's End", "8"),
+        ];
+        let third = collect_new_episodes(&next_week, &mut notified, resolve);
+        assert_eq!(third, vec![("Frieren".into(), "8".into())]);
+    }
+
+    #[test]
+    fn deduplicates_unrecognised_and_movies() {
+        let items = vec![
+            selected_item(None, "Unknown Show", "4"),
+            selected_item(None, "unknown show", "4"),
+            selected_item(Some(9), "Spirited Away", ""),
+            selected_item(Some(9), "Sen to Chihiro", ""),
+        ];
+        let mut notified = Vec::new();
+        let found = collect_new_episodes(&items, &mut notified, |item| match item.anime_id {
+            Some(9) => "Spirited Away".into(),
+            _ => fallback_title(item),
+        });
+        assert_eq!(
+            found,
+            vec![
+                ("Unknown Show".into(), "4".into()),
+                ("Spirited Away".into(), String::new()),
+            ]
+        );
+    }
+
+    #[test]
+    fn deduplicates_unrecognised_punctuation_and_seasons() {
+        let parsed_item = |raw_name: &str| {
+            let parsed = patchouli_recognition::Episode::parse(raw_name);
+            let number = match parsed.episode_range() {
+                Some((low, high)) if high > low => format!("{low}-{high}"),
+                Some((low, _)) => low.to_string(),
+                None => String::new(),
+            };
+            FeedItem {
+                title: raw_name.into(),
+                anime_id: None,
+                state: ItemState::Selected,
+                episode: EpisodeInfo {
+                    title: parsed.title().to_owned(),
+                    number,
+                    ..EpisodeInfo::default()
+                },
+                parsed,
+                ..FeedItem::default()
+            }
+        };
+
+        // Punctuation variants collapse to the same key.
+        assert_eq!(
+            notification_key(&selected_item(None, "Re:Zero", "5")),
+            notification_key(&selected_item(None, "Re - Zero", "5"))
+        );
+        assert_eq!(
+            notification_key(&parsed_item("[SubA] Re:Zero - 05 [1080p].mkv")),
+            notification_key(&parsed_item("[SubB] Re - Zero - 05 [720p].mkv"))
+        );
+
+        // Season 2 variants collapse to the same key and do not collide with Season 1.
+        let s2_short = parsed_item("[SubA] Show S2 - 03 [1080p].mkv");
+        let s2_long = parsed_item("[SubB] Show 2nd Season - 03 [720p].mkv");
+        let s1 = parsed_item("[SubC] Show - 03 [1080p].mkv");
+        assert_eq!(notification_key(&s2_short), notification_key(&s2_long));
+        assert_ne!(notification_key(&s2_short), notification_key(&s1));
+        assert_eq!(
+            notification_key(&selected_item(None, "Show S2", "3")),
+            notification_key(&selected_item(None, "Show 2nd Season", "3"))
+        );
+        assert_ne!(
+            notification_key(&selected_item(None, "Show S2", "3")),
+            notification_key(&selected_item(None, "Show", "3"))
+        );
+
+        let items = vec![
+            selected_item(None, "Re:Zero", "5"),
+            selected_item(None, "Re - Zero", "5"),
+            s2_short,
+            s2_long,
+            s1,
+        ];
+        let mut notified = Vec::new();
+        let found = collect_new_episodes(&items, &mut notified, fallback_title);
+        assert_eq!(found.len(), 3);
+    }
+
+    #[test]
+    fn notification_texts() {
+        assert_eq!(
+            notification_text(&[("Frieren".into(), "7".into())]),
+            ("New episode available".into(), "Frieren #7".into())
+        );
+        assert_eq!(
+            notification_text(&[("Spirited Away".into(), String::new())]),
+            ("New episode available".into(), "Spirited Away".into())
+        );
+        assert_eq!(
+            notification_text(&[
+                ("Frieren".into(), "7".into()),
+                ("Dandadan".into(), "3".into()),
+            ]),
+            (
+                "2 new episodes available".into(),
+                "Frieren #7\nDandadan #3".into()
+            )
+        );
+        let many: Vec<(String, String)> = (1..=7)
+            .map(|n| (format!("Show {n}"), n.to_string()))
+            .collect();
+        assert_eq!(
+            notification_text(&many),
+            (
+                "7 new episodes available".into(),
+                "Show 1 #1\nShow 2 #2\nShow 3 #3\nShow 4 #4\nShow 5 #5\n+2 more".into()
+            )
+        );
+    }
+
+    #[test]
+    fn notified_state_persists_and_caps() {
+        let db = patchouli_db::open_in_memory().unwrap();
+        let mut keys: Vec<String> = (0..(MAX_NOTIFIED + 10))
+            .map(|i| format!("anime:{i}:1"))
+            .collect();
+        save_notified(&db, &mut keys).unwrap();
+        let loaded = load_notified(&db);
+        assert_eq!(loaded.len(), MAX_NOTIFIED);
+        assert_eq!(loaded.first().map(String::as_str), Some("anime:10:1"));
     }
 }

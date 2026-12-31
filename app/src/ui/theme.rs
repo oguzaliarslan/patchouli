@@ -7,7 +7,44 @@ use iced::widget::{
 };
 use iced::{Background, Border, Color, Shadow, Theme, Vector, border};
 
-/// Design tokens, named after the CSS custom properties they replace.
+/// Strict 4/8pt spacing scale. Every gap, padding, and rhythm step in the UI
+/// draws from these six values — no arbitrary pixel numbers.
+pub mod space {
+    pub const XS: f32 = 4.0;
+    pub const SM: f32 = 8.0;
+    pub const MD: f32 = 12.0;
+    pub const LG: f32 = 16.0;
+    pub const XL: f32 = 24.0;
+    pub const XXXL: f32 = 48.0;
+}
+
+/// 4-step 4pt border-radius scale plus full pill.
+pub mod radius {
+    pub const XS: f32 = 4.0;
+    pub const SM: f32 = 8.0;
+    pub const MD: f32 = 12.0;
+    pub const LG: f32 = 16.0;
+    pub const PILL: f32 = 999.0;
+}
+
+/// 6-step integer type scale (no fractional pixel sizes on Windows ClearType).
+pub mod type_scale {
+    pub const DISPLAY: f32 = 24.0;
+    pub const TITLE: f32 = 18.0;
+    pub const SUBHEAD: f32 = 14.0;
+    pub const BODY: f32 = 14.0;
+    pub const CAPTION: f32 = 12.0;
+    pub const MICRO: f32 = 11.0;
+}
+
+/// 3-step icon sizing scale aligned to the 4pt grid.
+pub mod icon_size {
+    pub const SM: f32 = 12.0;
+    pub const MD: f32 = 16.0;
+    pub const LG: f32 = 20.0;
+}
+
+/// Design tokens for Washi (light) and Sumi (dark).
 pub struct Tokens {
     pub bg: Color,
     pub surface: Color,
@@ -22,14 +59,22 @@ pub struct Tokens {
     pub border_strong: Color,
     pub accent: Color,
     pub accent_strong: Color,
+    pub accent_hover: Color,
+    pub accent_pressed: Color,
     pub accent_soft: Color,
     pub accent_border: Color,
     pub accent_text: Color,
     pub danger: Color,
     pub danger_soft: Color,
+    pub danger_border: Color,
     pub success: Color,
     pub success_soft: Color,
+    pub success_border: Color,
     pub warn: Color,
+    pub warn_soft: Color,
+    pub warn_border: Color,
+    pub shadow_sm: Color,
+    pub shadow_card: Color,
     pub shadow: Color,
 }
 
@@ -52,17 +97,25 @@ pub const LIGHT: Tokens = Tokens {
     muted: rgb(0x5f5f68),
     faint: rgb(0x9898a1),
     border: rgb(0xe2dfd8),
-    border_strong: rgb(0xccc8be),
+    border_strong: rgb(0xc8c4b8),
     accent: rgb(0x2563eb),
     accent_strong: rgb(0x1d4ed8),
-    accent_soft: rgba(0x2563eb, 0.11),
-    accent_border: rgba(0x2563eb, 0.28),
+    accent_hover: rgb(0x1e40af),
+    accent_pressed: rgb(0x1e3a8a),
+    accent_soft: rgba(0x2563eb, 0.10),
+    accent_border: rgba(0x2563eb, 0.30),
     accent_text: rgb(0xffffff),
     danger: rgb(0xdc2646),
-    danger_soft: rgba(0xdc2646, 0.12),
+    danger_soft: rgba(0xdc2646, 0.10),
+    danger_border: rgba(0xdc2646, 0.30),
     success: rgb(0x047857),
-    success_soft: rgba(0x047857, 0.11),
+    success_soft: rgba(0x047857, 0.10),
+    success_border: rgba(0x047857, 0.28),
     warn: rgb(0xa15c07),
+    warn_soft: rgba(0xa15c07, 0.10),
+    warn_border: rgba(0xa15c07, 0.34),
+    shadow_sm: rgba(0x14120e, 0.06),
+    shadow_card: rgba(0x14120e, 0.05),
     shadow: rgba(0x0f0e0c, 0.18),
 };
 
@@ -77,23 +130,30 @@ pub const DARK: Tokens = Tokens {
     muted: rgb(0x8c8c98),
     faint: rgb(0x5e5e69),
     border: rgb(0x25252c),
-    border_strong: rgb(0x363640),
+    border_strong: rgb(0x3a3a45),
     accent: rgb(0x60a5fa),
     accent_strong: rgb(0x2563eb),
-    accent_soft: rgba(0x60a5fa, 0.15),
-    accent_border: rgba(0x60a5fa, 0.34),
+    accent_hover: rgb(0x1d4ed8),
+    accent_pressed: rgb(0x1e40af),
+    accent_soft: rgba(0x60a5fa, 0.14),
+    accent_border: rgba(0x60a5fa, 0.36),
     accent_text: rgb(0xffffff),
     danger: rgb(0xfb7185),
-    danger_soft: rgba(0xfb7185, 0.15),
+    danger_soft: rgba(0xfb7185, 0.14),
+    danger_border: rgba(0xfb7185, 0.34),
     success: rgb(0x34d399),
     success_soft: rgba(0x34d399, 0.14),
+    success_border: rgba(0x34d399, 0.32),
     warn: rgb(0xf59e0b),
+    warn_soft: rgba(0xf59e0b, 0.14),
+    warn_border: rgba(0xf59e0b, 0.38),
+    shadow_sm: rgba(0x000000, 0.32),
+    shadow_card: rgba(0x000000, 0.28),
     shadow: rgba(0x000000, 0.65),
 };
 
-pub const RADIUS_SM: f32 = 7.0;
-pub const RADIUS: f32 = 10.0;
-pub const RADIUS_LG: f32 = 14.0;
+pub const RADIUS_SM: f32 = radius::SM;
+pub const RADIUS: f32 = radius::MD;
 
 /// The tokens for a theme.
 pub fn tokens(theme: &Theme) -> &'static Tokens {
@@ -119,9 +179,33 @@ pub fn theme(dark: bool) -> Theme {
     )
 }
 
+/// Three-step elevation vocabulary: pressed-in, resting, floating.
+fn shadow_pressed(t: &Tokens) -> Shadow {
+    Shadow {
+        color: t.shadow_sm,
+        offset: Vector::new(0.0, 1.0),
+        blur_radius: 2.0,
+    }
+}
+
+fn shadow_resting(t: &Tokens) -> Shadow {
+    Shadow {
+        color: t.shadow_card,
+        offset: Vector::new(0.0, 2.0),
+        blur_radius: 8.0,
+    }
+}
+
+fn shadow_floating(t: &Tokens) -> Shadow {
+    Shadow {
+        color: t.shadow,
+        offset: Vector::new(0.0, 12.0),
+        blur_radius: 32.0,
+    }
+}
+
 fn hover(color: Color, theme: &Theme) -> Color {
     let t = tokens(theme);
-    // Mix towards the text colour a little.
     Color {
         r: color.r + (t.text.r - color.r) * 0.06,
         g: color.g + (t.text.g - color.g) * 0.06,
@@ -159,7 +243,7 @@ pub fn statusbar(theme: &Theme) -> container::Style {
     }
 }
 
-/// A bordered panel.
+/// A bordered resting panel with subtle elevation.
 pub fn panel(theme: &Theme) -> container::Style {
     let t = tokens(theme);
     container::Style {
@@ -167,18 +251,76 @@ pub fn panel(theme: &Theme) -> container::Style {
         border: Border {
             color: t.border,
             width: 1.0,
-            radius: RADIUS.into(),
+            radius: radius::MD.into(),
+        },
+        shadow: shadow_resting(t),
+        snap: true,
+        ..Default::default()
+    }
+}
+
+/// A resting panel carrying active cobalt state (e.g. Now Playing tracking).
+pub fn panel_accent(theme: &Theme) -> container::Style {
+    let t = tokens(theme);
+    container::Style {
+        border: Border {
+            color: t.accent_border,
+            width: 1.0,
+            radius: radius::MD.into(),
+        },
+        ..panel(theme)
+    }
+}
+
+/// A resting panel carrying amber warning state (e.g. unrecognized playback).
+pub fn panel_warn(theme: &Theme) -> container::Style {
+    let t = tokens(theme);
+    container::Style {
+        border: Border {
+            color: t.warn_border,
+            width: 1.0,
+            radius: radius::MD.into(),
+        },
+        ..panel(theme)
+    }
+}
+
+/// A slightly sunken area (empty wells, secondary tiles).
+pub fn sunken(theme: &Theme) -> container::Style {
+    let t = tokens(theme);
+    container::Style {
+        background: Some(t.surface_2.into()),
+        border: border::rounded(radius::SM),
+        ..Default::default()
+    }
+}
+
+/// A circular icon well for empty or status indicators (Now Playing).
+pub fn icon_well(theme: &Theme) -> container::Style {
+    let t = tokens(theme);
+    container::Style {
+        background: Some(t.surface_2.into()),
+        text_color: Some(t.muted),
+        border: Border {
+            color: t.border,
+            width: 1.0,
+            radius: radius::PILL.into(),
         },
         ..Default::default()
     }
 }
 
-/// A slightly sunken area (inputs, empty posters).
-pub fn sunken(theme: &Theme) -> container::Style {
+/// A circular amber icon well for warning states.
+pub fn icon_well_warn(theme: &Theme) -> container::Style {
     let t = tokens(theme);
     container::Style {
-        background: Some(t.surface_2.into()),
-        border: border::rounded(RADIUS_SM),
+        background: Some(t.warn_soft.into()),
+        text_color: Some(t.warn),
+        border: Border {
+            color: t.warn_border,
+            width: 1.0,
+            radius: radius::PILL.into(),
+        },
         ..Default::default()
     }
 }
@@ -188,12 +330,12 @@ pub fn poster(theme: &Theme) -> container::Style {
     container::Style {
         background: Some(t.surface_2.into()),
         text_color: Some(t.faint),
-        border: border::rounded(8),
+        border: border::rounded(radius::SM),
         ..Default::default()
     }
 }
 
-/// Floating surfaces: menus, dialogs, the command palette.
+/// Floating surfaces: menus, popovers.
 pub fn popup(theme: &Theme) -> container::Style {
     let t = tokens(theme);
     container::Style {
@@ -202,13 +344,9 @@ pub fn popup(theme: &Theme) -> container::Style {
         border: Border {
             color: t.border_strong,
             width: 1.0,
-            radius: RADIUS.into(),
+            radius: radius::MD.into(),
         },
-        shadow: Shadow {
-            color: t.shadow,
-            offset: Vector::new(0.0, 12.0),
-            blur_radius: 40.0,
-        },
+        shadow: shadow_floating(t),
         snap: true,
     }
 }
@@ -219,7 +357,7 @@ pub fn dialog(theme: &Theme) -> container::Style {
         border: Border {
             color: t.border_strong,
             width: 1.0,
-            radius: RADIUS_LG.into(),
+            radius: radius::LG.into(),
         },
         ..popup(theme)
     }
@@ -240,13 +378,9 @@ pub fn toast(theme: &Theme) -> container::Style {
         border: Border {
             color: t.border_strong,
             width: 1.0,
-            radius: RADIUS.into(),
+            radius: radius::SM.into(),
         },
-        shadow: Shadow {
-            color: t.shadow,
-            offset: Vector::new(0.0, 6.0),
-            blur_radius: 24.0,
-        },
+        shadow: shadow_floating(t),
         snap: true,
     }
 }
@@ -260,7 +394,7 @@ pub fn badge(theme: &Theme) -> container::Style {
         border: Border {
             color: t.border,
             width: 1.0,
-            radius: 5.0.into(),
+            radius: radius::XS.into(),
         },
         ..Default::default()
     }
@@ -274,7 +408,7 @@ pub fn badge_accent(theme: &Theme) -> container::Style {
         border: Border {
             color: t.accent_border,
             width: 1.0,
-            radius: 5.0.into(),
+            radius: radius::XS.into(),
         },
         ..Default::default()
     }
@@ -285,8 +419,25 @@ pub fn badge_success(theme: &Theme) -> container::Style {
     container::Style {
         background: Some(t.success_soft.into()),
         text_color: Some(t.success),
-        border: border::rounded(5),
+        border: Border {
+            color: t.success_border,
+            width: 1.0,
+            radius: radius::XS.into(),
+        },
         ..Default::default()
+    }
+}
+
+/// Pill count chip for sidebar navigation items.
+pub fn nav_count(active: bool) -> impl Fn(&Theme) -> container::Style {
+    move |theme| {
+        let t = tokens(theme);
+        container::Style {
+            background: Some(if active { t.accent_soft } else { t.surface_3 }.into()),
+            text_color: Some(if active { t.accent } else { t.muted }),
+            border: border::rounded(radius::PILL),
+            ..Default::default()
+        }
     }
 }
 
@@ -299,7 +450,7 @@ pub fn notice(theme: &Theme) -> container::Style {
         border: Border {
             color: t.border,
             width: 1.0,
-            radius: RADIUS_SM.into(),
+            radius: radius::SM.into(),
         },
         ..Default::default()
     }
@@ -311,9 +462,9 @@ pub fn notice_danger(theme: &Theme) -> container::Style {
         background: Some(t.danger_soft.into()),
         text_color: Some(t.danger),
         border: Border {
-            color: t.danger_soft,
+            color: t.danger_border,
             width: 1.0,
-            radius: RADIUS_SM.into(),
+            radius: radius::SM.into(),
         },
         ..Default::default()
     }
@@ -328,10 +479,11 @@ pub fn row_selected(theme: &Theme) -> container::Style {
     }
 }
 
+/// Sticky table header bar — distinct raised tone above data rows.
 pub fn row_header(theme: &Theme) -> container::Style {
     let t = tokens(theme);
     container::Style {
-        background: Some(t.surface.into()),
+        background: Some(t.surface_2.into()),
         text_color: Some(t.muted),
         ..Default::default()
     }
@@ -342,7 +494,7 @@ pub fn avatar(theme: &Theme) -> container::Style {
     container::Style {
         background: Some(t.accent_soft.into()),
         text_color: Some(t.accent),
-        border: border::rounded(999),
+        border: border::rounded(radius::PILL),
         ..Default::default()
     }
 }
@@ -350,7 +502,7 @@ pub fn avatar(theme: &Theme) -> container::Style {
 pub fn dot(color: fn(&Tokens) -> Color) -> impl Fn(&Theme) -> container::Style {
     move |theme| container::Style {
         background: Some(color(tokens(theme)).into()),
-        border: border::rounded(999),
+        border: border::rounded(radius::PILL),
         ..Default::default()
     }
 }
@@ -404,7 +556,8 @@ pub fn warn(theme: &Theme) -> iced::widget::text::Style {
 fn base_button(theme: &Theme, status: button::Status) -> button::Style {
     let t = tokens(theme);
     let background = match status {
-        button::Status::Hovered | button::Status::Pressed => t.surface_2,
+        button::Status::Pressed => t.surface_3,
+        button::Status::Hovered => t.surface_2,
         _ => t.surface,
     };
     button::Style {
@@ -415,13 +568,12 @@ fn base_button(theme: &Theme, status: button::Status) -> button::Style {
             t.text
         },
         border: Border {
-            color: if status == button::Status::Hovered {
-                t.border_strong
-            } else {
-                t.border
+            color: match status {
+                button::Status::Hovered | button::Status::Pressed => t.border_strong,
+                _ => t.border,
             },
             width: 1.0,
-            radius: RADIUS_SM.into(),
+            radius: radius::SM.into(),
         },
         shadow: Shadow::default(),
         snap: true,
@@ -433,10 +585,33 @@ pub fn secondary(theme: &Theme, status: button::Status) -> button::Style {
     base_button(theme, status)
 }
 
+/// A toggleable secondary button in its active/pressed-on state (e.g. Inspector toggle).
+pub fn secondary_active(theme: &Theme, status: button::Status) -> button::Style {
+    let t = tokens(theme);
+    button::Style {
+        background: Some(
+            match status {
+                button::Status::Hovered | button::Status::Pressed => t.accent_border,
+                _ => t.accent_soft,
+            }
+            .into(),
+        ),
+        text_color: t.accent,
+        border: Border {
+            color: t.accent_border,
+            width: 1.0,
+            radius: radius::SM.into(),
+        },
+        shadow: Shadow::default(),
+        snap: true,
+    }
+}
+
 pub fn primary(theme: &Theme, status: button::Status) -> button::Style {
     let t = tokens(theme);
     let background = match status {
-        button::Status::Hovered | button::Status::Pressed => t.accent,
+        button::Status::Pressed => t.accent_pressed,
+        button::Status::Hovered => t.accent_hover,
         button::Status::Disabled => t.surface_3,
         button::Status::Active => t.accent_strong,
     };
@@ -450,9 +625,37 @@ pub fn primary(theme: &Theme, status: button::Status) -> button::Style {
         border: Border {
             color: background,
             width: 1.0,
-            radius: RADIUS_SM.into(),
+            radius: radius::SM.into(),
         },
         ..base_button(theme, status)
+    }
+}
+
+/// Mini accent-wash button (e.g. status bar quick action).
+pub fn mini_accent(theme: &Theme, status: button::Status) -> button::Style {
+    let t = tokens(theme);
+    let filled = matches!(status, button::Status::Hovered | button::Status::Pressed);
+    button::Style {
+        background: Some(
+            if filled {
+                t.accent_strong
+            } else {
+                t.accent_soft
+            }
+            .into(),
+        ),
+        text_color: if filled { t.accent_text } else { t.accent },
+        border: Border {
+            color: if filled {
+                t.accent_strong
+            } else {
+                t.accent_border
+            },
+            width: 1.0,
+            radius: radius::XS.into(),
+        },
+        shadow: Shadow::default(),
+        snap: true,
     }
 }
 
@@ -460,7 +663,8 @@ pub fn ghost(theme: &Theme, status: button::Status) -> button::Style {
     let t = tokens(theme);
     button::Style {
         background: match status {
-            button::Status::Hovered | button::Status::Pressed => Some(t.surface_3.into()),
+            button::Status::Pressed => Some(t.surface_3.into()),
+            button::Status::Hovered => Some(t.surface_2.into()),
             _ => None,
         },
         text_color: match status {
@@ -468,7 +672,7 @@ pub fn ghost(theme: &Theme, status: button::Status) -> button::Style {
             button::Status::Hovered | button::Status::Pressed => t.text,
             button::Status::Active => t.muted,
         },
-        border: border::rounded(RADIUS_SM),
+        border: border::rounded(radius::SM),
         ..base_button(theme, status)
     }
 }
@@ -485,6 +689,14 @@ pub fn danger_button(theme: &Theme, status: button::Status) -> button::Style {
             button::Status::Hovered | button::Status::Pressed => Some(t.danger_soft.into()),
             _ => Some(t.surface.into()),
         },
+        border: Border {
+            color: match status {
+                button::Status::Hovered | button::Status::Pressed => t.danger_border,
+                _ => t.border,
+            },
+            width: 1.0,
+            radius: radius::SM.into(),
+        },
         ..base_button(theme, status)
     }
 }
@@ -495,7 +707,7 @@ pub fn link(theme: &Theme, status: button::Status) -> button::Style {
     button::Style {
         background: None,
         text_color: match status {
-            button::Status::Hovered | button::Status::Pressed => t.accent_strong,
+            button::Status::Hovered | button::Status::Pressed => t.accent_hover,
             button::Status::Disabled => t.faint,
             button::Status::Active => t.accent,
         },
@@ -516,7 +728,7 @@ pub fn plain(theme: &Theme, status: button::Status) -> button::Style {
             _ => None,
         },
         text_color: t.text,
-        border: border::rounded(RADIUS_SM),
+        border: border::rounded(radius::SM),
         shadow: Shadow::default(),
         snap: true,
     }
@@ -541,25 +753,36 @@ pub fn nav_item(active: bool) -> impl Fn(&Theme, button::Status) -> button::Styl
             Some(t.surface.into())
         } else {
             match status {
-                button::Status::Hovered | button::Status::Pressed => Some(t.surface_3.into()),
+                button::Status::Pressed => Some(t.surface_3.into()),
+                button::Status::Hovered => Some(t.surface_2.into()),
                 _ => None,
             }
         };
         button::Style {
             background,
-            text_color: if active { t.text } else { t.text_soft },
+            text_color: if active
+                || matches!(status, button::Status::Hovered | button::Status::Pressed)
+            {
+                t.text
+            } else {
+                t.text_soft
+            },
             border: Border {
                 color: if active { t.border } else { Color::TRANSPARENT },
                 width: 1.0,
-                radius: RADIUS_SM.into(),
+                radius: radius::SM.into(),
             },
-            shadow: Shadow::default(),
+            shadow: if active {
+                shadow_pressed(t)
+            } else {
+                Shadow::default()
+            },
             snap: true,
         }
     }
 }
 
-/// Tabs and segmented controls: the active one is underlined in the accent.
+/// Tabs and table sort headers: active carries ink text.
 pub fn tab(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |theme, status| {
         let t = tokens(theme);
@@ -579,7 +802,7 @@ pub fn tab(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     }
 }
 
-/// A pill in a segmented control.
+/// A tile in a segmented control.
 pub fn segment(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |theme, status| {
         let t = tokens(theme);
@@ -593,15 +816,15 @@ pub fn segment(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style
             },
             text_color: if active { t.text } else { t.muted },
             border: Border {
-                color: if active {
-                    t.border_strong
-                } else {
-                    Color::TRANSPARENT
-                },
+                color: if active { t.border } else { Color::TRANSPARENT },
                 width: 1.0,
-                radius: 6.0.into(),
+                radius: radius::XS.into(),
             },
-            shadow: Shadow::default(),
+            shadow: if active {
+                shadow_pressed(t)
+            } else {
+                Shadow::default()
+            },
             snap: true,
         }
     }
@@ -614,7 +837,7 @@ pub fn segment_group(theme: &Theme) -> container::Style {
         border: Border {
             color: t.border,
             width: 1.0,
-            radius: RADIUS_SM.into(),
+            radius: radius::SM.into(),
         },
         ..Default::default()
     }
@@ -627,13 +850,19 @@ pub fn menu_item(selected: bool, danger: bool) -> impl Fn(&Theme, button::Status
         let highlighted =
             selected || matches!(status, button::Status::Hovered | button::Status::Pressed);
         button::Style {
-            background: highlighted.then(|| t.accent_soft.into()),
+            background: highlighted.then(|| {
+                if danger {
+                    t.danger_soft.into()
+                } else {
+                    t.accent_soft.into()
+                }
+            }),
             text_color: match status {
                 button::Status::Disabled => t.faint,
                 _ if danger => t.danger,
                 _ => t.text,
             },
-            border: border::rounded(6),
+            border: border::rounded(radius::XS),
             shadow: Shadow::default(),
             snap: true,
         }
@@ -654,7 +883,7 @@ pub fn input(theme: &Theme, status: text_input::Status) -> text_input::Style {
                 _ => t.border,
             },
             width: 1.0,
-            radius: RADIUS_SM.into(),
+            radius: radius::SM.into(),
         },
         icon: if disabled { t.faint } else { t.muted },
         placeholder: t.faint,
@@ -675,7 +904,7 @@ pub fn text_editor(theme: &Theme, status: editor::Status) -> editor::Style {
                 _ => t.border,
             },
             width: 1.0,
-            radius: RADIUS_SM.into(),
+            radius: radius::SM.into(),
         },
         placeholder: t.faint,
         value: if disabled { t.faint } else { t.text },
@@ -704,7 +933,7 @@ pub fn select(theme: &Theme, status: pick_list::Status) -> pick_list::Style {
                 pick_list::Status::Active => t.border,
             },
             width: 1.0,
-            radius: RADIUS_SM.into(),
+            radius: radius::SM.into(),
         },
     }
 }
@@ -716,16 +945,12 @@ pub fn select_menu(theme: &Theme) -> iced::overlay::menu::Style {
         border: Border {
             color: t.border_strong,
             width: 1.0,
-            radius: RADIUS_SM.into(),
+            radius: radius::SM.into(),
         },
         text_color: t.text,
         selected_text_color: t.text,
         selected_background: Background::Color(t.accent_soft),
-        shadow: Shadow {
-            color: t.shadow,
-            offset: Vector::new(0.0, 8.0),
-            blur_radius: 24.0,
-        },
+        shadow: shadow_floating(t),
     }
 }
 
@@ -753,7 +978,7 @@ pub fn check(theme: &Theme, status: checkbox::Status) -> checkbox::Style {
                 (false, false) => t.border_strong,
             },
             width: 1.0,
-            radius: 4.0.into(),
+            radius: radius::XS.into(),
         },
         text_color: Some(if disabled { t.faint } else { t.text }),
     }
@@ -816,7 +1041,7 @@ pub fn scrollbar(theme: &Theme, status: scrollable::Status) -> scrollable::Style
                 scrollable::Status::Hovered { .. } => t.faint,
                 _ => t.border_strong,
             }),
-            border: border::rounded(4),
+            border: border::rounded(radius::XS),
         },
     };
     style.vertical_rail = rail;

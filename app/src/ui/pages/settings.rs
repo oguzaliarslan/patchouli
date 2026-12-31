@@ -2,9 +2,7 @@
 
 use std::collections::HashMap;
 
-use iced::widget::{
-    Space, button, checkbox, column, container, row, scrollable, text, text_editor,
-};
+use iced::widget::{Space, button, checkbox, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Length, Task, keyboard};
 use patchouli_core::feed::{
     Action as FilterAction, Condition, DiscardOption, Element as FilterElement, Filter, Match,
@@ -24,7 +22,6 @@ use crate::error::CommandError;
 use crate::host::AppHandle;
 use crate::hotkeys::HotkeyStatus;
 use crate::recognition::RecognitionTest;
-use crate::sharing::SharingStatus;
 use crate::sync::{AccountStatus, MirrorStatus};
 use crate::taiga::Detection;
 use crate::ui::format::{self, LIST_STATUSES};
@@ -42,19 +39,17 @@ pub enum Section {
     Recognition,
     Players,
     Streaming,
-    Sharing,
     Torrents,
     Advanced,
 }
 
-const SECTIONS: [(Section, &str); 9] = [
+const SECTIONS: [(Section, &str); 8] = [
     (Section::Application, "Application"),
     (Section::Accounts, "Accounts"),
     (Section::Library, "Library"),
     (Section::Recognition, "Recognition"),
     (Section::Players, "Media players"),
     (Section::Streaming, "Streaming"),
-    (Section::Sharing, "Sharing"),
     (Section::Torrents, "Torrents"),
     (Section::Advanced, "Advanced"),
 ];
@@ -67,7 +62,6 @@ pub enum Text {
     MpcPort,
     VlcPort,
     VlcPassword,
-    WebhookUrl,
     ProxyHost,
     ProxyPort,
     ProxyUser,
@@ -95,7 +89,6 @@ impl Text {
             Text::MpcPort => s.position_mpc_port.to_string(),
             Text::VlcPort => s.position_vlc_port.to_string(),
             Text::VlcPassword => s.position_vlc_password.clone(),
-            Text::WebhookUrl => s.webhook_url.clone(),
             Text::ProxyHost => s.proxy_host.clone(),
             Text::ProxyPort => {
                 if s.proxy_port > 0 {
@@ -152,7 +145,6 @@ impl Text {
                 }
             }
             Text::VlcPassword => s.position_vlc_password = v.into(),
-            Text::WebhookUrl => s.webhook_url = v.trim().into(),
             Text::ProxyHost => s.proxy_host = v.trim().into(),
             Text::ProxyPort => s.proxy_port = v.trim().parse().unwrap_or(-1),
             Text::ProxyUser => s.proxy_username = v.into(),
@@ -216,10 +208,6 @@ pub enum Msg {
     Players(Vec<String>),
     PlayerFilter(String),
     TogglePlayer(String, bool),
-    // Sharing
-    Sharing(SharingStatus),
-    Headers(text_editor::Action),
-    SaveHeaders,
     // Torrents
     Presets(Vec<Preset>),
     Archive(usize),
@@ -275,8 +263,6 @@ pub struct State {
     testing: bool,
     players: Vec<String>,
     player_filter: String,
-    sharing: Option<SharingStatus>,
-    headers: Option<text_editor::Content>,
     presets: Vec<Preset>,
     archive: usize,
     editing: Option<u64>,
@@ -565,7 +551,6 @@ impl State {
     pub fn open(&mut self, app: &AppHandle, data: &Data) -> Task<Message> {
         self.drafts.clear();
         self.number_drafts.clear();
-        self.headers = None;
         self.recording = None;
         self.filter_ids.clear();
         self.editing = None;
@@ -593,7 +578,6 @@ impl State {
                 |s| Ok(crate::library::players_get(s)),
                 |r| wrap(Msg::Players(r.unwrap_or_default())),
             ),
-            Section::Sharing => self.load_sharing(app),
             Section::Torrents => Task::batch([
                 Task::done(wrap(Msg::Presets(crate::torrents::torrents_presets()))),
                 blocking(
@@ -619,17 +603,9 @@ impl State {
         blocking(app, crate::sync::mirror_status, |r| wrap(Msg::Mirror(r)))
     }
 
-    fn load_sharing(&self, app: &AppHandle) -> Task<Message> {
-        blocking(
-            app,
-            |s| Ok(crate::sharing::sharing_status(s)),
-            |r| r.map_or(Message::Noop, |s| wrap(Msg::Sharing(s))),
-        )
-    }
-
-    /// Settings polls the Discord connection and the copy queue while shown.
+    /// Settings polls the copy queue while shown.
     pub fn polling(&self, data: &Data) -> bool {
-        matches!(section(data), Section::Sharing | Section::Accounts)
+        section(data) == Section::Accounts
     }
 
     pub fn changed(&mut self, what: Changed, app: &AppHandle, data: &Data) -> Task<Message> {
@@ -703,7 +679,6 @@ impl State {
             Msg::Section(section) => {
                 self.drafts.clear();
                 self.number_drafts.clear();
-                self.headers = None;
                 self.recording = None;
                 self.sync_filter_ids(&data.settings.torrent_filters);
                 Task::batch([
@@ -714,7 +689,6 @@ impl State {
             Msg::Poll => {
                 self.polls += 1;
                 match section(data) {
-                    Section::Sharing => self.load_sharing(app),
                     // The copy queue changes slowly.
                     Section::Accounts if self.polls % 8 == 0 => self.load_mirror(app),
                     _ => Task::none(),
@@ -982,31 +956,6 @@ impl State {
                 s.disabled_players = disabled.into_iter().collect();
             })),
 
-            Msg::Sharing(status) => {
-                self.sharing = Some(status);
-                Task::none()
-            }
-            Msg::Headers(action) => {
-                let content = self.headers.get_or_insert_with(|| {
-                    text_editor::Content::with_text(&data.settings.webhook_headers.join("\n"))
-                });
-                content.perform(action);
-                Task::none()
-            }
-            Msg::SaveHeaders => {
-                let Some(content) = self.headers.take() else {
-                    return Task::none();
-                };
-                let headers: Vec<String> = content
-                    .text()
-                    .lines()
-                    .map(str::trim)
-                    .filter(|l| !l.is_empty())
-                    .map(str::to_owned)
-                    .collect();
-                Task::done(set(move |s| s.webhook_headers = headers.clone()))
-            }
-
             Msg::Presets(presets) => {
                 self.presets = presets;
                 Task::none()
@@ -1268,13 +1217,13 @@ impl State {
         let current = section(data);
         let nav = column(SECTIONS.iter().map(|&(s, label)| {
             button(text(label))
-                .padding([7, 10])
+                .padding([8, 12])
                 .width(Length::Fill)
                 .style(theme::nav_item(s == current))
                 .on_press(wrap(Msg::Section(s)))
                 .into()
         }))
-        .spacing(2)
+        .spacing(4)
         .width(190);
         let s = &data.settings;
         let body: Element<'a, Message> = match current {
@@ -1293,9 +1242,8 @@ impl State {
                     |s, v| s.streaming_detection_enabled = v
                 ),
             ]
-            .spacing(14)
+            .spacing(16)
             .into(),
-            Section::Sharing => self.sharing_view(s),
             Section::Torrents => self.torrents_view(s, data),
             Section::Advanced => self.advanced(s),
         };
@@ -1313,12 +1261,12 @@ impl State {
                     .width(Length::Fill)
                     .style(theme::scrollbar)
                 ]
-                .spacing(28)
+                .spacing(24)
                 .height(Length::Fill),
             ]
             .height(Length::Fill),
         )
-        .padding([20, 28])
+        .padding(24)
         .height(Length::Fill)
         .into()
     }
@@ -1339,10 +1287,10 @@ impl State {
             .on_submit(wrap(Msg::Commit(key)))
             .secure(secure)
             .width(Length::Fill);
-        let mut line = row![input].spacing(6).align_y(Alignment::Center);
+        let mut line = row![input].spacing(8).align_y(Alignment::Center);
         if draft.is_some_and(|d| *d != saved) {
             line =
-                line.push(widgets::primary("Save", Some(wrap(Msg::Commit(key)))).padding([5, 10]));
+                line.push(widgets::primary("Save", Some(wrap(Msg::Commit(key)))).padding([4, 12]));
         }
         line.into()
     }
@@ -1454,7 +1402,7 @@ impl State {
                 "Stops or resumes checking players."
             ),
         ]
-        .spacing(14)
+        .spacing(16)
         .into()
     }
 
@@ -1483,8 +1431,8 @@ impl State {
             value.to_owned()
         };
         let control = row![
-            container(text(shown).font(widgets::MONO).size(13))
-                .padding([6, 10])
+            container(text(shown).font(widgets::MONO).size(14))
+                .padding([8, 12])
                 .width(220)
                 .style(move |theme: &iced::Theme| {
                     let mut style = theme::panel(theme);
@@ -1507,7 +1455,7 @@ impl State {
                 (!value.is_empty()).then(|| wrap(Msg::Recorded(hotkey, String::new())))
             ),
         ]
-        .spacing(6)
+        .spacing(8)
         .align_y(Alignment::Center);
         let hint_text = error.unwrap_or_else(|| hint.to_owned());
         widgets::field(
@@ -1535,7 +1483,7 @@ impl State {
                 (!busy).then(|| wrap(Msg::InstallUpdate)),
             ));
         }
-        let mut content = column![buttons].spacing(6);
+        let mut content = column![buttons].spacing(8);
         if self.installing {
             content = content.push(text(match data.update_progress {
                 Some((done, Some(total))) if total > 0 => {
@@ -1562,13 +1510,13 @@ impl State {
     }
 
     fn accounts<'a>(&'a self, s: &'a Settings, data: &'a Data) -> Element<'a, Message> {
-        let mut list = column![].spacing(10);
+        let mut list = column![].spacing(12);
         for a in &data.accounts {
             let inactive = (a.current && !a.connected) || (a.mirror && !a.mirror_connected);
             let waiting = self.login_busy == Some(a.service);
             let busy = self.login_busy.is_some();
             let mut title = row![text(a.name).font(widgets::BOLD)]
-                .spacing(6)
+                .spacing(8)
                 .align_y(Alignment::Center);
             if a.current {
                 title = title.push(widgets::badge_styled("main list", theme::badge_accent));
@@ -1595,7 +1543,7 @@ impl State {
             } else {
                 "Not logged in".into()
             };
-            let mut actions = row![].spacing(6);
+            let mut actions = row![].spacing(8);
             let service = a.service;
             if !a.current && a.configured && !a.mirror {
                 let label = if waiting {
@@ -1647,11 +1595,11 @@ impl State {
                 widgets::panel(
                     row![
                         column![title, widgets::small(detail)]
-                            .spacing(3)
+                            .spacing(4)
                             .width(Length::Fill),
                         actions
                     ]
-                    .spacing(10)
+                    .spacing(12)
                     .align_y(Alignment::Center),
                 )
                 .width(Length::Fill),
@@ -1671,14 +1619,14 @@ impl State {
                 "Logging in opens the service in your browser. Your list comes from the main service. You can copy every change to the other service too; using it as your main list instead replaces your list after asking."
             ),
         ]
-        .spacing(14);
+        .spacing(16);
         if let Some(status) = self.mirror.as_ref().filter(|m| m.enabled) {
-            page = page.push(self.mirror_panel(status));
+            page = page.push(self.mirror_panel(status, data));
         }
         page.into()
     }
 
-    fn mirror_panel<'a>(&'a self, status: &'a MirrorStatus) -> Element<'a, Message> {
+    fn mirror_panel<'a>(&'a self, status: &'a MirrorStatus, data: &Data) -> Element<'a, Message> {
         const SHOWN: usize = 20;
         let waiting = status.pending.saturating_sub(status.failed.len());
         let mut note = if waiting > 0 {
@@ -1708,7 +1656,7 @@ impl State {
                         button(text(failure.title.clone()))
                             .padding(0)
                             .style(theme::link)
-                            .on_press(Message::OpenAnime(failure.anime_id, DialogTab::Details)),
+                            .on_press(super::open_media(failure.media, data)),
                         widgets::small(failure.error.clone()),
                     ]
                     .spacing(8),
@@ -1740,7 +1688,7 @@ impl State {
     }
 
     fn library<'a>(&'a self, s: &'a Settings) -> Element<'a, Message> {
-        let mut folders = column![].spacing(6);
+        let mut folders = column![].spacing(8);
         if s.library_folders.is_empty() {
             folders = folders.push(widgets::empty("No folders yet."));
         }
@@ -1749,11 +1697,11 @@ impl State {
                 row![
                     text(folder.clone())
                         .font(widgets::MONO)
-                        .size(12.5)
+                        .size(12)
                         .width(Length::Fill),
                     widgets::btn("Remove", Some(wrap(Msg::RemoveFolder(folder.clone())))),
                 ]
-                .spacing(10)
+                .spacing(12)
                 .align_y(Alignment::Center),
             );
         }
@@ -1799,7 +1747,7 @@ impl State {
                 |s, v| s.list_new_episodes_first = v
             ),
         ]
-        .spacing(14)
+        .spacing(16)
         .into()
     }
 
@@ -1826,7 +1774,7 @@ impl State {
                 None
             ),
         ]
-        .spacing(14);
+        .spacing(16);
         if s.update_trigger == UpdateTrigger::AfterDelay {
             page = page.push(widgets::field(
                 "Wait",
@@ -1947,7 +1895,7 @@ impl State {
             ),
         ]
         .spacing(8);
-        let mut content = column![form].spacing(10);
+        let mut content = column![form].spacing(12);
         match &self.test {
             None => {}
             Some(Err(e)) => content = content.push(widgets::error_notice(&e.message)),
@@ -2033,7 +1981,7 @@ impl State {
                                 r.episodes.0
                             ));
                         }
-                        candidates = candidates.push(text(line).size(12.5));
+                        candidates = candidates.push(text(line).size(12));
                     }
                     content = content.push(candidates);
                 }
@@ -2070,111 +2018,8 @@ impl State {
             .width(300),
             list,
         ]
-        .spacing(14)
+        .spacing(16)
         .into()
-    }
-
-    fn sharing_view<'a>(&'a self, s: &'a Settings) -> Element<'a, Message> {
-        let sharing = s.sharing_enabled;
-        let configured = self.sharing.as_ref().is_none_or(|st| st.discord_configured);
-        let mut page = column![
-            widgets::h2("Sharing"),
-            toggle(
-                "Share what I'm watching",
-                Some("Anime whose list entry is private are never shared."),
-                sharing,
-                true,
-                |s, v| s.sharing_enabled = v
-            ),
-            toggle(
-                "Discord status",
-                Some(if configured {
-                    "Shows the episode on your Discord profile (needs the Discord app)."
-                } else {
-                    "No Discord application ID is configured (TRACKER_DISCORD_APP_ID, see README)."
-                }),
-                s.discord_enabled,
-                sharing && configured,
-                |s, v| s.discord_enabled = v
-            ),
-        ]
-        .spacing(14);
-        if let Some(status) = self
-            .sharing
-            .as_ref()
-            .filter(|_| configured && sharing && s.discord_enabled)
-        {
-            let (label, error) = match status.discord {
-                "connecting" => ("Looking for the Discord app…", false),
-                "connected" => ("Connected to Discord", false),
-                "invalidClientId" => ("Discord doesn't recognize the application ID", true),
-                _ => ("Off", false),
-            };
-            page = page.push(if error {
-                text(label).size(12).style(theme::danger)
-            } else {
-                text(label).size(12).style(theme::muted)
-            });
-        }
-        page = page.push(toggle(
-            "Webhook",
-            Some("Sends playing, stopped and updated events as JSON to a URL."),
-            s.webhook_enabled,
-            sharing,
-            |s, v| s.webhook_enabled = v,
-        ));
-        if s.webhook_enabled {
-            if let Some(error) = self
-                .sharing
-                .as_ref()
-                .and_then(|st| st.webhook_error.clone())
-            {
-                page = page.push(
-                    text(format!("Last event failed: {error}"))
-                        .size(12)
-                        .style(theme::danger),
-                );
-            }
-            page = page.push(widgets::field(
-                "URL",
-                self.lazy(Text::WebhookUrl, s, "https://", false),
-                None,
-            ));
-            let editor: Element<'a, Message> = match &self.headers {
-                Some(content) => column![
-                    text_editor(content)
-                        .height(80)
-                        .padding(8)
-                        .style(theme::text_editor)
-                        .on_action(|a| wrap(Msg::Headers(a))),
-                    row![widgets::primary("Save", Some(wrap(Msg::SaveHeaders)))],
-                ]
-                .spacing(6)
-                .into(),
-                None => button(
-                    container(text(if s.webhook_headers.is_empty() {
-                        "No headers. Click to add.".to_owned()
-                    } else {
-                        s.webhook_headers.join("\n")
-                    }))
-                    .padding(8)
-                    .width(Length::Fill)
-                    .style(theme::sunken),
-                )
-                .padding(0)
-                .style(theme::bare)
-                .on_press(wrap(Msg::Headers(text_editor::Action::Click(
-                    iced::Point::ORIGIN,
-                ))))
-                .into(),
-            };
-            page = page.push(widgets::field(
-                "Headers",
-                editor,
-                Some("One “Name: value” per line."),
-            ));
-        }
-        page.into()
     }
 
     fn torrents_view<'a>(&'a self, s: &'a Settings, data: &'a Data) -> Element<'a, Message> {
@@ -2198,7 +2043,7 @@ impl State {
                 |s, v| s.torrent_auto_check = v
             ),
         ]
-        .spacing(14);
+        .spacing(16);
         if s.torrent_auto_check {
             page = page
                 .push(widgets::field(
@@ -2260,7 +2105,7 @@ impl State {
                     self.lazy(Text::TorrentAppPath, s, "", false),
                     widgets::btn("Browse…", Some(wrap(Msg::Pick(Pick::TorrentApp))))
                 ]
-                .spacing(6),
+                .spacing(8),
                 Some("aria2, Deluge, PicoTorrent, qBittorrent, Transmission and µTorrent can be told where to save."),
             ));
         }
@@ -2287,7 +2132,7 @@ impl State {
                             self.lazy(Text::TorrentFolder, s, "", false),
                             widgets::btn("Browse…", Some(wrap(Msg::Pick(Pick::TorrentFolder))))
                         ]
-                        .spacing(6),
+                        .spacing(8),
                         None,
                     ))
                     .push(toggle(
@@ -2306,7 +2151,7 @@ impl State {
                     self.lazy(Text::TorrentFileFolder, s, "", false),
                     widgets::btn("Browse…", Some(wrap(Msg::Pick(Pick::TorrentFileFolder))))
                 ]
-                .spacing(6),
+                .spacing(8),
                 Some("Empty: the app's data folder."),
             ))
             .push(toggle(
@@ -2333,7 +2178,7 @@ impl State {
                         |v| set(move |s| s.torrent_sort_descending = v)
                     ),
                 ]
-                .spacing(6),
+                .spacing(8),
                 None,
             ))
             .push(widgets::h3("Filters"))
@@ -2350,7 +2195,7 @@ impl State {
             let is_editing = fid != 0 && self.editing == Some(fid);
             let head = row![
                 checkbox(filter.enabled)
-                    .size(16)
+                    .size(18)
                     .style(theme::check)
                     .on_toggle(move |v| wrap(Msg::FilterEnabled(index, v))),
                 button(text(filter.name.clone()).font(widgets::BOLD))
@@ -2364,15 +2209,15 @@ impl State {
                 widgets::small(action_label(filter.action)),
                 widgets::spacer(),
                 widgets::btn("↑", (index > 0).then(|| wrap(Msg::MoveFilter(index, -1))))
-                    .padding([3, 8]),
+                    .padding([4, 8]),
                 widgets::btn(
                     "↓",
                     (index + 1 < count).then(|| wrap(Msg::MoveFilter(index, 1)))
                 )
-                .padding([3, 8]),
-                widgets::btn("Remove", Some(wrap(Msg::RemoveFilter(index)))).padding([3, 8]),
+                .padding([4, 8]),
+                widgets::btn("Remove", Some(wrap(Msg::RemoveFilter(index)))).padding([4, 8]),
             ]
-            .spacing(6)
+            .spacing(8)
             .align_y(Alignment::Center);
             let body: Element<'a, Message> = if is_editing {
                 self.filter_editor(index, fid, filter, s, data)
@@ -2433,7 +2278,7 @@ impl State {
         s: &'a Settings,
         data: &'a Data,
     ) -> Element<'a, Message> {
-        let mut conditions = column![].spacing(6);
+        let mut conditions = column![].spacing(8);
         for (j, c) in filter.conditions.iter().enumerate() {
             let cid = self
                 .filter_ids
@@ -2482,9 +2327,9 @@ impl State {
                     container(element).width(Length::FillPortion(3)),
                     container(operator).width(Length::FillPortion(3)),
                     container(value).width(Length::FillPortion(3)),
-                    widgets::btn("−", Some(wrap(Msg::RemoveCondition(i, j)))).padding([3, 9]),
+                    widgets::btn("−", Some(wrap(Msg::RemoveCondition(i, j)))).padding([4, 8]),
                 ]
-                .spacing(6)
+                .spacing(8)
                 .align_y(Alignment::Center),
             );
         }
@@ -2497,7 +2342,7 @@ impl State {
             data.item(id)
                 .map_or_else(|| format!("#{id}"), |item| data.title(item))
         };
-        let mut anime = row![].spacing(6).align_y(Alignment::Center);
+        let mut anime = row![].spacing(8).align_y(Alignment::Center);
         for &id in &filter.anime_ids {
             anime = anime.push(
                 container(
@@ -2510,14 +2355,14 @@ impl State {
                     ]
                     .spacing(4),
                 )
-                .padding([2, 8])
+                .padding([4, 8])
                 .style(theme::badge),
             );
         }
         let mut choices: Vec<Opt<i32>> = data
             .list
             .iter()
-            .map(|item| Opt(item.entry.anime_id, data.title(item)))
+            .map(|item| Opt(item.entry.media.id, data.title(item)))
             .collect();
         choices.sort_by_key(|a| a.1.to_lowercase());
         let anime = column![
@@ -2528,7 +2373,7 @@ impl State {
             .placeholder("Add anime…")
             .width(280),
         ]
-        .spacing(6);
+        .spacing(8);
 
         column![
             widgets::field(
@@ -2581,12 +2426,12 @@ impl State {
                 Some("Limit the filter to these anime; empty means all.")
             ),
         ]
-        .spacing(10)
+        .spacing(12)
         .into()
     }
 
     fn advanced<'a>(&'a self, s: &'a Settings) -> Element<'a, Message> {
-        let mut backups = column![].spacing(6);
+        let mut backups = column![].spacing(8);
         if self.backups.is_empty() {
             backups = backups.push(widgets::empty("No backups yet."));
         }
@@ -2598,7 +2443,7 @@ impl State {
                     widgets::spacer(),
                     widgets::btn("Restore…", Some(wrap(Msg::Restore(b.name.clone())))),
                 ]
-                .spacing(10)
+                .spacing(12)
                 .align_y(Alignment::Center),
             );
         }
@@ -2644,7 +2489,7 @@ impl State {
             .spacing(8),
             widgets::h3("Proxy"),
             widgets::small(
-                "Used for syncing, logins, torrents, the webhook, posters and updates. Leave the host empty to use the Windows proxy settings."
+                "Used for syncing, logins, torrents, posters and updates. Leave the host empty to use the Windows proxy settings."
             ),
             widgets::field(
                 "Type",
@@ -2664,7 +2509,7 @@ impl State {
                 "Replaces the local list, history and unsent changes with Taiga's, and copies its settings. Taiga's files aren't changed; logins aren't imported."
             ),
         ]
-        .spacing(14);
+        .spacing(16);
         let found = self.taiga.as_ref().map_or(&[][..], |t| t.found.as_slice());
         for f in found {
             let path = f.path.display().to_string();
@@ -2677,7 +2522,7 @@ impl State {
                 row![
                     text(path.clone())
                         .font(widgets::MONO)
-                        .size(12.5)
+                        .size(12)
                         .width(Length::Fill),
                     widgets::btn(
                         "Import…",

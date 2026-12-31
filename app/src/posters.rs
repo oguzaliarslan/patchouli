@@ -5,6 +5,7 @@
 //! (so the proxy setting applies) into `<data>/images/`; later requests,
 //! offline ones too, are served from disk.
 
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 use reqwest::header;
@@ -17,6 +18,8 @@ use crate::error::CommandResult;
 const IMAGES_DIR: &str = "images";
 /// Larger responses aren't posters.
 const MAX_BYTES: usize = 10 * 1024 * 1024;
+/// Wider images are scaled down: some sites only have originals of 5000 pixels.
+const MAX_WIDTH: u32 = 600;
 
 pub fn images_dir(data_dir: &Path) -> PathBuf {
     data_dir.join(IMAGES_DIR)
@@ -43,9 +46,26 @@ fn cache_path(dir: &Path, url: &str) -> PathBuf {
     dir.join(format!("{:016x}.{extension}", fnv1a(url)))
 }
 
+/// The image, scaled down to [`MAX_WIDTH`] if it's wider.
+fn shrink(bytes: Vec<u8>) -> Result<Vec<u8>, image::ImageError> {
+    let reader = image::ImageReader::new(Cursor::new(&bytes)).with_guessed_format()?;
+    let (width, height) = reader.into_dimensions()?;
+    if width <= MAX_WIDTH {
+        return Ok(bytes);
+    }
+    let small = image::load_from_memory(&bytes)?
+        .thumbnail(MAX_WIDTH, height)
+        .into_rgb8();
+    let mut out = Cursor::new(Vec::new());
+    small.write_to(&mut out, image::ImageFormat::Jpeg)?;
+    Ok(out.into_inner())
+}
+
 async fn download(url: &str, path: &Path) -> Result<Vec<u8>, String> {
     let response = patchouli_sync::http::client()
         .get(url)
+        // Some sites only serve images to their own pages.
+        .header(header::REFERER, url)
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
@@ -66,6 +86,7 @@ async fn download(url: &str, path: &Path) -> Result<Vec<u8>, String> {
     let data = bytes.to_vec();
     let path = path.to_path_buf();
     crate::host::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        let data = shrink(data).map_err(|e| e.to_string())?;
         let dir = path.parent().ok_or("no folder")?;
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
@@ -186,6 +207,22 @@ pub async fn posters_clear(state: &AppState) -> CommandResult<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_wide_images_are_scaled_down() {
+        let png = |width, height| {
+            let mut out = Cursor::new(Vec::new());
+            image::RgbImage::new(width, height)
+                .write_to(&mut out, image::ImageFormat::Png)
+                .unwrap();
+            out.into_inner()
+        };
+        let small = png(400, 600);
+        assert_eq!(shrink(small.clone()).unwrap(), small);
+        let shrunk = image::load_from_memory(&shrink(png(2400, 3600)).unwrap()).unwrap();
+        assert_eq!((shrunk.width(), shrunk.height()), (600, 900));
+        assert!(shrink(b"not an image".to_vec()).is_err());
+    }
 
     #[test]
     fn cache_names_are_stable() {

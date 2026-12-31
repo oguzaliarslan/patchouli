@@ -14,7 +14,7 @@ pub mod decision;
 pub mod media;
 pub mod session;
 
-use patchouli_core::{Anime, FuzzyDate, ListEntry, ListStatus};
+use patchouli_core::{Anime, FuzzyDate, ListEntry, ListStatus, MediaId};
 
 pub use decision::{Action, Reason, UpdateDecision, decide_update, watched_episode_number};
 pub use session::{
@@ -44,25 +44,25 @@ pub fn entry_with_episode_watched(
     let mut updated = match entry {
         Some(e) if is_in_list(Some(e)) => e.clone(),
         _ => ListEntry {
-            anime_id: anime.id,
+            media: MediaId::anime(anime.id),
             ..ListEntry::default()
         },
     };
     let is_final = anime.episode_count > 0 && episode == anime.episode_count;
-    updated.watched_episodes = episode;
+    updated.progress = episode;
     if episode == 1 && !updated.date_started.is_complete() {
         updated.date_started = today;
     }
     if is_final && !updated.date_completed.is_complete() {
         updated.date_completed = today;
     }
-    if updated.rewatching && is_final {
-        updated.rewatching = false;
-        updated.rewatched_times += 1;
+    if updated.repeating && is_final {
+        updated.repeating = false;
+        updated.repeats += 1;
     }
     if is_final {
         updated.status = ListStatus::Completed;
-    } else if !updated.rewatching {
+    } else if !updated.repeating {
         updated.status = ListStatus::Watching;
     }
     updated
@@ -93,30 +93,30 @@ mod tests {
     #[test]
     fn last_episode_completes_it() {
         let watching = ListEntry {
-            anime_id: 1,
-            watched_episodes: 11,
+            media: MediaId::anime(1),
+            progress: 11,
             status: ListStatus::Watching,
-            rewatching: true,
+            repeating: true,
             ..ListEntry::default()
         };
         let entry = entry_with_episode_watched(&anime(12), Some(&watching), 12, TODAY);
         assert_eq!(entry.status, ListStatus::Completed);
         assert_eq!(entry.date_completed, TODAY);
-        assert!(!entry.rewatching);
-        assert_eq!(entry.rewatched_times, 1);
+        assert!(!entry.repeating);
+        assert_eq!(entry.repeats, 1);
     }
 
     #[test]
     fn rewatching_keeps_its_status() {
         let completed = ListEntry {
-            anime_id: 1,
-            watched_episodes: 3,
+            media: MediaId::anime(1),
+            progress: 3,
             status: ListStatus::Completed,
-            rewatching: true,
+            repeating: true,
             ..ListEntry::default()
         };
         let entry = entry_with_episode_watched(&anime(12), Some(&completed), 4, TODAY);
         assert_eq!(entry.status, ListStatus::Completed);
-        assert_eq!(entry.watched_episodes, 4);
+        assert_eq!(entry.progress, 4);
     }
 }

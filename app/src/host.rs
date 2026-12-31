@@ -29,6 +29,8 @@ pub enum Event {
     LibraryAvailable,
     /// Sequels or recommendations changed.
     DiscoverChanged,
+    /// Local or remote manga library sources, series, or chapters changed.
+    MangaLibraryChanged,
     /// The torrent feed changed.
     Torrents,
     /// What's playing or the update countdown changed.
@@ -67,6 +69,12 @@ static RESTART_REQUESTED: AtomicBool = AtomicBool::new(false);
 /// Returns whether a restart was requested, clearing the flag.
 pub fn take_restart_requested() -> bool {
     RESTART_REQUESTED.swap(false, Ordering::AcqRel)
+}
+
+impl Default for AppHandle {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl AppHandle {

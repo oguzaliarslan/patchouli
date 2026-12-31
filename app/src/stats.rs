@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use patchouli_core::anime::Type;
-use patchouli_core::{Anime, HistoryItem, ListEntry, ListStatus, SeasonName};
+use patchouli_core::{Anime, HistoryItem, ListEntry, ListStatus, MediaKind, SeasonName};
 use patchouli_db::{anime, history, list};
 use serde::Serialize;
 
@@ -37,7 +37,7 @@ fn estimate_episodes(anime: Option<&Anime>, entry: &ListEntry) -> i64 {
     }
     let last = anime
         .map_or(0, |a| a.last_aired_episode)
-        .max(entry.watched_episodes);
+        .max(entry.progress);
     match last {
         n if n < 12 => 12,
         n if n < 24 => 26,
@@ -84,10 +84,9 @@ pub fn compute(
     let mut genres: HashMap<&str, usize> = HashMap::new();
     let mut scores = Vec::new();
     for entry in &entries {
-        let item = anime.get(&entry.anime_id);
+        let item = anime.get(&entry.media.id);
         let count = item.map_or(0, |a| a.episode_count.max(0));
-        let watched =
-            i64::from(entry.watched_episodes) + i64::from(entry.rewatched_times) * i64::from(count);
+        let watched = i64::from(entry.progress) + i64::from(entry.repeats) * i64::from(count);
         stats.episode_count += watched;
         let minutes = estimate_duration(item);
         stats.seconds_watched += watched * minutes * 60;
@@ -95,7 +94,7 @@ pub fn compute(
             entry.status,
             ListStatus::Completed | ListStatus::Dropped | ListStatus::NotInList
         ) {
-            let left = (estimate_episodes(item, entry) - i64::from(entry.watched_episodes)).max(0);
+            let left = (estimate_episodes(item, entry) - i64::from(entry.progress)).max(0);
             stats.seconds_planned += left * minutes * 60;
         }
         if entry.score > 0 {
@@ -167,7 +166,13 @@ fn by_month(history: &[HistoryItem]) -> Vec<(String, usize)> {
 pub fn stats_get(state: &AppState) -> CommandResult<Stats> {
     let db = state.db.lock()?;
     let anime: HashMap<i32, Anime> = anime::all(&db)?.into_iter().map(|a| (a.id, a)).collect();
-    Ok(compute(&anime, &list::all(&db)?, &history::all(&db)?))
+    let mut history = history::all(&db)?;
+    history.retain(|h| h.media.kind == MediaKind::Anime);
+    Ok(compute(
+        &anime,
+        &list::all(&db, MediaKind::Anime)?,
+        &history,
+    ))
 }
 
 /// Every anime of a season, from the current service. They're stored, so
@@ -196,6 +201,8 @@ pub async fn season_get(
 
 #[cfg(test)]
 mod tests {
+    use patchouli_core::MediaId;
+
     use super::*;
 
     fn anime(id: i32, kind: Type, episodes: i32, length: i32, genres: &[&str]) -> Anime {
@@ -211,9 +218,9 @@ mod tests {
 
     fn entry(anime_id: i32, status: ListStatus, watched: i32, score: i32) -> ListEntry {
         ListEntry {
-            anime_id,
+            media: MediaId::anime(anime_id),
             status,
-            watched_episodes: watched,
+            progress: watched,
             score,
             ..ListEntry::default()
         }
@@ -230,7 +237,7 @@ mod tests {
         .map(|a| (a.id, a))
         .collect();
         let mut rewatched = entry(1, ListStatus::Completed, 12, 80);
-        rewatched.rewatched_times = 1;
+        rewatched.repeats = 1;
         let entries = vec![
             rewatched,
             entry(2, ListStatus::Completed, 1, 60),
@@ -265,8 +272,9 @@ mod tests {
                 .timestamp();
             HistoryItem {
                 id: 0,
-                anime_id: 1,
-                episode: 1,
+                media: MediaId::anime(1),
+                progress: 1,
+                volumes: 0,
                 time,
             }
         };

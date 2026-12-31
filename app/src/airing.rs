@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::host::{AppHandle, Event};
-use patchouli_core::{Anime, ListEntry, ListStatus};
+use patchouli_core::{Anime, ListEntry, ListStatus, MediaKind};
 use patchouli_db::{anime, list, meta};
 
 /// `meta` key holding the last episode notified per anime, as JSON.
@@ -46,7 +46,7 @@ fn aired(
     entries
         .iter()
         .filter(|e| e.status == ListStatus::Watching && !e.pending_delete)
-        .filter_map(|e| anime.get(&e.anime_id))
+        .filter_map(|e| anime.get(&e.media.id))
         .filter(|a| a.next_episode_time > 0 && a.next_episode_time <= now)
         .map(|a| {
             let episode = a.last_aired_episode + 1;
@@ -61,17 +61,17 @@ fn aired(
 }
 
 fn notification_text(episodes: &[(String, i32)]) -> (String, String) {
-    match episodes {
-        [(title, episode)] => (format!("Episode {episode} of {title} aired"), String::new()),
-        _ => (
-            format!("{} new episodes aired", episodes.len()),
-            episodes
-                .iter()
-                .map(|(title, episode)| format!("{title} #{episode}"))
-                .collect::<Vec<_>>()
-                .join("\n"),
-        ),
-    }
+    let heading = if episodes.len() == 1 {
+        "New episode aired".to_owned()
+    } else {
+        format!("{} new episodes aired", episodes.len())
+    };
+    let body = episodes
+        .iter()
+        .map(|(title, episode)| format!("{title} #{episode}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    (heading, body)
 }
 
 fn load_notified(db: &patchouli_db::Connection) -> HashMap<i32, i32> {
@@ -99,7 +99,7 @@ async fn check(app: &AppHandle) -> Result<(), Box<dyn std::error::Error + Send +
     let (due, titles) = crate::host::spawn_blocking(move || -> AiringCheckResult {
         let state = handle.state();
         let db = state.db.lock().unwrap_or_else(|e| e.into_inner());
-        let entries = list::all(&db)?;
+        let entries = list::all(&db, MediaKind::Anime)?;
         let anime: HashMap<i32, Anime> = anime::all(&db)?.into_iter().map(|a| (a.id, a)).collect();
         let mut notified = load_notified(&db);
         let due = aired(&entries, &anime, &notified, now);
@@ -109,18 +109,16 @@ async fn check(app: &AppHandle) -> Result<(), Box<dyn std::error::Error + Send +
                 notified.insert(a.anime_id, a.episode);
             }
             // Forget anime no longer in the list.
-            notified.retain(|id, _| entries.iter().any(|e| e.anime_id == *id));
+            notified.retain(|id, _| entries.iter().any(|e| e.media.id == *id));
             meta::set(&db, META_NOTIFIED, &serde_json::to_string(&notified)?)?;
         }
         let mut display = crate::library::display_titles(&db)?;
         let titles: Vec<(String, i32)> = announced
             .iter()
             .filter_map(|a| {
-                let title = display.remove(&a.anime_id).or_else(|| {
-                    anime
-                        .get(&a.anime_id)
-                        .map(|x| crate::sharing::preferred_title(x, state))
-                })?;
+                let title = display
+                    .remove(&a.anime_id)
+                    .or_else(|| anime.get(&a.anime_id).map(|x| state.title(&x.titles)))?;
                 Some((title, a.episode))
             })
             .collect();
@@ -191,11 +189,13 @@ pub fn start(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    use patchouli_core::MediaId;
+
     use super::*;
 
     fn entry(anime_id: i32, status: ListStatus) -> ListEntry {
         ListEntry {
-            anime_id,
+            media: MediaId::anime(anime_id),
             status,
             ..ListEntry::default()
         }
@@ -259,7 +259,7 @@ mod tests {
     fn notification_texts() {
         assert_eq!(
             notification_text(&[("Frieren".into(), 7)]),
-            ("Episode 7 of Frieren aired".into(), String::new())
+            ("New episode aired".into(), "Frieren #7".into())
         );
         assert_eq!(
             notification_text(&[("Frieren".into(), 7), ("Dandadan".into(), 3)]),

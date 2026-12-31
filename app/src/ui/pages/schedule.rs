@@ -5,7 +5,7 @@ use iced::widget::{Space, button, column, container, mouse_area, row, text};
 use iced::{Alignment, Element, Length, Task};
 use serde::{Deserialize, Serialize};
 
-use super::{Changed, Target, anime_menu};
+use super::{Changed, Target, media_menu};
 use crate::host::AppHandle;
 use crate::sync::ListItem;
 use crate::ui::format::{self, NextAiring};
@@ -83,7 +83,7 @@ fn rows(data: &Data) -> Vec<Row<'_>> {
             }
             Scope::List => format::follows_airing(&i.entry),
         })
-        .filter(|i| !(hide && format::is_nsfw(i.anime.as_ref())))
+        .filter(|i| !(hide && i.is_adult()))
         .filter_map(|item| format::next_airing(item.anime.as_ref()).map(|next| Row { item, next }))
         .collect();
     rows.sort_by_key(|r| r.next.time);
@@ -109,7 +109,7 @@ fn slots_between<'a>(rows: &[Row<'a>], start: i64, end: i64) -> Vec<Slot<'a>> {
                 time: row.next.time + k * WEEK_SECONDS,
                 estimate: k != 0,
                 behind: if k == 0 {
-                    (row.next.episode - 1 - row.item.entry.watched_episodes).max(0)
+                    (row.next.episode - 1 - row.item.entry.progress).max(0)
                 } else {
                     0
                 },
@@ -175,7 +175,7 @@ impl State {
                 Task::none()
             }
             Msg::Menu(anime_id) => match data.item(anime_id) {
-                Some(item) => Task::done(anime_menu(&Target::from_item(item, data), data)),
+                Some(item) => Task::done(media_menu(&Target::from_item(item, data), data)),
                 None => Task::none(),
             },
         }
@@ -292,7 +292,7 @@ impl State {
                 }
             }
         };
-        widgets::page(column![header, toolbar, body].spacing(14))
+        widgets::page(column![header, toolbar, body].spacing(16))
     }
 }
 
@@ -340,7 +340,7 @@ fn week_view<'a>(days: &[NaiveDate], slots: &[Slot<'a>], data: &'a Data) -> Elem
     let today = date_of(data.now);
     let columns = days.iter().map(|&day| {
         let is_today = day == today;
-        let mut list = column![].spacing(6);
+        let mut list = column![].spacing(8);
         let day_slots: Vec<&Slot<'a>> = slots.iter().filter(|s| date_of(s.time) == day).collect();
         let now_at = if is_today {
             day_slots
@@ -361,7 +361,7 @@ fn week_view<'a>(days: &[NaiveDate], slots: &[Slot<'a>], data: &'a Data) -> Elem
         }
         let head = column![
             text(day.format("%a").to_string())
-                .size(11.5)
+                .size(12)
                 .style(theme::muted),
             text(day.day().to_string())
                 .size(18)
@@ -419,16 +419,16 @@ fn week_slot<'a>(slot: &Slot<'a>, data: &'a Data) -> Element<'a, Message> {
     let content = column![
         row![
             widgets::poster(&data.posters, url, &title, 28.0),
-            button(text(title.clone()).size(12.5).font(widgets::BOLD))
+            button(text(title.clone()).size(12).font(widgets::BOLD))
                 .padding(0)
                 .style(theme::link)
-                .on_press(Message::OpenAnime(item.entry.anime_id, DialogTab::Details)),
+                .on_press(Message::OpenAnime(item.entry.media.id, DialogTab::Details)),
         ]
-        .spacing(6),
+        .spacing(8),
         widgets::small(detail),
         status_badge(slot.time, data.now),
     ]
-    .spacing(3);
+    .spacing(4);
     let content = container(content).style(move |_: &iced::Theme| iced::widget::container::Style {
         text_color: None,
         ..Default::default()
@@ -446,7 +446,7 @@ fn week_slot<'a>(slot: &Slot<'a>, data: &'a Data) -> Element<'a, Message> {
         }),
         &slot_tip(slot, &title),
     );
-    with_menu(tipped, item.entry.anime_id)
+    with_menu(tipped, item.entry.media.id)
 }
 
 fn month_view<'a>(
@@ -460,15 +460,15 @@ fn month_view<'a>(
         row(days.iter().take(7).map(|d| {
             container(
                 text(d.format("%a").to_string())
-                    .size(11.5)
+                    .size(12)
                     .style(theme::muted),
             )
             .width(Length::FillPortion(1))
             .into()
         }))
-        .spacing(6)
+        .spacing(8)
     ]
-    .spacing(6);
+    .spacing(8);
     for week in days.chunks(7) {
         let cells = week.iter().map(|&day| {
             let outside = month.is_some_and(|m| day.month() != m);
@@ -485,7 +485,7 @@ fn month_view<'a>(
                         theme::soft
                     })
             ]
-            .spacing(3);
+            .spacing(4);
             for slot in slots.iter().filter(|s| date_of(s.time) == day) {
                 let title = data.title(slot.item);
                 let chip = button(
@@ -494,13 +494,9 @@ fn month_view<'a>(
                             .size(11)
                             .wrapping(text::Wrapping::None)
                             .style(theme::muted),
-                        container(
-                            text(title.clone())
-                                .size(11.5)
-                                .wrapping(text::Wrapping::None)
-                        )
-                        .width(Length::Fill)
-                        .clip(true),
+                        container(text(title.clone()).size(12).wrapping(text::Wrapping::None))
+                            .width(Length::Fill)
+                            .clip(true),
                         text(slot.episode.to_string())
                             .size(11)
                             .wrapping(text::Wrapping::None)
@@ -509,20 +505,20 @@ fn month_view<'a>(
                     .spacing(4)
                     .align_y(Alignment::Center),
                 )
-                .padding([1, 4])
+                .padding([4, 4])
                 .width(Length::Fill)
                 .style(theme::plain)
                 .on_press(Message::OpenAnime(
-                    slot.item.entry.anime_id,
+                    slot.item.entry.media.id,
                     DialogTab::Details,
                 ));
                 list = list.push(with_menu(
                     widgets::tip_over(chip, &slot_tip(slot, &title)),
-                    slot.item.entry.anime_id,
+                    slot.item.entry.media.id,
                 ));
             }
             container(list)
-                .padding(6)
+                .padding(8)
                 .width(Length::FillPortion(1))
                 .height(Length::Shrink)
                 .clip(true)
@@ -539,7 +535,7 @@ fn month_view<'a>(
                 })
                 .into()
         });
-        grid = grid.push(row(cells).spacing(6).height(Length::Shrink));
+        grid = grid.push(row(cells).spacing(8).height(Length::Shrink));
     }
     grid.into()
 }
@@ -569,12 +565,12 @@ fn list_view<'a>(rows: &[Row<'a>], data: &'a Data) -> Element<'a, Message> {
     }
     let mut page = column![].spacing(16);
     for (_, label, items) in groups {
-        let mut list = column![].spacing(2);
+        let mut list = column![].spacing(4);
         for r in items {
             let item = r.item;
             let title = data.title(item);
             let total = item.anime.as_ref().map_or(0, |a| a.episode_count);
-            let behind = r.next.episode - 1 - item.entry.watched_episodes;
+            let behind = r.next.episode - 1 - item.entry.progress;
             let url = item
                 .anime
                 .as_ref()
@@ -597,18 +593,18 @@ fn list_view<'a>(rows: &[Row<'a>], data: &'a Data) -> Element<'a, Message> {
                     button(text(title.clone()).font(widgets::BOLD))
                         .padding(0)
                         .style(theme::link)
-                        .on_press(Message::OpenAnime(item.entry.anime_id, DialogTab::Details)),
+                        .on_press(Message::OpenAnime(item.entry.media.id, DialogTab::Details)),
                     widgets::small(detail),
                 ]
-                .spacing(2)
+                .spacing(4)
                 .width(Length::Fill),
                 status_badge(r.next.time, data.now),
             ]
             .spacing(12)
             .align_y(Alignment::Center);
             list = list.push(with_menu(
-                container(line).padding([6, 4]),
-                item.entry.anime_id,
+                container(line).padding([8, 4]),
+                item.entry.media.id,
             ));
         }
         page = page.push(column![widgets::h2(label), list].spacing(8));

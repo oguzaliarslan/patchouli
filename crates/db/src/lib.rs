@@ -18,6 +18,8 @@ pub mod anime_settings;
 pub mod history;
 pub mod id_map;
 pub mod list;
+pub mod manga;
+pub mod manga_reader;
 pub mod meta;
 pub mod migrations;
 pub mod queue;
@@ -74,6 +76,23 @@ pub fn open(path: impl AsRef<Path>) -> Result<Connection> {
     Ok(conn)
 }
 
+/// Reads the database at `path` into memory and migrates that copy, leaving the
+/// file as it is.
+pub fn open_copy(path: impl AsRef<Path>) -> Result<Connection> {
+    let file = Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    let mut conn = Connection::open_in_memory()?;
+    rusqlite::backup::Backup::new(&file, &mut conn)?.run_to_completion(
+        1000,
+        std::time::Duration::ZERO,
+        None,
+    )?;
+    configure(&mut conn)?;
+    Ok(conn)
+}
+
 /// Opens an in-memory database with the current schema, for tests.
 pub fn open_in_memory() -> Result<Connection> {
     let mut conn = Connection::open_in_memory()?;
@@ -89,24 +108,32 @@ fn configure(conn: &mut Connection) -> Result<()> {
     migrations::run(conn)
 }
 
-/// Deletes anime, list entries, per-anime settings, history and the queue.
+/// Deletes service-tied data (metadata, list, per-anime settings, history,
+/// queues and related entries) and clears
+/// tracker links on [`manga_reader::LibrarySeries`].
 ///
-/// Anime IDs differ between services, so this is needed before data from
-/// another service can be loaded. `meta` is kept.
+/// IDs differ between services, so this is needed before data from another
+/// service can be loaded. `meta` and service-independent reader library tables
+/// (`library_series`, `library_chapters`) are kept.
 pub fn clear_service_data(conn: &Connection) -> Result<()> {
     in_transaction(conn, |conn| {
         for table in [
             "anime",
-            "anime_list",
             "anime_settings",
             "history",
-            "queue",
+            "list",
+            "manga",
             "mirror_queue",
+            "queue",
             "related",
             "related_checked",
         ] {
             conn.execute(&format!("DELETE FROM {table}"), [])?;
         }
+        conn.execute(
+            "UPDATE library_series SET tracker_service = NULL, tracker_manga_id = NULL",
+            [],
+        )?;
         Ok(())
     })
 }
@@ -130,7 +157,7 @@ pub fn in_transaction<T>(conn: &Connection, f: impl FnOnce(&Connection) -> Resul
 /// Whether the database holds a list or unsent changes.
 pub fn has_list_data(conn: &Connection) -> Result<bool> {
     Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM anime_list) OR EXISTS(SELECT 1 FROM queue)",
+        "SELECT EXISTS(SELECT 1 FROM list) OR EXISTS(SELECT 1 FROM queue)",
         [],
         |row| row.get(0),
     )?)
@@ -148,6 +175,8 @@ pub fn table_names(conn: &Connection) -> Result<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
+    use patchouli_core::MediaId;
+
     use super::*;
 
     #[test]
@@ -157,10 +186,13 @@ mod tests {
             table_names(&conn).unwrap(),
             [
                 "anime",
-                "anime_list",
                 "anime_settings",
                 "history",
                 "id_map",
+                "library_chapters",
+                "library_series",
+                "list",
+                "manga",
                 "meta",
                 "mirror_queue",
                 "queue",
@@ -171,27 +203,79 @@ mod tests {
     }
 
     #[test]
-    fn clear_service_data_keeps_meta() {
+    fn clear_service_data_keeps_meta_and_reader_library() {
         let conn = open_in_memory().unwrap();
         meta::set(&conn, "service", "anilist").unwrap();
+        let berserk = MediaId::manga(2);
         list::upsert(
             &conn,
             &patchouli_core::ListEntry {
-                anime_id: 1,
+                media: berserk,
                 ..Default::default()
             },
         )
         .unwrap();
-        history::add(&conn, 1, 1, 0).unwrap();
-        assert!(has_list_data(&conn).unwrap());
+        history::add(&conn, berserk, 10, 1, 100).unwrap();
+        queue::upsert(
+            &conn,
+            &patchouli_core::QueueItem {
+                media: berserk,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        manga::upsert(&conn, &manga::sample(2)).unwrap();
 
+        // Populate service-independent reader library + link to tracker.
+        let series_id = manga_reader::upsert_series(
+            &conn,
+            &manga_reader::LibrarySeries {
+                source_id: "mangadex".into(),
+                external_id: "berserk".into(),
+                title: "Berserk".into(),
+                tracker_service: Some(patchouli_core::ServiceId::AniList),
+                tracker_manga_id: Some(30002),
+                reading_mode: "DoubleRtl".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let chapter_id = manga_reader::upsert_chapter(
+            &conn,
+            &manga_reader::LibraryChapter {
+                series_id,
+                external_id: "ch1".into(),
+                title: "Chapter 1".into(),
+                chapter_num: Some(1.0),
+                read_page: 12,
+                page_count: 20,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        assert!(has_list_data(&conn).unwrap());
         clear_service_data(&conn).unwrap();
         assert!(!has_list_data(&conn).unwrap());
         assert!(history::all(&conn).unwrap().is_empty());
+        assert!(manga::all(&conn).unwrap().is_empty());
+
+        // Meta preserved.
         assert_eq!(
             meta::get(&conn, "service").unwrap().as_deref(),
             Some("anilist")
         );
+
+        // Reader library preserved, with tracker link NULLed out.
+        let series = manga_reader::get_series(&conn, series_id).unwrap().unwrap();
+        assert_eq!(series.title, "Berserk");
+        assert_eq!(series.reading_mode, "DoubleRtl");
+        assert_eq!(series.tracker_service, None);
+        assert_eq!(series.tracker_manga_id, None);
+        let chapter = manga_reader::get_chapter(&conn, chapter_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(chapter.read_page, 12);
     }
 
     #[test]

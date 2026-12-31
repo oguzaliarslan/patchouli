@@ -11,12 +11,12 @@ mod hotkeys;
 mod instance;
 mod library;
 mod logging;
+pub mod manga;
 mod paths;
 mod playback;
 mod posters;
 mod recognition;
 mod resources;
-mod sharing;
 mod stats;
 mod sync;
 mod taiga;
@@ -37,10 +37,10 @@ use patchouli_sync::{AccountsFile, Synchronizer};
 use serde::Serialize;
 
 use crate::credentials::KeyringStore;
-use crate::error::CommandResult;
-use crate::host::{AppHandle, Event, WeakAppHandle};
+pub use crate::error::{CommandError, CommandResult};
+use crate::host::WeakAppHandle;
+pub use crate::host::{AppHandle, Event};
 use crate::recognition::RecognitionCache;
-use crate::sharing::Sharing;
 use crate::tracking::Tracker;
 
 /// Shared backend state.
@@ -56,13 +56,13 @@ pub struct AppState {
     sync: Arc<Synchronizer>,
     recognition: Arc<RecognitionCache>,
     tracker: Tracker,
-    sharing: Sharing,
     torrents: torrents::Torrents,
     available: available::Available,
     airing: airing::Airing,
     discover: discover::Discover,
     compare: compare::Compare,
     updates: update::Updates,
+    pub manga: manga::Reader,
     /// Held while a login is in progress.
     login: tokio::sync::Mutex<()>,
 }
@@ -70,6 +70,12 @@ pub struct AppState {
 impl AppState {
     pub(crate) fn app(&self) -> Option<AppHandle> {
         self.app.upgrade()
+    }
+
+    /// The title in the language chosen in the settings.
+    fn title(&self, titles: &patchouli_core::anime::Titles) -> String {
+        let language = self.settings.get().app_title_language;
+        titles.preferred(language).to_owned()
     }
 }
 
@@ -96,14 +102,11 @@ pub fn app_info(state: &AppState) -> CommandResult<AppInfo> {
         portable: state.portable,
         schema_version: migrations::version(&db)?,
         anime_count: anime::count(&db)?,
-        list_count: list::all(&db)?.len(),
+        list_count: list::all(&db, patchouli_core::MediaKind::Anime)?.len()
+            + list::all(&db, patchouli_core::MediaKind::Manga)?.len(),
         history_count: history::all(&db)?.len(),
         queue_count: queue::all(&db)?.len(),
     })
-}
-
-pub fn settings_get(state: &AppState) -> Settings {
-    state.settings.get()
 }
 
 /// Saves `settings` and returns the keys that changed.
@@ -134,12 +137,6 @@ fn init_state(
         // Relation rules depend on the service's IDs.
         if keys.contains("sync.service") {
             cache.invalidate();
-        }
-        if keys
-            .iter()
-            .any(|k| k.starts_with("sharing.") || k == "app.titleLanguage")
-        {
-            sharing::schedule_update(&handle);
         }
         if keys.iter().any(|k| k.starts_with("track.update.")) && handle.try_state().is_some() {
             tracking::settings_changed(&handle, new);
@@ -178,11 +175,6 @@ fn init_state(
 
     let players = resources::players(&data_dir.path);
     let tracker = Tracker::new(players, &settings.get());
-    let (sharing, discord) = Sharing::new();
-    if let Some(discord) = discord {
-        crate::host::spawn(discord);
-    }
-
     let db = patchouli_db::open(data_dir.path.join(patchouli_db::FILE_NAME))?;
     meta::set(&db, "version", &version)?;
     let db = Arc::new(Mutex::new(db));
@@ -195,7 +187,6 @@ fn init_state(
         };
         if event == patchouli_sync::SyncEvent::ListChanged {
             cache.invalidate();
-            sharing::schedule_update(&handle);
             if handle.try_state().is_some() {
                 torrents::refilter(&handle);
                 // New anime in the list can match more files.
@@ -221,13 +212,13 @@ fn init_state(
         sync: Arc::new(sync),
         recognition,
         tracker,
-        sharing,
         torrents,
         available: available::Available::default(),
         airing: airing::Airing::default(),
         discover: discover::Discover::default(),
         compare: compare::Compare::default(),
         updates: update::Updates::default(),
+        manga: manga::Reader::new()?,
         login: tokio::sync::Mutex::new(()),
     })
 }

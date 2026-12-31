@@ -218,15 +218,15 @@ impl Widget<Message, iced::Theme, iced::Renderer> for CursorTracker<'_> {
 // --- Text ----------------------------------------------------------------------
 
 pub fn h1<'a>(label: impl text::IntoFragment<'a>) -> text::Text<'a> {
-    text(label).size(22).font(HEAVY)
+    text(label).size(theme::type_scale::DISPLAY).font(HEAVY)
 }
 
 pub fn h2<'a>(label: impl text::IntoFragment<'a>) -> text::Text<'a> {
-    text(label).size(16).font(BOLD)
+    text(label).size(theme::type_scale::TITLE).font(BOLD)
 }
 
 pub fn h3<'a>(label: impl text::IntoFragment<'a>) -> text::Text<'a> {
-    text(label).size(14).font(BOLD)
+    text(label).size(theme::type_scale::SUBHEAD).font(BOLD)
 }
 
 pub fn muted<'a>(label: impl text::IntoFragment<'a>) -> text::Text<'a> {
@@ -234,13 +234,15 @@ pub fn muted<'a>(label: impl text::IntoFragment<'a>) -> text::Text<'a> {
 }
 
 pub fn small<'a>(label: impl text::IntoFragment<'a>) -> text::Text<'a> {
-    text(label).size(12).style(theme::muted)
+    text(label)
+        .size(theme::type_scale::CAPTION)
+        .style(theme::muted)
 }
 
-/// Small uppercase heading over a group of fields or cards.
+/// Small uppercase heading over a group of fields, columns, or navigation items.
 pub fn label<'a>(label: &str) -> text::Text<'a> {
     text(label.to_uppercase())
-        .size(10.5)
+        .size(theme::type_scale::MICRO)
         .font(BOLD)
         .style(theme::muted)
 }
@@ -248,11 +250,11 @@ pub fn label<'a>(label: &str) -> text::Text<'a> {
 pub fn badge<'a>(label: impl text::IntoFragment<'a>) -> Element<'a, Message> {
     container(
         text(label)
-            .size(11)
+            .size(theme::type_scale::MICRO)
             .font(BOLD)
             .wrapping(text::Wrapping::None),
     )
-    .padding([0, 6])
+    .padding([4, 8])
     .style(theme::badge)
     .into()
 }
@@ -263,11 +265,11 @@ pub fn badge_styled<'a>(
 ) -> Element<'a, Message> {
     container(
         text(label)
-            .size(11)
+            .size(theme::type_scale::MICRO)
             .font(BOLD)
             .wrapping(text::Wrapping::None),
     )
-    .padding([0, 6])
+    .padding([4, 8])
     .style(style)
     .into()
 }
@@ -288,7 +290,7 @@ fn labelled<'a>(
                 icons::icon(i, size)
             };
             row![glyph, text(label.to_owned())]
-                .spacing(6)
+                .spacing(theme::space::SM)
                 .align_y(Alignment::Center)
                 .into()
         }
@@ -296,12 +298,17 @@ fn labelled<'a>(
     }
 }
 
-/// The default bordered button.
+/// The default bordered button (32px target on 4/8pt scale).
 pub fn btn<'a>(label: &str, on_press: Option<Message>) -> button::Button<'a, Message> {
-    button(labelled(None, label, 16.0, on_press.is_none()))
-        .padding([5, 12])
-        .style(theme::secondary)
-        .on_press_maybe(on_press)
+    button(labelled(
+        None,
+        label,
+        theme::icon_size::MD,
+        on_press.is_none(),
+    ))
+    .padding([4, 12])
+    .style(theme::secondary)
+    .on_press_maybe(on_press)
 }
 
 pub fn btn_icon<'a>(
@@ -309,35 +316,55 @@ pub fn btn_icon<'a>(
     label: &str,
     on_press: Option<Message>,
 ) -> button::Button<'a, Message> {
-    button(labelled(Some(icon), label, 15.0, on_press.is_none()))
-        .padding([5, 12])
-        .style(theme::secondary)
-        .on_press_maybe(on_press)
+    button(labelled(
+        Some(icon),
+        label,
+        theme::icon_size::MD,
+        on_press.is_none(),
+    ))
+    .padding([4, 12])
+    .style(theme::secondary)
+    .on_press_maybe(on_press)
 }
 
 pub fn primary<'a>(label: &str, on_press: Option<Message>) -> button::Button<'a, Message> {
-    button(labelled(None, label, 16.0, on_press.is_none()))
-        .padding([5, 14])
-        .style(theme::primary)
-        .on_press_maybe(on_press)
+    button(labelled(
+        None,
+        label,
+        theme::icon_size::MD,
+        on_press.is_none(),
+    ))
+    .padding([4, 16])
+    .style(theme::primary)
+    .on_press_maybe(on_press)
 }
 
 pub fn ghost<'a>(label: &str, on_press: Option<Message>) -> button::Button<'a, Message> {
-    button(labelled(None, label, 16.0, on_press.is_none()))
-        .padding([5, 10])
-        .style(theme::ghost)
-        .on_press_maybe(on_press)
+    button(labelled(
+        None,
+        label,
+        theme::icon_size::MD,
+        on_press.is_none(),
+    ))
+    .padding([4, 8])
+    .style(theme::ghost)
+    .on_press_maybe(on_press)
 }
 
 pub fn danger<'a>(label: &str, on_press: Option<Message>) -> button::Button<'a, Message> {
-    button(labelled(None, label, 16.0, on_press.is_none()))
-        .padding([5, 12])
-        .style(theme::danger_button)
-        .on_press_maybe(on_press)
+    button(labelled(
+        None,
+        label,
+        theme::icon_size::MD,
+        on_press.is_none(),
+    ))
+    .padding([4, 12])
+    .style(theme::danger_button)
+    .on_press_maybe(on_press)
 }
 
 pub fn link<'a>(label: &str, on_press: Message) -> button::Button<'a, Message> {
-    button(text(label.to_owned()).size(12))
+    button(text(label.to_owned()).size(theme::type_scale::CAPTION))
         .padding(0)
         .style(theme::link)
         .on_press(on_press)
@@ -346,12 +373,12 @@ pub fn link<'a>(label: &str, on_press: Message) -> button::Button<'a, Message> {
 /// A square icon-only button with a tooltip.
 pub fn icon_button<'a>(icon: Icon, tip: &str, on_press: Option<Message>) -> Element<'a, Message> {
     let glyph = if on_press.is_none() {
-        icons::icon_disabled(icon, 16.0)
+        icons::icon_disabled(icon, theme::icon_size::MD)
     } else {
-        icons::icon(icon, 16.0)
+        icons::icon(icon, theme::icon_size::MD)
     };
     let button = button(glyph)
-        .padding(6)
+        .padding(theme::space::SM)
         .style(theme::ghost)
         .on_press_maybe(on_press);
     tip_over(button, tip)
@@ -360,12 +387,12 @@ pub fn icon_button<'a>(icon: Icon, tip: &str, on_press: Option<Message>) -> Elem
 pub fn tip_over<'a>(content: impl Into<Element<'a, Message>>, tip: &str) -> Element<'a, Message> {
     tooltip(
         content,
-        container(text(tip.to_owned()).size(12))
+        container(text(tip.to_owned()).size(theme::type_scale::CAPTION))
             .padding([4, 8])
             .style(theme::toast),
         tooltip::Position::Bottom,
     )
-    .gap(4)
+    .gap(theme::space::XS)
     .into()
 }
 
@@ -376,14 +403,14 @@ pub fn segmented<'a, T: Copy + PartialEq + 'a>(
     on_select: impl Fn(T) -> Message + 'a,
 ) -> Element<'a, Message> {
     let buttons = options.iter().map(|&(value, label)| {
-        button(text(label.to_owned()).size(12.5))
-            .padding([3, 10])
+        button(text(label.to_owned()).size(theme::type_scale::CAPTION))
+            .padding([4, 12])
             .style(theme::segment(value == selected))
             .on_press(on_select(value))
             .into()
     });
-    container(row(buttons).spacing(2))
-        .padding(2)
+    container(row(buttons).spacing(theme::space::XS))
+        .padding(theme::space::XS)
         .style(theme::segment_group)
         .into()
 }
@@ -397,10 +424,18 @@ pub fn tabs<'a, T: Copy + PartialEq + 'a>(
     let buttons = options.into_iter().map(|(value, label, count)| {
         let active = value == selected;
         let mut content = row![text(label).font(if active { BOLD } else { FONT })]
-            .spacing(6)
+            .spacing(theme::space::SM)
             .align_y(Alignment::Center);
         if let Some(count) = count {
-            content = content.push(text(count.to_string()).size(11.5).style(theme::muted));
+            content = content.push(
+                container(
+                    text(count.to_string())
+                        .size(theme::type_scale::MICRO)
+                        .font(BOLD),
+                )
+                .padding([0, 8])
+                .style(theme::nav_count(active)),
+            );
         }
         let underline = container(Space::new().height(2).width(Length::Fill)).style(
             move |theme: &iced::Theme| container::Style {
@@ -410,7 +445,7 @@ pub fn tabs<'a, T: Copy + PartialEq + 'a>(
         );
         column![
             button(content)
-                .padding([6, 10])
+                .padding([8, 12])
                 .style(theme::tab(active))
                 .on_press(on_select(value)),
             underline
@@ -419,9 +454,11 @@ pub fn tabs<'a, T: Copy + PartialEq + 'a>(
         .into()
     });
     column![
-        scrollable(row(buttons).spacing(4)).direction(scrollable::Direction::Horizontal(
-            scrollable::Scrollbar::new().width(0).scroller_width(0)
-        )),
+        scrollable(row(buttons).spacing(theme::space::XS)).direction(
+            scrollable::Direction::Horizontal(
+                scrollable::Scrollbar::new().width(0).scroller_width(0)
+            )
+        ),
         divider()
     ]
     .into()
@@ -431,7 +468,7 @@ pub fn tabs<'a, T: Copy + PartialEq + 'a>(
 
 pub fn input<'a>(placeholder: &str, value: &str) -> text_input::TextInput<'a, Message> {
     text_input(placeholder, value)
-        .padding([6, 9])
+        .padding([4, 12])
         .style(theme::input)
 }
 
@@ -441,7 +478,7 @@ pub fn select<'a, T: ToString + PartialEq + Clone + 'a>(
     on_select: impl Fn(T) -> Message + 'a,
 ) -> pick_list::PickList<'a, T, impl std::borrow::Borrow<[T]> + 'a, T, Message> {
     pick_list(options, selected, on_select)
-        .padding([5, 9])
+        .padding([4, 12])
         .style(theme::select)
         .menu_style(theme::select_menu)
 }
@@ -454,7 +491,7 @@ pub fn check<'a>(
     let mut check = checkbox(checked)
         .label(label.to_owned())
         .size(16)
-        .spacing(8)
+        .spacing(theme::space::SM)
         .style(theme::check);
     if let Some(f) = on_toggle {
         check = check.on_toggle(f);
@@ -479,17 +516,19 @@ pub fn toggle<'a>(
     } else {
         text(label.to_owned())
     };
-    let mut words = column![title].spacing(2);
+    let mut words = column![title].spacing(theme::space::XS);
     if let Some(d) = description {
         let desc = if disabled {
-            text(d.to_owned()).size(12).style(theme::faint)
+            text(d.to_owned())
+                .size(theme::type_scale::CAPTION)
+                .style(theme::faint)
         } else {
             small(d.to_owned())
         };
         words = words.push(desc);
     }
     row![switch, words.width(Length::Fill)]
-        .spacing(10)
+        .spacing(theme::space::MD)
         .align_y(Alignment::Start)
         .into()
 }
@@ -500,17 +539,19 @@ pub fn field<'a>(
     control: impl Into<Element<'a, Message>>,
     hint: Option<&str>,
 ) -> Element<'a, Message> {
-    let mut right = column![control.into()].spacing(4).width(Length::Fill);
+    let mut right = column![control.into()]
+        .spacing(theme::space::XS)
+        .width(Length::Fill);
     if let Some(hint) = hint {
         right = right.push(small(hint.to_owned()));
     }
     row![
         container(text(label.to_owned()).style(theme::soft))
-            .width(170)
-            .padding(Padding::default().top(6)),
+            .width(168)
+            .padding(Padding::default().top(theme::space::XS)),
         right
     ]
-    .spacing(12)
+    .spacing(theme::space::MD)
     .align_y(Alignment::Start)
     .into()
 }
@@ -533,44 +574,54 @@ pub fn spacer<'a>() -> Element<'a, Message> {
 /// resets it on navigation; otherwise a page opens at the last one's offset.
 pub const PAGE_SCROLL: &str = "page-scroll";
 
-/// A scrolling page with the standard padding.
+/// A scrolling page with the standard 24px padding.
 pub fn page<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    scrollable(container(content).padding([20, 28]).width(Length::Fill))
-        .id(PAGE_SCROLL)
-        .height(Length::Fill)
-        .style(theme::scrollbar)
-        .into()
+    scrollable(
+        container(content)
+            .padding(theme::space::XL)
+            .width(Length::Fill),
+    )
+    .id(PAGE_SCROLL)
+    .height(Length::Fill)
+    .style(theme::scrollbar)
+    .into()
 }
 
 /// The title row of a page, with actions on the right.
 pub fn header<'a>(title: &str, actions: Vec<Element<'a, Message>>) -> Element<'a, Message> {
     let mut row = row![h1(title.to_owned())]
-        .spacing(10)
+        .spacing(theme::space::SM)
         .align_y(Alignment::Center);
     row = row.push(spacer());
     for action in actions {
         row = row.push(action);
     }
-    container(row).padding(Padding::default().bottom(14)).into()
+    container(row)
+        .padding(Padding::default().bottom(theme::space::LG))
+        .into()
 }
 
 pub fn panel<'a>(content: impl Into<Element<'a, Message>>) -> container::Container<'a, Message> {
-    container(content).padding(16).style(theme::panel)
+    container(content)
+        .padding(theme::space::LG)
+        .style(theme::panel)
 }
 
 pub fn section<'a>(title: &str, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     column![h2(title.to_owned()), content.into()]
-        .spacing(10)
+        .spacing(theme::space::MD)
         .into()
 }
 
 pub fn empty<'a>(message: &str) -> Element<'a, Message> {
-    container(muted(message.to_owned())).padding([24, 0]).into()
+    container(muted(message.to_owned()))
+        .padding([theme::space::XL, 0.0])
+        .into()
 }
 
 pub fn notice<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     container(content)
-        .padding([10, 12])
+        .padding([theme::space::MD, theme::space::LG])
         .width(Length::Fill)
         .style(theme::notice)
         .into()
@@ -578,7 +629,7 @@ pub fn notice<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Messa
 
 pub fn error_notice<'a>(message: &str) -> Element<'a, Message> {
     container(text(message.to_owned()))
-        .padding([10, 12])
+        .padding([theme::space::MD, theme::space::LG])
         .width(Length::Fill)
         .style(theme::notice_danger)
         .into()
@@ -702,12 +753,23 @@ pub fn fact<'a>(label: &str, value: impl text::IntoFragment<'a>) -> Element<'a, 
 
 /// A big number with a caption.
 pub fn stat<'a>(value: String, caption: &str) -> Element<'a, Message> {
-    column![text(value).size(20).font(HEAVY), small(caption.to_owned())]
-        .spacing(2)
-        .into()
+    column![
+        text(value).size(theme::type_scale::DISPLAY).font(HEAVY),
+        small(caption.to_owned())
+    ]
+    .spacing(theme::space::XS)
+    .into()
 }
 
-pub fn avatar<'a>(name: &str, size: f32) -> Element<'a, Message> {
+pub fn avatar<'a>(name: &str, handle: Option<image::Handle>, size: f32) -> Element<'a, Message> {
+    if let Some(h) = handle {
+        return image(h)
+            .width(size)
+            .height(size)
+            .content_fit(iced::ContentFit::Cover)
+            .border_radius(size / 2.0)
+            .into();
+    }
     let initial = name
         .chars()
         .next()

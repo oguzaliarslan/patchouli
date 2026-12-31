@@ -1,5 +1,8 @@
 use patchouli_core::anime::{AgeRating, Status, Titles, Type};
-use patchouli_core::{Anime, FuzzyDate, ListEntry, ListStatus};
+use patchouli_core::manga::{UNKNOWN_CHAPTER_COUNT, UNKNOWN_VOLUME_COUNT};
+use patchouli_core::{
+    Anime, FuzzyDate, ListEntry, ListStatus, Manga, MangaStatus, MangaType, MediaId, MediaKind,
+};
 use serde_json::Value;
 
 fn int(value: &Value) -> i64 {
@@ -63,6 +66,36 @@ fn list_status(value: &str) -> ListStatus {
         "PAUSED" => ListStatus::OnHold,
         _ => ListStatus::NotInList,
     }
+}
+
+fn manga_status(value: &str) -> MangaStatus {
+    match value {
+        "FINISHED" => MangaStatus::Finished,
+        "RELEASING" => MangaStatus::Publishing,
+        "NOT_YET_RELEASED" => MangaStatus::NotYetPublished,
+        "HIATUS" => MangaStatus::Hiatus,
+        "CANCELLED" => MangaStatus::Cancelled,
+        _ => MangaStatus::Unknown,
+    }
+}
+
+fn manga_type(format: &str, country: &str) -> MangaType {
+    match (format, country) {
+        ("MANGA", "KR") => MangaType::Manhwa,
+        ("MANGA", "CN" | "TW") => MangaType::Manhua,
+        ("MANGA", _) => MangaType::Manga,
+        ("NOVEL", _) => MangaType::LightNovel,
+        ("ONE_SHOT", _) => MangaType::OneShot,
+        _ => MangaType::Unknown,
+    }
+}
+
+fn optional_positive_count(value: &Value, unknown: i32) -> i32 {
+    value
+        .as_i64()
+        .map(|v| v as i32)
+        .filter(|&v| v > 0)
+        .unwrap_or(unknown)
 }
 
 /// Parses a `Media` object (`MediaFragment`). `None` if it has no ID.
@@ -137,29 +170,101 @@ pub fn parse_media(json: &Value) -> Option<Anime> {
 
 /// Parses a `MediaList` object (`MediaListFragment` with `media { id }`).
 /// `None` if it has no media ID.
-pub fn parse_list_entry(json: &Value) -> Option<ListEntry> {
-    let anime_id = int32(&json["media"]["id"]);
-    if anime_id == 0 {
+pub fn parse_list_entry(kind: MediaKind, json: &Value) -> Option<ListEntry> {
+    let media_id = int32(&json["media"]["id"]);
+    if media_id == 0 {
         return None;
     }
     let status = json["status"].as_str().unwrap_or_default();
     Some(ListEntry {
         id: int(&json["id"]),
-        anime_id,
-        watched_episodes: int32(&json["progress"]),
+        media: MediaId { kind, id: media_id },
+        progress: int32(&json["progress"]),
+        volumes: int32(&json["progressVolumes"]),
         // Requested with `score(format: POINT_100)`.
         score: json["score"].as_f64().unwrap_or_default() as i32,
         status: list_status(status),
         is_private: json["private"].as_bool().unwrap_or_default(),
-        rewatched_times: int32(&json["repeat"]),
-        rewatching: status == "REPEATING",
-        rewatching_ep: 0,
+        repeats: int32(&json["repeat"]),
+        repeating: status == "REPEATING",
         date_started: fuzzy_date(&json["startedAt"]),
         date_completed: fuzzy_date(&json["completedAt"]),
         last_updated: int(&json["updatedAt"]),
         notes: string(&json["notes"]),
         pending_delete: false,
     })
+}
+
+/// Parses a manga `Media` object (`MangaFragment`). `None` if it has no ID.
+pub fn parse_manga(json: &Value) -> Option<Manga> {
+    let id = int32(&json["id"]);
+    if id == 0 {
+        return None;
+    }
+    let country = json["countryOfOrigin"].as_str().unwrap_or_default();
+    let mut manga = Manga {
+        id,
+        titles: Titles {
+            romaji: string(&json["title"]["romaji"]),
+            english: string(&json["title"]["english"]),
+            ..Titles::default()
+        },
+        chapters: optional_positive_count(&json["chapters"], UNKNOWN_CHAPTER_COUNT),
+        volumes: optional_positive_count(&json["volumes"], UNKNOWN_VOLUME_COUNT),
+        status: manga_status(json["status"].as_str().unwrap_or_default()),
+        r#type: manga_type(json["format"].as_str().unwrap_or_default(), country),
+        date_started: fuzzy_date(&json["startDate"]),
+        date_finished: fuzzy_date(&json["endDate"]),
+        score: json["averageScore"].as_f64().unwrap_or_default() as f32 / 10.0,
+        popularity_rank: int32(&json["popularity"]),
+        image_url: string(&json["coverImage"]["extraLarge"]),
+        synopsis: string(&json["description"]),
+        age_rating: if json["isAdult"].as_bool() == Some(true) {
+            AgeRating::R18
+        } else {
+            AgeRating::Unknown
+        },
+        last_modified: crate::now(),
+        ..Manga::default()
+    };
+
+    let native = string(&json["title"]["native"]);
+    if !native.is_empty() {
+        if country == "JP" {
+            manga.titles.japanese = native;
+        } else {
+            manga.titles.synonyms.push(native);
+        }
+    }
+    manga.genres.extend(strings(&json["genres"]));
+    manga.titles.synonyms.extend(strings(&json["synonyms"]));
+    manga.tags.extend(
+        json["tags"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|tag| tag["isMediaSpoiler"].as_bool() != Some(true))
+            .map(|tag| string(&tag["name"]))
+            .filter(|name| !name.is_empty()),
+    );
+    for edge in json["staff"]["edges"].as_array().into_iter().flatten() {
+        let role = edge["role"]
+            .as_str()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let is_author = role.is_empty()
+            || role.contains("story")
+            || role.contains("art")
+            || role.contains("original creator");
+        if !is_author {
+            continue;
+        }
+        let name = string(&edge["node"]["name"]["full"]);
+        if !name.is_empty() && !manga.authors.contains(&name) {
+            manga.authors.push(name);
+        }
+    }
+    Some(manga)
 }
 
 #[cfg(test)]
@@ -239,15 +344,93 @@ mod tests {
             "updatedAt": 1731700000,
             "media": { "id": 21 }
         });
-        let entry = parse_list_entry(&json).unwrap();
+        let entry = parse_list_entry(MediaKind::Anime, &json).unwrap();
         assert_eq!(entry.id, 5001);
-        assert_eq!(entry.anime_id, 21);
+        assert_eq!(entry.media.id, 21);
         assert_eq!(entry.status, ListStatus::Watching);
-        assert!(entry.rewatching);
+        assert!(entry.repeating);
         assert_eq!(entry.score, 85);
         assert!(entry.is_private);
         assert_eq!(entry.notes, "");
         assert_eq!(entry.date_started, FuzzyDate::new(2024, 1, 0));
-        assert!(parse_list_entry(&json!({ "media": {} })).is_none());
+        assert!(parse_list_entry(MediaKind::Anime, &json!({ "media": {} })).is_none());
+    }
+
+    #[test]
+    fn parses_manga_and_entry() {
+        let json = json!({
+            "id": 30002,
+            "title": { "romaji": "Berserk", "english": "Berserk", "native": "ベルセルク" },
+            "format": "MANGA",
+            "status": "RELEASING",
+            "description": "Guts.",
+            "startDate": { "year": 1989, "month": 8, "day": 25 },
+            "endDate": { "year": null, "month": null, "day": null },
+            "chapters": null,
+            "volumes": 42,
+            "isAdult": false,
+            "countryOfOrigin": "JP",
+            "coverImage": { "extraLarge": "https://img/berserk.jpg" },
+            "genres": ["Action", "Fantasy"],
+            "synonyms": ["The Black Swordsman"],
+            "averageScore": 93,
+            "popularity": 300000,
+            "tags": [
+                { "name": "Dark Fantasy", "isMediaSpoiler": false },
+                { "name": "Spoiler", "isMediaSpoiler": true }
+            ],
+            "staff": { "edges": [
+                { "role": "Story & Art", "node": { "name": { "full": "Kentaro Miura" } } },
+                { "role": "Assistant", "node": { "name": { "full": "Other Person" } } },
+                { "role": "Story", "node": { "name": { "full": "Kentaro Miura" } } }
+            ] }
+        });
+        let manga = parse_manga(&json).unwrap();
+        assert_eq!(manga.id, 30002);
+        assert_eq!(manga.titles.japanese, "ベルセルク");
+        assert_eq!(manga.chapters, UNKNOWN_CHAPTER_COUNT);
+        assert_eq!(manga.volumes, 42);
+        assert_eq!(manga.status, MangaStatus::Publishing);
+        assert_eq!(manga.r#type, MangaType::Manga);
+        assert!((manga.score - 9.3).abs() < 1e-5);
+        assert_eq!(manga.tags, ["Dark Fantasy"]);
+        assert_eq!(manga.authors, ["Kentaro Miura"]);
+
+        let manhwa = parse_manga(&json!({
+            "id": 105398,
+            "format": "MANGA",
+            "countryOfOrigin": "KR",
+            "status": "HIATUS",
+            "title": { "romaji": "Solo Leveling", "native": "나 혼자만 레벨업" }
+        }))
+        .unwrap();
+        assert_eq!(manhwa.r#type, MangaType::Manhwa);
+        assert_eq!(manhwa.status, MangaStatus::Hiatus);
+        assert_eq!(manhwa.titles.synonyms, ["나 혼자만 레벨업"]);
+
+        let entry_json = json!({
+            "id": 9001,
+            "status": "REPEATING",
+            "score": 95.0,
+            "progress": 120,
+            "progressVolumes": 14,
+            "repeat": 2,
+            "private": true,
+            "notes": "masterpiece",
+            "startedAt": { "year": 2023, "month": 5, "day": 1 },
+            "completedAt": { "year": null, "month": null, "day": null },
+            "updatedAt": 1731700000,
+            "media": { "id": 30002 }
+        });
+        let entry = parse_list_entry(MediaKind::Manga, &entry_json).unwrap();
+        assert_eq!(entry.id, 9001);
+        assert_eq!(entry.media.id, 30002);
+        assert_eq!(entry.progress, 120);
+        assert_eq!(entry.volumes, 14);
+        assert_eq!(entry.score, 95);
+        assert!(entry.repeating);
+        assert_eq!(entry.repeats, 2);
+        assert!(entry.is_private);
+        assert_eq!(entry.notes, "masterpiece");
     }
 }

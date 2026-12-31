@@ -5,6 +5,7 @@ use iced::{Alignment, Element, Length, Task};
 use patchouli_core::anime::{Anime, AnimeSettings};
 use patchouli_core::date::FuzzyDate;
 use patchouli_core::list::{ListEntry, ListStatus};
+use patchouli_core::{MediaId, MediaKind};
 
 use super::format::{self, LIST_STATUSES};
 use super::icons::Icon;
@@ -49,11 +50,11 @@ pub enum Msg {
 
 /// A list status for the picker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StatusChoice(pub ListStatus);
+pub struct StatusChoice(pub MediaKind, pub ListStatus);
 
 impl std::fmt::Display for StatusChoice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(format::status_label(self.0))
+        f.write_str(format::status_name(self.0, self.1))
     }
 }
 
@@ -95,7 +96,7 @@ impl State {
             details: None,
             loading: true,
             refreshing: false,
-            entry: format::new_entry(anime_id, ListStatus::PlanToWatch),
+            entry: format::new_entry(MediaId::anime(anime_id), ListStatus::PlanToWatch),
             episodes: "0".into(),
             rewatches: "0".into(),
             started: String::new(),
@@ -135,10 +136,9 @@ impl State {
     fn set_details(&mut self, details: AnimeDetails, force: bool) {
         let initial = self.details.is_none();
         if force || initial || !self.entry_dirty() {
-            let entry = details
-                .entry
-                .clone()
-                .unwrap_or_else(|| format::new_entry(self.anime_id, ListStatus::PlanToWatch));
+            let entry = details.entry.clone().unwrap_or_else(|| {
+                format::new_entry(MediaId::anime(self.anime_id), ListStatus::PlanToWatch)
+            });
             self.set_entry(entry);
         }
         if force || initial || (self.tab != DialogTab::Settings && !self.settings_dirty()) {
@@ -152,8 +152,8 @@ impl State {
     }
 
     fn set_entry(&mut self, entry: ListEntry) {
-        self.episodes = entry.watched_episodes.to_string();
-        self.rewatches = entry.rewatched_times.to_string();
+        self.episodes = entry.progress.to_string();
+        self.rewatches = entry.repeats.to_string();
         self.started = format::date_input_text(&entry.date_started);
         self.completed = format::date_input_text(&entry.date_completed);
         self.started_invalid = false;
@@ -187,10 +187,9 @@ impl State {
         let Some(details) = &self.details else {
             return false;
         };
-        let base = details
-            .entry
-            .clone()
-            .unwrap_or_else(|| format::new_entry(self.anime_id, ListStatus::PlanToWatch));
+        let base = details.entry.clone().unwrap_or_else(|| {
+            format::new_entry(MediaId::anime(self.anime_id), ListStatus::PlanToWatch)
+        });
         base != self.edited()
     }
 
@@ -224,7 +223,7 @@ impl State {
     fn title(&self, data: &Data) -> String {
         let details = self.details.as_ref();
         format::preferred_title(
-            details.and_then(|d| d.anime.as_ref()),
+            details.and_then(|d| d.anime.as_ref()).map(|a| &a.titles),
             &data.settings,
             details
                 .and_then(|d| d.settings.as_ref())
@@ -283,9 +282,12 @@ impl State {
                     Err(e) => notify(e.message),
                 }
             }
-            Msg::Status(StatusChoice(status)) => {
-                let total = self.total();
-                let mut entry = format::with_status(&self.edited(), status, total);
+            Msg::Status(StatusChoice(_, status)) => {
+                let totals = format::Totals {
+                    progress: self.total(),
+                    volumes: 0,
+                };
+                let mut entry = format::with_status(&self.edited(), status, totals);
                 entry.notes = self.edited().notes;
                 self.set_entry_keep_notes(entry);
                 Task::none()
@@ -297,7 +299,7 @@ impl State {
                 if total > 0 {
                     episodes = episodes.min(total);
                 }
-                self.entry.watched_episodes = episodes;
+                self.entry.progress = episodes;
                 self.episodes = if digits.is_empty() {
                     String::new()
                 } else {
@@ -310,12 +312,12 @@ impl State {
                 Task::none()
             }
             Msg::Rewatching(on) => {
-                self.entry.rewatching = on;
+                self.entry.repeating = on;
                 Task::none()
             }
             Msg::Rewatches(value) => {
                 let digits: String = value.chars().filter(char::is_ascii_digit).collect();
-                self.entry.rewatched_times = digits.parse().unwrap_or(0);
+                self.entry.repeats = digits.parse().unwrap_or(0);
                 self.rewatches = digits;
                 Task::none()
             }
@@ -384,7 +386,7 @@ impl State {
             Msg::Removed => {
                 let id = self.anime_id;
                 Task::batch([
-                    Task::done(Message::RemoveEntries(vec![id])),
+                    Task::done(Message::RemoveEntries(vec![MediaId::anime(id)])),
                     Task::done(Message::CloseDialog),
                 ])
             }
@@ -506,13 +508,13 @@ impl State {
             column![
                 header,
                 tabs,
-                scrollable(container(body).padding([4, 2]))
+                scrollable(container(body).padding([theme::space::XS, 0.0]))
                     .height(Length::Shrink)
                     .style(theme::scrollbar)
             ]
-            .spacing(12),
+            .spacing(theme::space::LG),
         )
-        .padding([16, 20])
+        .padding(theme::space::XL)
         .width(760)
         .max_height(640)
         .style(theme::dialog)
@@ -529,7 +531,7 @@ impl State {
         };
         let title = self.title(data);
         let id = anime.id;
-        let next = format::next_episode(Some(anime), details.entry.as_ref());
+        let next = format::next_episode(anime.episode_count, details.entry.as_ref());
         let mut actions = column![
             widgets::primary(
                 &format!("Play episode {next}"),
@@ -544,7 +546,7 @@ impl State {
             widgets::btn_icon(Icon::Folder, "Open folder", Some(Message::OpenFolder(id)))
                 .width(Length::Fill),
         ]
-        .spacing(6);
+        .spacing(theme::space::SM);
         if let Some(url) = &details.page_url {
             actions = actions.push(
                 widgets::btn_icon(
@@ -589,7 +591,7 @@ impl State {
         if !anime.genres.is_empty() {
             main = main.push(
                 iced::widget::row(anime.genres.iter().map(|g| widgets::badge(g.clone())))
-                    .spacing(6)
+                    .spacing(theme::space::XS)
                     .wrap(),
             );
         }
@@ -597,7 +599,7 @@ impl State {
         if !synopsis.is_empty() {
             main = main.push(text(synopsis).style(theme::soft));
         }
-        row![side, main].spacing(20).into()
+        row![side, main].spacing(theme::space::XL).into()
     }
 
     fn entry_tab<'a>(&'a self, details: &'a AnimeDetails, data: &'a Data) -> Element<'a, Message> {
@@ -624,12 +626,14 @@ impl State {
         } else {
             self.entry.status
         };
-        let statuses: Vec<StatusChoice> = LIST_STATUSES.iter().copied().map(StatusChoice).collect();
+        let statuses = LIST_STATUSES.map(|s| StatusChoice(MediaKind::Anime, s));
         form = form.push(widgets::field(
             "Status",
-            widgets::select(statuses, Some(StatusChoice(status)), |s| {
-                Message::Dialog(Msg::Status(s))
-            })
+            widgets::select(
+                statuses,
+                Some(StatusChoice(MediaKind::Anime, status)),
+                |s| Message::Dialog(Msg::Status(s)),
+            )
             .width(220),
             None,
         ));
@@ -664,7 +668,7 @@ impl State {
             row![
                 widgets::check(
                     "",
-                    self.entry.rewatching,
+                    self.entry.repeating,
                     Some(|v| Message::Dialog(Msg::Rewatching(v)))
                 ),
                 widgets::muted("Rewatched"),
@@ -709,7 +713,7 @@ impl State {
             None,
         ));
 
-        let mut footer = row![].spacing(10).align_y(Alignment::Center);
+        let mut footer = row![].spacing(theme::space::SM).align_y(Alignment::Center);
         if original.is_some() {
             footer = footer.push(widgets::danger(
                 "Remove from list",
@@ -735,7 +739,9 @@ impl State {
             },
             can_save.then_some(Message::Dialog(Msg::Save)),
         ));
-        column![form, widgets::divider(), footer].spacing(14).into()
+        column![form, widgets::divider(), footer]
+            .spacing(theme::space::LG)
+            .into()
     }
 
     fn settings_tab<'a>(&'a self, details: &'a AnimeDetails) -> Element<'a, Message> {
@@ -747,7 +753,7 @@ impl State {
             )
             .on_input(|v| Message::Dialog(Msg::DisplayTitle(v)))
         ]
-        .spacing(6);
+        .spacing(theme::space::SM);
         if !choices.is_empty() {
             title_row = title_row.push(
                 widgets::select(choices, None::<String>, |t| {
@@ -791,7 +797,9 @@ impl State {
                 (!self.saving).then_some(Message::Dialog(Msg::SaveSettings))
             )
         ];
-        column![form, widgets::divider(), footer].spacing(14).into()
+        column![form, widgets::divider(), footer]
+            .spacing(theme::space::LG)
+            .into()
     }
 }
 
@@ -837,7 +845,7 @@ fn facts<'a>(anime: &Anime) -> Element<'a, Message> {
             )
         ),
     ]
-    .spacing(5);
+    .spacing(theme::space::XS);
     if anime.next_episode_time > 0 {
         facts = facts.push(widgets::fact(
             "Next episode",

@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use patchouli_core::{Fields, ListEntry, ListStatus};
+use patchouli_core::{Fields, ListEntry, ListStatus, MediaId, MediaKind};
 use patchouli_db::{Connection, list, queue};
 use patchouli_sync::anilist::AniList;
 use patchouli_sync::{Account, Client, Error, Synchronizer};
@@ -40,8 +40,8 @@ fn synchronizer(server: &MockServer) -> (Synchronizer, Arc<Mutex<Connection>>) {
 
 fn watching(anime_id: i32, episodes: i32) -> ListEntry {
     ListEntry {
-        anime_id,
-        watched_episodes: episodes,
+        media: MediaId::anime(anime_id),
+        progress: episodes,
         status: ListStatus::Watching,
         ..ListEntry::default()
     }
@@ -84,11 +84,14 @@ async fn fetch_list_skips_entries_repeated_in_custom_lists() {
         .mount(&server)
         .await;
 
-    let remote = client(&server).fetch_list("someone").await.unwrap();
+    let remote = client(&server)
+        .fetch_list(MediaKind::Anime, "someone")
+        .await
+        .unwrap();
     assert_eq!(remote.entries.len(), 2);
     assert_eq!(remote.anime.len(), 2);
     assert_eq!(remote.entries[0].id, 1);
-    assert_eq!(remote.entries[0].watched_episodes, 3);
+    assert_eq!(remote.entries[0].progress, 3);
     assert_eq!(remote.anime[0].titles.romaji, "Anime 10");
 }
 
@@ -139,7 +142,7 @@ async fn queue_sends_dirty_fields_and_stores_the_new_id() {
 
     let db = db.lock().unwrap();
     assert!(queue::all(&db).unwrap().is_empty());
-    let entry = list::get(&db, 10).unwrap().unwrap();
+    let entry = list::get(&db, MediaId::anime(10)).unwrap().unwrap();
     assert_eq!(entry.id, 555);
     // AniList returns the anime too.
     assert_eq!(
@@ -167,9 +170,11 @@ async fn failed_item_stays_queued_with_its_error() {
     let error = sync.process_queue().await.unwrap_err();
     assert!(matches!(error, Error::Api { status: 500, .. }));
 
-    let item = queue::get(&db.lock().unwrap(), 10).unwrap().unwrap();
+    let item = queue::get(&db.lock().unwrap(), MediaId::anime(10))
+        .unwrap()
+        .unwrap();
     assert_eq!(item.retry_count, 1);
-    assert_eq!(item.dirty, Fields::EPISODE | Fields::STATUS);
+    assert_eq!(item.dirty, Fields::PROGRESS | Fields::STATUS);
     assert!(item.last_error.unwrap().contains("Internal Server Error"));
 }
 
@@ -195,11 +200,11 @@ async fn delete_removes_the_entry_after_the_server_confirms() {
         },
     )
     .unwrap();
-    sync.remove_entry(10).unwrap();
+    sync.remove_entry(MediaId::anime(10)).unwrap();
     sync.process_queue().await.unwrap();
 
     let db = db.lock().unwrap();
-    assert_eq!(list::get(&db, 10).unwrap(), None);
+    assert_eq!(list::get(&db, MediaId::anime(10)).unwrap(), None);
     assert!(queue::all(&db).unwrap().is_empty());
 }
 
@@ -218,6 +223,14 @@ async fn synchronize_prunes_entries_missing_remotely_but_keeps_queued_ones() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": {
             "MediaListCollection": { "lists": [{ "entries": [list_entry(1, 10, 3)] }] }
         } })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(body_string_contains("type: MANGA"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": {
+            "MediaListCollection": { "lists": [] }
+        } })))
+        .with_priority(1)
         .mount(&server)
         .await;
 
@@ -249,9 +262,19 @@ async fn synchronize_prunes_entries_missing_remotely_but_keeps_queued_ones() {
     // Fetching alone keeps the queued entry and prunes the stale one.
     sync.fetch_list().await.unwrap();
     let db = db.lock().unwrap();
-    let ids: Vec<i32> = list::all(&db).unwrap().iter().map(|e| e.anime_id).collect();
+    let ids: Vec<i32> = list::all(&db, MediaKind::Anime)
+        .unwrap()
+        .iter()
+        .map(|e| e.media.id)
+        .collect();
     assert_eq!(ids, [10, 30]);
-    assert_eq!(list::get(&db, 10).unwrap().unwrap().watched_episodes, 3);
+    assert_eq!(
+        list::get(&db, MediaId::anime(10))
+            .unwrap()
+            .unwrap()
+            .progress,
+        3
+    );
 }
 
 #[tokio::test]

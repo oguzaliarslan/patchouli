@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use patchouli_core::{Anime, ServiceId};
+use patchouli_core::{Anime, MediaId, ServiceId};
 use patchouli_db::{anime, anime_settings, list};
 use patchouli_recognition::scanner::{self, LibraryScan};
 use patchouli_recognition::{Episode, Identification, Recognizer, Relations, play};
@@ -156,7 +156,7 @@ pub async fn anime_play(
         let recognizer = state.recognition.get(state)?;
         let entry = {
             let db = state.db.lock()?;
-            list::get(&db, anime_id)?
+            list::get(&db, MediaId::anime(anime_id))?
         };
         let Some(item) = recognizer.anime(anime_id).cloned() else {
             return Err(CommandError::new("This anime isn't in the database."));

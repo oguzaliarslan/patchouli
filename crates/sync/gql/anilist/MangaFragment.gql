@@ -1,0 +1,47 @@
+fragment MangaFragment on Media {
+  id
+  title {
+    romaji(stylised: true)
+    english(stylised: true)
+    native(stylised: true)
+  }
+  format
+  status
+  description
+  startDate {
+    year
+    month
+    day
+  }
+  endDate {
+    year
+    month
+    day
+  }
+  chapters
+  volumes
+  isAdult
+  countryOfOrigin
+  updatedAt
+  coverImage {
+    extraLarge
+  }
+  genres
+  synonyms
+  averageScore
+  popularity
+  tags {
+    name
+    isMediaSpoiler
+  }
+  staff(perPage: 10) {
+    edges {
+      role
+      node {
+        name {
+          full
+        }
+      }
+    }
+  }
+}

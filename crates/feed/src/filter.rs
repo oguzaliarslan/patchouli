@@ -39,13 +39,13 @@ pub fn replace_variables(value: &str, item: &FeedItem, library: &dyn Library) ->
             "title" => {
                 anime.map_or_else(|| episode.title().to_owned(), |a| a.titles.romaji.clone())
             }
-            "watched" => number(entry.map_or(0, |e| e.watched_episodes), ""),
+            "watched" => number(entry.map_or(0, |e| e.progress), ""),
             "total" => number(anime.map_or(0, |a| a.episode_count), ""),
             "score" => number(entry.map_or(0, |e| e.score), ""),
             "id" => item.anime_id.map(|id| id.to_string()).unwrap_or_default(),
             "image" => anime.map(|a| a.image_url.clone()).unwrap_or_default(),
             "status" => (entry.map_or(ListStatus::NotInList, |e| e.status) as i32).to_string(),
-            "rewatching" => i32::from(entry.is_some_and(|e| e.rewatching)).to_string(),
+            "rewatching" => i32::from(entry.is_some_and(|e| e.repeating)).to_string(),
             "notes" => entry.map(|e| e.notes.clone()).unwrap_or_default(),
             "name" => episode
                 .element(patchouli_anitomy::ElementKind::EpisodeTitle)

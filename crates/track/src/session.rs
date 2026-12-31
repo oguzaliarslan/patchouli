@@ -345,7 +345,7 @@ impl UpdateSession {
             anime_id: anime.id,
             episode: watched_episode_number(&current.episode, &anime).unwrap_or(0),
             previous_episode: if is_in_list(entry.as_ref()) {
-                entry.as_ref().map_or(0, |e| e.watched_episodes)
+                entry.as_ref().map_or(0, |e| e.progress)
             } else {
                 0
             },
@@ -399,7 +399,7 @@ impl UpdateSession {
         };
         let entry = library.entry(anime.id);
         let previous = if is_in_list(entry.as_ref()) {
-            entry.map_or(0, |e| e.watched_episodes)
+            entry.map_or(0, |e| e.progress)
         } else {
             0
         };
@@ -437,6 +437,7 @@ impl UpdateSession {
 
 #[cfg(test)]
 mod tests {
+    use patchouli_core::MediaId;
     use std::cell::RefCell;
     use std::collections::HashMap;
 
@@ -473,8 +474,8 @@ mod tests {
         fake.entries.borrow_mut().insert(
             1,
             ListEntry {
-                anime_id: 1,
-                watched_episodes: watched,
+                media: MediaId::anime(1),
+                progress: watched,
                 status: ListStatus::Watching,
                 ..ListEntry::default()
             },

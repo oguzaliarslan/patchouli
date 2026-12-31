@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use patchouli_core::anime::{Status, Type};
-use patchouli_core::{Fields, FuzzyDate, ListStatus};
+use patchouli_core::{Fields, FuzzyDate, ListStatus, MediaId, MediaKind};
 use patchouli_db::{anime, anime_settings, history, list, meta, migrations, queue};
 use rusqlite::Connection;
 
@@ -135,18 +135,18 @@ fn opens_and_migrates_a_taiga_database() {
     );
 
     // List: re-keyed by anime ID, the surviving unsynced entry kept.
-    let entries = list::all(&conn).unwrap();
+    let entries = list::all(&conn, MediaKind::Anime).unwrap();
     assert_eq!(
-        entries.iter().map(|e| e.anime_id).collect::<Vec<_>>(),
+        entries.iter().map(|e| e.media.id).collect::<Vec<_>>(),
         [21, 30]
     );
-    let op_entry = list::get(&conn, 21).unwrap().unwrap();
+    let op_entry = list::get(&conn, MediaId::anime(21)).unwrap().unwrap();
     assert_eq!(op_entry.id, 5001);
-    assert_eq!(op_entry.watched_episodes, 1100);
+    assert_eq!(op_entry.progress, 1100);
     assert_eq!(op_entry.status, ListStatus::Watching);
     assert_eq!(op_entry.date_started, FuzzyDate::new(2020, 1, 0));
     assert_eq!(op_entry.last_updated, 1_731_700_000);
-    let eva_entry = list::get(&conn, 30).unwrap().unwrap();
+    let eva_entry = list::get(&conn, MediaId::anime(30)).unwrap().unwrap();
     assert_eq!(eva_entry.id, 0);
     assert_eq!(eva_entry.notes, "");
     assert!(eva_entry.is_private);
@@ -155,9 +155,9 @@ fn opens_and_migrates_a_taiga_database() {
 
     // After the migration, unsynced entries no longer overwrite each other.
     let mut new_entry = eva_entry.clone();
-    new_entry.anime_id = 99;
+    new_entry.media.id = 99;
     list::upsert(&conn, &new_entry).unwrap();
-    assert_eq!(list::all(&conn).unwrap().len(), 3);
+    assert_eq!(list::all(&conn, MediaKind::Anime).unwrap().len(), 3);
 
     let settings = anime_settings::get(&conn, 21).unwrap().unwrap();
     assert_eq!(settings.folder, r"D:\Anime\One Piece");
@@ -165,17 +165,17 @@ fn opens_and_migrates_a_taiga_database() {
 
     let items = history::all(&conn).unwrap();
     assert_eq!(items.len(), 3);
-    assert_eq!(items[1].episode, 1100);
-    assert_eq!(items[2].anime_id, 12345);
+    assert_eq!(items[1].progress, 1100);
+    assert_eq!(items[2].media.id, 12345);
 
     let pending = queue::all(&conn).unwrap();
     assert_eq!(
-        pending.iter().map(|q| q.anime_id).collect::<Vec<_>>(),
+        pending.iter().map(|q| q.media.id).collect::<Vec<_>>(),
         [30, 21]
     );
     assert_eq!(pending[0].dirty, Fields::DATE_COMPLETED);
     assert_eq!(pending[0].last_error, None);
-    assert_eq!(pending[1].dirty, Fields::EPISODE | Fields::STATUS);
+    assert_eq!(pending[1].dirty, Fields::PROGRESS | Fields::STATUS);
     assert_eq!(pending[1].retry_count, 1);
     assert_eq!(
         pending[1].last_error.as_deref(),
@@ -189,6 +189,6 @@ fn reopening_a_migrated_database_is_a_no_op() {
     write_taiga_db(&db.0);
     drop(patchouli_db::open(&db.0).unwrap());
     let conn = patchouli_db::open(&db.0).unwrap();
-    assert_eq!(list::all(&conn).unwrap().len(), 2);
+    assert_eq!(list::all(&conn, MediaKind::Anime).unwrap().len(), 2);
     assert_eq!(anime::count(&conn).unwrap(), 3);
 }

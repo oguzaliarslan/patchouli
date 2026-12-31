@@ -1,6 +1,6 @@
-query ($ids: [Int], $malIds: [Int]) {
+query ($ids: [Int], $malIds: [Int], $type: MediaType) {
   Page(perPage: 50) {
-    media(id_in: $ids, idMal_in: $malIds, type: ANIME) {
+    media(id_in: $ids, idMal_in: $malIds, type: $type) {
       id
       idMal
     }

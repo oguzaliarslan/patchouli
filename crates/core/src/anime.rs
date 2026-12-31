@@ -2,7 +2,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::FuzzyDate;
 
-pub const MAX_EPISODE_COUNT: i32 = 1900;
 pub const UNKNOWN_EPISODE_COUNT: i32 = -1;
 pub const UNKNOWN_EPISODE_LENGTH: i32 = -1;
 pub const UNKNOWN_ID: i32 = 0;
@@ -148,4 +147,20 @@ pub struct AnimeSettings {
     pub display_title: String,
     pub folder: String,
     pub synonyms: Vec<String>,
+}
+
+impl Titles {
+    /// The title in `language`, or the next best one.
+    pub fn preferred(&self, language: TitleLanguage) -> &str {
+        let candidates = match language {
+            TitleLanguage::Romaji => [&self.romaji, &self.english, &self.japanese],
+            TitleLanguage::English => [&self.english, &self.romaji, &self.japanese],
+            TitleLanguage::Native => [&self.japanese, &self.romaji, &self.english],
+        };
+        candidates
+            .into_iter()
+            .map(String::as_str)
+            .find(|s| !s.is_empty())
+            .unwrap_or("")
+    }
 }

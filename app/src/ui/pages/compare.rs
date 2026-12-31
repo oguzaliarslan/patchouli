@@ -31,7 +31,7 @@ pub enum Msg {
 }
 
 fn wrap(msg: Msg) -> Message {
-    Message::Page(super::Msg::Compare(msg))
+    Message::Page(super::Msg::Profile(super::profile::Msg::Compare(msg)))
 }
 
 pub struct State {
@@ -219,7 +219,12 @@ impl State {
             },
             (!busy).then_some(wrap(Msg::Compare)),
         );
-        let mut page = column![widgets::header("Compare lists", vec![action.into()])].spacing(14);
+        let mut page = column![
+            row![widgets::h2("Compare lists"), widgets::spacer(), action]
+                .spacing(12)
+                .align_y(Alignment::Center)
+        ]
+        .spacing(16);
         if let Some(error) = &self.error {
             if error.code == Some("other-not-logged-in") {
                 page = page.push(widgets::notice(
@@ -227,7 +232,7 @@ impl State {
                         text(error.message.clone()),
                         widgets::link("Go to Settings", Message::Navigate(super::Page::Settings)),
                     ]
-                    .spacing(6),
+                    .spacing(8),
                 ));
             } else {
                 page = page.push(widgets::error_notice(&error.message));
@@ -237,7 +242,7 @@ impl State {
             page = page.push(widgets::empty(
                 "Fetches your AniList and MyAnimeList lists and shows where they differ. You need to be logged in to both.",
             ));
-            return widgets::page(page);
+            return page.into();
         };
         let main = comparison.main_name;
         let other = comparison.other_name;
@@ -295,7 +300,7 @@ impl State {
             } else {
                 "None."
             }));
-            return widgets::page(page);
+            return page.into();
         }
         if let Some(bulk) = self.bulk(&rows, main, other) {
             page = page.push(bulk);
@@ -307,10 +312,10 @@ impl State {
                 container(widgets::label(other)).width(Length::FillPortion(3)),
                 container(text("")).width(Length::FillPortion(3)),
             ]
-            .spacing(10),
+            .spacing(12),
             widgets::divider(),
         ]
-        .spacing(6);
+        .spacing(8);
         for row_data in rows.iter().take(SHOWN) {
             let title = row_data
                 .main
@@ -344,7 +349,7 @@ impl State {
                     container(self.actions(row_data, &title, main, other))
                         .width(Length::FillPortion(3)),
                 ]
-                .spacing(10)
+                .spacing(12)
                 .align_y(Alignment::Center),
             );
             list = list.push(widgets::divider());
@@ -353,7 +358,7 @@ impl State {
         if rows.len() > SHOWN {
             page = page.push(widgets::small(format!("…and {} more.", rows.len() - SHOWN)));
         }
-        widgets::page(page)
+        page.into()
     }
 
     fn actions<'a>(
@@ -377,25 +382,25 @@ impl State {
                 ))
             })
         };
-        let small = |label: String, msg: Option<Message>| widgets::btn(&label, msg).padding([3, 8]);
+        let small = |label: String, msg: Option<Message>| widgets::btn(&label, msg).padding([4, 8]);
         match row_data.kind {
             Kind::Different => row![
                 small(format!("Use {main}'s"), go(Target::Other)),
                 small(format!("Use {other}'s"), go(Target::Main)),
             ]
-            .spacing(6)
+            .spacing(8)
             .into(),
             Kind::OnlyMain => row![
                 small(format!("Add to {other}"), go(Target::Other)),
                 small(format!("Remove from {main}"), remove(Target::Main, main)),
             ]
-            .spacing(6)
+            .spacing(8)
             .into(),
             Kind::OnlyOther => row![
                 small(format!("Add to {main}"), go(Target::Main)),
                 small(format!("Remove from {other}"), remove(Target::Other, other)),
             ]
-            .spacing(6)
+            .spacing(8)
             .into(),
             _ => text("").into(),
         }
@@ -468,13 +473,13 @@ fn entry_text<'a>(
     let mut parts = vec![
         mark(
             "status",
-            if entry.rewatching {
+            if entry.repeating {
                 "Rewatching".into()
             } else {
                 format::status_label(entry.status).into()
             },
         ),
-        mark("progress", format!("ep {}", entry.watched_episodes)),
+        mark("progress", format!("ep {}", entry.progress)),
         mark(
             "score",
             if entry.score > 0 {
@@ -485,10 +490,7 @@ fn entry_text<'a>(
         ),
     ];
     if fields.contains(&"rewatches") {
-        parts.push(mark(
-            "rewatches",
-            format!("rewatched {}×", entry.rewatched_times),
-        ));
+        parts.push(mark("rewatches", format!("rewatched {}×", entry.repeats)));
     }
     if fields.contains(&"started") {
         parts.push(mark(

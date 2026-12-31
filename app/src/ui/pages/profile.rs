@@ -4,11 +4,10 @@
 use std::collections::{BTreeSet, HashMap};
 
 use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone};
-use iced::widget::{Space, button, column, container, image, row, text};
+use iced::widget::{Space, button, column, container, row, text};
 use iced::{Alignment, Color, Element, Length, Task};
 use patchouli_core::list::ListStatus;
-use patchouli_core::service::ServiceId;
-use reqwest::header;
+use patchouli_core::{HistoryItem, MediaId, MediaKind};
 
 use super::Changed;
 use crate::error::CommandError;
@@ -16,7 +15,6 @@ use crate::host::AppHandle;
 use crate::library::HistoryView;
 use crate::posters::{FileCount, LocalData};
 use crate::stats::Stats;
-use crate::sync::AccountStatus;
 use crate::ui::format::{self, LIST_STATUSES};
 use crate::ui::{Data, DialogTab, Message, blocking, future, notify, theme, widgets};
 
@@ -27,13 +25,20 @@ const LEVELS: [i64; 3] = [30, 60, 120];
 const CELL: f32 = 11.0;
 const GAP: f32 = 3.0;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tab {
+    #[default]
+    Overview,
+    Compare,
+}
+
 #[derive(Debug, Clone)]
 pub enum Msg {
+    Tab(Tab),
+    Compare(super::compare::Msg),
     Stats(u64, Result<Stats, CommandError>),
     History(u64, Result<HistoryView, CommandError>),
     LocalData(u64, Result<LocalData, CommandError>),
-    Avatar(String, Option<image::Handle>),
-    Refreshed(Result<Vec<AccountStatus>, CommandError>),
     Retry,
     Year(YearChoice),
     ClearPosters,
@@ -55,14 +60,13 @@ impl std::fmt::Display for YearChoice {
 
 #[derive(Default)]
 pub struct State {
+    tab: Tab,
+    compare: super::compare::State,
     stats: Option<Result<Stats, CommandError>>,
     history: Option<Result<HistoryView, CommandError>>,
     local: Option<Result<LocalData, CommandError>>,
     load_id: u64,
-    avatar: Option<(String, image::Handle)>,
-    avatar_url: Option<String>,
     year: Option<i32>,
-    refreshed_service: Option<ServiceId>,
     clearing: bool,
 }
 
@@ -158,7 +162,8 @@ fn recap(history: &HistoryView, year: i32) -> Recap {
     let mut per_anime: HashMap<i32, i64> = HashMap::new();
     let mut per_genre: HashMap<String, i64> = HashMap::new();
     let (mut episodes, mut minutes) = (0, 0);
-    for item in &history.items {
+    let watched = |i: &&HistoryItem| i.media.kind == MediaKind::Anime;
+    for item in history.items.iter().filter(watched) {
         let Some(date) = Local
             .timestamp_opt(item.time, 0)
             .single()
@@ -169,7 +174,7 @@ fn recap(history: &HistoryView, year: i32) -> Recap {
         if date.year() != year {
             continue;
         }
-        let anime = history.anime.get(&item.anime_id);
+        let anime = history.anime.get(&item.media.id);
         let length = anime
             .map(|a| i64::from(a.episode_length))
             .filter(|&l| l > 0)
@@ -179,7 +184,7 @@ fn recap(history: &HistoryView, year: i32) -> Recap {
         day.minutes += length;
         episodes += 1;
         minutes += length;
-        *per_anime.entry(item.anime_id).or_default() += 1;
+        *per_anime.entry(item.media.id).or_default() += 1;
         for genre in anime.map(|a| a.genres.as_slice()).unwrap_or_default() {
             *per_genre.entry(genre.clone()).or_default() += 1;
         }
@@ -230,12 +235,16 @@ fn error_retry<'a>(message: &str) -> Element<'a, Message> {
         widgets::error_notice(message),
         widgets::btn("Try again", Some(wrap(Msg::Retry))),
     ]
-    .spacing(10)
+    .spacing(12)
     .align_y(Alignment::Center)
     .into()
 }
 
 impl State {
+    pub fn set_tab(&mut self, tab: Tab) {
+        self.tab = tab;
+    }
+
     fn load(&mut self, app: &AppHandle) -> Task<Message> {
         self.load_id += 1;
         let id = self.load_id;
@@ -255,98 +264,38 @@ impl State {
     }
 
     pub fn open(&mut self, app: &AppHandle, data: &Data) -> Task<Message> {
-        if data.connected().is_none() {
-            self.refreshed_service = None;
-        }
-        let mut tasks = vec![self.load(app), self.load_avatar(data)];
-        // Accounts saved before pictures were stored have none; fetch it once.
-        let service = data.settings.sync_service;
-        if data.connected().is_some()
-            && data.account().is_some_and(|a| a.avatar_url.is_none())
-            && self.refreshed_service != Some(service)
-        {
-            self.refreshed_service = Some(service);
-            tasks.push(future(
-                app,
-                |app| async move {
-                    let _ = crate::sync::profile_refresh(app.state()).await?;
-                    Ok(crate::sync::accounts_get(app.state()))
-                },
-                |r| wrap(Msg::Refreshed(r)),
-            ));
+        let mut tasks = vec![self.load(app)];
+        if self.tab == Tab::Compare {
+            tasks.push(self.compare.open(app, data));
         }
         Task::batch(tasks)
     }
 
-    fn load_avatar(&mut self, data: &Data) -> Task<Message> {
-        let url = data
-            .account()
-            .filter(|a| a.username.is_some())
-            .and_then(|a| a.avatar_url.clone());
-        self.load_avatar_url(url)
-    }
-
-    fn load_avatar_url(&mut self, url: Option<String>) -> Task<Message> {
-        let Some(url) = url else {
-            self.avatar = None;
-            self.avatar_url = None;
-            return Task::none();
-        };
-        if self.avatar.as_ref().is_some_and(|(u, _)| *u == url) {
-            self.avatar_url = Some(url);
-            return Task::none();
-        }
-        if self.avatar_url.as_deref() == Some(url.as_str()) {
-            return Task::none();
-        }
-        self.avatar = None;
-        self.avatar_url = Some(url.clone());
-        let req_url = url.clone();
-        Task::perform(
-            async move {
-                if !(req_url.starts_with("https://") || req_url.starts_with("http://")) {
-                    return None;
-                }
-                let resp = patchouli_sync::http::client()
-                    .get(&req_url)
-                    .send()
-                    .await
-                    .and_then(reqwest::Response::error_for_status)
-                    .ok()?;
-                let is_image = resp
-                    .headers()
-                    .get(header::CONTENT_TYPE)
-                    .and_then(|v| v.to_str().ok())
-                    .is_some_and(|v| v.to_ascii_lowercase().starts_with("image/"));
-                if !is_image {
-                    return None;
-                }
-                let bytes = resp.bytes().await.ok()?;
-                if bytes.is_empty() || bytes.len() > 10 * 1024 * 1024 {
-                    return None;
-                }
-                Some(image::Handle::from_bytes(bytes.to_vec()))
-            },
-            move |handle| wrap(Msg::Avatar(url.clone(), handle)),
-        )
-    }
-
     pub fn changed(&mut self, what: Changed, app: &AppHandle, data: &Data) -> Task<Message> {
-        match what {
-            Changed::List | Changed::Settings => {
-                if data.connected().is_none() {
-                    self.refreshed_service = None;
-                }
-                Task::batch([self.load(app), self.load_avatar(data)])
-            }
+        let own = match what {
+            Changed::List | Changed::Settings => self.load(app),
             _ => Task::none(),
-        }
+        };
+        Task::batch([own, self.compare.changed(what, app, data)])
     }
 
-    pub fn posters(&self, _data: &Data, _out: &mut Vec<String>) {}
+    pub fn posters(&self, data: &Data, out: &mut Vec<String>) {
+        if self.tab == Tab::Compare {
+            self.compare.posters(data, out);
+        }
+    }
 
     pub fn update(&mut self, msg: Msg, app: &AppHandle, data: &Data) -> Task<Message> {
         match msg {
+            Msg::Tab(tab) => {
+                if self.tab != tab {
+                    self.tab = tab;
+                    if tab == Tab::Compare {
+                        return self.compare.open(app, data);
+                    }
+                }
+            }
+            Msg::Compare(m) => return self.compare.update(m, app, data),
             Msg::Stats(id, result) => {
                 if id == self.load_id {
                     self.stats = Some(result);
@@ -368,38 +317,6 @@ impl State {
             Msg::LocalData(id, result) => {
                 if id == self.load_id {
                     self.local = Some(result);
-                }
-            }
-            Msg::Avatar(url, handle) => {
-                let current_url = data
-                    .account()
-                    .filter(|a| a.username.is_some())
-                    .and_then(|a| a.avatar_url.as_deref());
-                if current_url != Some(url.as_str())
-                    || self.avatar_url.as_deref() != Some(url.as_str())
-                {
-                    return Task::none();
-                }
-                match handle {
-                    Some(handle) => self.avatar = Some((url, handle)),
-                    None => {
-                        self.avatar = None;
-                        self.avatar_url = None;
-                    }
-                }
-            }
-            Msg::Refreshed(result) => {
-                if let Ok(accounts) = result {
-                    let url = accounts
-                        .iter()
-                        .find(|a| {
-                            a.current
-                                && a.service == data.settings.sync_service
-                                && a.username.is_some()
-                        })
-                        .and_then(|a| a.avatar_url.clone());
-                    let load_av = self.load_avatar_url(url);
-                    return Task::batch([Task::done(Message::Accounts(accounts)), load_av]);
                 }
             }
             Msg::Retry => {
@@ -453,18 +370,8 @@ impl State {
     pub fn view<'a>(&'a self, data: &'a Data) -> Element<'a, Message> {
         let account = data.account();
         let username = account.and_then(|a| a.username.clone());
-        let current_avatar_url = account
-            .filter(|a| a.username.is_some())
-            .and_then(|a| a.avatar_url.as_deref());
-        let avatar: Element<'a, Message> = match &self.avatar {
-            Some((url, handle)) if current_avatar_url == Some(url.as_str()) => {
-                container(image(handle.clone()).width(56).height(56).border_radius(28))
-                    .width(56)
-                    .height(56)
-                    .into()
-            }
-            _ => widgets::avatar(username.as_deref().unwrap_or("?"), 56.0),
-        };
+        let display_name = username.as_deref().unwrap_or("?");
+        let avatar = widgets::avatar(display_name, data.avatar_handle(), 64.0);
         let subtitle = match (account, &username) {
             (Some(a), Some(_)) => format!(
                 "{}{}",
@@ -498,71 +405,87 @@ impl State {
                 widgets::h1(username.clone().unwrap_or_else(|| "Profile".into())),
                 widgets::muted(subtitle)
             ]
-            .spacing(2),
+            .spacing(4),
             widgets::spacer(),
             actions,
         ]
-        .spacing(14)
+        .spacing(16)
         .align_y(Alignment::Center);
 
-        let mut page = column![header].spacing(20);
-        match &self.stats {
-            None => page = page.push(widgets::empty("Loading…")),
-            Some(Err(e)) => page = page.push(error_retry(&e.message)),
-            Some(Ok(stats)) if stats.anime_count == 0 => {
-                page = page.push(widgets::empty(
-                    "Statistics appear once your list has anime.",
-                ));
-            }
-            Some(Ok(stats)) => {
-                page = page.push(self.stats_view(stats, data));
-                match &self.history {
-                    Some(Ok(history)) => page = page.push(self.watch_year(history, data)),
+        let tabs = widgets::tabs(
+            vec![
+                (Tab::Overview, "Overview".into(), None),
+                (Tab::Compare, "Compare lists".into(), None),
+            ],
+            self.tab,
+            |t| wrap(Msg::Tab(t)),
+        );
+
+        let mut page = column![header, tabs].spacing(24);
+        match self.tab {
+            Tab::Overview => {
+                match &self.stats {
+                    None => page = page.push(widgets::empty("Loading…")),
                     Some(Err(e)) => page = page.push(error_retry(&e.message)),
+                    Some(Ok(stats)) if stats.anime_count == 0 => {
+                        page = page.push(widgets::empty(
+                            "Statistics appear once your list has anime.",
+                        ));
+                    }
+                    Some(Ok(stats)) => {
+                        page = page.push(self.stats_view(stats, data));
+                        match &self.history {
+                            Some(Ok(history)) => page = page.push(self.watch_year(history, data)),
+                            Some(Err(e)) => page = page.push(error_retry(&e.message)),
+                            None => {}
+                        }
+                    }
+                }
+                match &self.local {
+                    Some(Ok(local)) => {
+                        page = page.push(widgets::section(
+                            "Local data",
+                            column![
+                                row![
+                                    container(widgets::small("Posters")).width(90),
+                                    widgets::tip_over(
+                                        text(files_text(&local.posters, "image")),
+                                        &local.posters_folder
+                                    ),
+                                    widgets::tip_over(
+                                        button(text("Clear").size(12))
+                                            .padding(0)
+                                            .style(theme::link)
+                                            .on_press_maybe(
+                                                (local.posters.count > 0 && !self.clearing)
+                                                    .then(|| wrap(Msg::ClearPosters))
+                                            ),
+                                        "They download again when shown",
+                                    ),
+                                ]
+                                .spacing(12)
+                                .align_y(Alignment::Center),
+                                row![
+                                    container(widgets::small("Torrents")).width(90),
+                                    widgets::tip_over(
+                                        text(files_text(&local.torrents, "file")),
+                                        &local.torrents_folder
+                                    ),
+                                ]
+                                .spacing(12),
+                            ]
+                            .spacing(8),
+                        ));
+                    }
+                    Some(Err(e)) => {
+                        page = page.push(widgets::section("Local data", error_retry(&e.message)));
+                    }
                     None => {}
                 }
             }
-        }
-        match &self.local {
-            Some(Ok(local)) => {
-                page = page.push(widgets::section(
-                    "Local data",
-                    column![
-                        row![
-                            container(widgets::small("Posters")).width(90),
-                            widgets::tip_over(
-                                text(files_text(&local.posters, "image")),
-                                &local.posters_folder
-                            ),
-                            widgets::tip_over(
-                                button(text("Clear").size(12))
-                                    .padding(0)
-                                    .style(theme::link)
-                                    .on_press_maybe(
-                                        (local.posters.count > 0 && !self.clearing)
-                                            .then(|| wrap(Msg::ClearPosters))
-                                    ),
-                                "They download again when shown",
-                            ),
-                        ]
-                        .spacing(10)
-                        .align_y(Alignment::Center),
-                        row![
-                            container(widgets::small("Torrents")).width(90),
-                            widgets::tip_over(
-                                text(files_text(&local.torrents, "file")),
-                                &local.torrents_folder
-                            ),
-                        ]
-                        .spacing(10),
-                    ]
-                    .spacing(6),
-                ));
+            Tab::Compare => {
+                page = page.push(self.compare.view(data));
             }
-            Some(Err(e)) => {
-                page = page.push(widgets::section("Local data", error_retry(&e.message)));
-            }
-            None => {}
         }
         widgets::page(page)
     }
@@ -588,7 +511,7 @@ impl State {
                 }
             ),
         ]
-        .spacing(10);
+        .spacing(12);
 
         let scores: Element<'a, Message> = if scored == 0 {
             widgets::small("No scored anime yet.").into()
@@ -645,23 +568,23 @@ impl State {
         let by_status = column(LIST_STATUSES.iter().map(|&s| {
             let key = format!("{s:?}");
             share(
-                text(format::status_label(s)).size(12.5).into(),
+                text(format::status_label(s)).size(12).into(),
                 *stats.status_counts.get(&key).unwrap_or(&0) as i64,
                 stats.anime_count as i64,
             )
         }))
-        .spacing(6);
+        .spacing(8);
         let mut types: Vec<(&String, &usize)> = stats.type_counts.iter().collect();
         types.sort_by(|a, b| b.1.cmp(a.1));
         let by_type = column(types.into_iter().map(|(kind, &count)| {
             let label = type_label(kind);
             share(
-                text(label).size(12.5).into(),
+                text(label).size(12).into(),
                 count as i64,
                 stats.anime_count as i64,
             )
         }))
-        .spacing(6);
+        .spacing(8);
 
         let mut grid = vec![
             widgets::section("Scores", scores),
@@ -674,12 +597,12 @@ impl State {
                 "Top genres",
                 column(stats.top_genres.iter().map(|(genre, count)| {
                     share(
-                        text(genre.clone()).size(12.5).into(),
+                        text(genre.clone()).size(12).into(),
                         *count as i64,
                         stats.anime_count as i64,
                     )
                 }))
-                .spacing(6),
+                .spacing(8),
             ));
         }
         column![
@@ -693,7 +616,7 @@ impl State {
                 14.0
             )
         ]
-        .spacing(14)
+        .spacing(16)
         .into()
     }
 
@@ -711,7 +634,7 @@ impl State {
                 widgets::select(years, Some(YearChoice(year)), |y| wrap(Msg::Year(y))).width(100),
             );
         }
-        let mut section = column![head, heatmap(year, &recap.days)].spacing(14);
+        let mut section = column![head, heatmap(year, &recap.days)].spacing(16);
         if recap.episodes == 0 {
             section = section.push(widgets::small(format!(
                 "Nothing in your watch history for {year}."
@@ -740,7 +663,7 @@ impl State {
                 "Longest streak".into()
             ),
         ]
-        .spacing(10);
+        .spacing(12);
         if let Some((date, day)) = recap.busiest {
             tiles = tiles.push(tile(
                 minutes_text(day.minutes),
@@ -748,17 +671,13 @@ impl State {
             ));
         }
         let title = |id: i32| {
-            format::preferred_title(
-                history.anime.get(&id),
-                &data.settings,
-                history.display_titles.get(&id).map(String::as_str),
-                id,
-            )
+            let title = history.titles.get(&MediaId::anime(id));
+            title.cloned().unwrap_or_default()
         };
         let top = recap.anime.first().map_or(1, |(_, n)| *n);
         let most = column(recap.anime.iter().take(5).map(|&(id, episodes)| {
             share(
-                button(text(title(id)).size(12.5))
+                button(text(title(id)).size(12))
                     .padding(0)
                     .style(theme::link)
                     .on_press(Message::OpenAnime(id, DialogTab::Details))
@@ -767,7 +686,7 @@ impl State {
                 top,
             )
         }))
-        .spacing(6);
+        .spacing(8);
         let mut grid = vec![widgets::section("Most watched", most)];
         if let Some((_, first)) = recap.genres.first() {
             let first = *first;
@@ -778,9 +697,9 @@ impl State {
                         .genres
                         .iter()
                         .take(5)
-                        .map(|(g, n)| share(text(g.clone()).size(12.5).into(), *n, first)),
+                        .map(|(g, n)| share(text(g.clone()).size(12).into(), *n, first)),
                 )
-                .spacing(6),
+                .spacing(8),
             ));
         }
         section
@@ -815,7 +734,7 @@ fn type_label(key: &str) -> String {
 
 fn tile<'a>(value: String, caption: String) -> Element<'a, Message> {
     container(widgets::stat(value, &caption))
-        .padding([12, 14])
+        .padding([12, 16])
         .width(Length::Fill)
         .style(theme::panel)
         .into()
@@ -835,7 +754,7 @@ fn share<'a>(label: Element<'a, Message>, value: i64, total: i64) -> Element<'a,
             .width(40)
             .align_x(Alignment::End),
     ]
-    .spacing(10)
+    .spacing(12)
     .align_y(Alignment::Center)
     .into()
 }
@@ -852,9 +771,11 @@ fn bar_chart<'a>(bars: Vec<(String, i64, String)>) -> Element<'a, Message> {
             } else {
                 String::new()
             })
-            .size(10.5)
+            .size(11)
             .style(theme::muted),
-            Space::new().height(Length::FillPortion(1000 - filled)),
+            // A zero portion takes all the space instead of none, which hid the
+            // tallest bar.
+            Space::new().height(Length::FillPortion((1000 - filled).max(1))),
             container(Space::new())
                 .width(Length::Fill)
                 .height(Length::FillPortion(filled.max(1)))
@@ -870,10 +791,10 @@ fn bar_chart<'a>(bars: Vec<(String, i64, String)>) -> Element<'a, Message> {
                     border: iced::border::rounded(2),
                     ..Default::default()
                 }),
-            text(label).size(10.5).style(theme::muted),
+            text(label).size(11).style(theme::muted),
         ]
         .align_x(Alignment::Center)
-        .spacing(2)
+        .spacing(4)
         .height(height)
         .width(Length::Fill);
         widgets::tip_over(bar, &tip)
@@ -936,7 +857,7 @@ fn heatmap<'a>(year: i32, days: &HashMap<NaiveDate, Day>) -> Element<'a, Message
             .map(|d| d.format("%b").to_string())
             .unwrap_or_default();
         months = months.push(
-            container(text(label).size(10).style(theme::muted))
+            container(text(label).size(11).style(theme::muted))
                 .width(CELL + GAP)
                 .clip(false),
         );

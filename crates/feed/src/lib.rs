@@ -76,7 +76,7 @@ pub fn examine(
         item.fill_episode_info();
         item.new_episode = item.anime_id.is_some_and(|id| {
             library.anime(id).is_some()
-                && item.episode_high() > library.entry(id).map_or(0, |e| e.watched_episodes)
+                && item.episode_high() > library.entry(id).map_or(0, |e| e.progress)
         });
     }
     if let Some(filters) = filters {
@@ -152,6 +152,7 @@ impl Archive {
 mod tests {
     use std::collections::{HashMap, HashSet};
 
+    use patchouli_core::MediaId;
     use patchouli_core::anime::{Status, Titles};
     use patchouli_core::feed::{
         Action, Condition, DiscardOption, Element, Match, Operator, default_filters,
@@ -194,9 +195,9 @@ mod tests {
 
     fn entry(anime_id: i32, status: ListStatus, watched: i32) -> ListEntry {
         ListEntry {
-            anime_id,
+            media: MediaId::anime(anime_id),
             status,
-            watched_episodes: watched,
+            progress: watched,
             ..ListEntry::default()
         }
     }
@@ -217,7 +218,7 @@ mod tests {
                 entry(3, ListStatus::PlanToWatch, 0),
             ]
             .into_iter()
-            .map(|e| (e.anime_id, e))
+            .map(|e| (e.media.id, e))
             .collect(),
             available: [(1, 5)].into_iter().collect(),
         };

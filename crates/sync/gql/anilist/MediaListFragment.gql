@@ -3,6 +3,7 @@ fragment MediaListFragment on MediaList {
   status
   score(format: POINT_100)
   progress
+  progressVolumes
   repeat
   private
   notes

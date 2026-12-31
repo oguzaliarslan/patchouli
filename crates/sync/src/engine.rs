@@ -11,15 +11,15 @@
 //! With mirroring on, each change is also queued for the second service
 //! (`mirror_queue`). The main service's list is the one shown and fetched;
 //! the mirror is sent the whole entry as it is locally, under the matching
-//! anime ID there (see [`patchouli_db::id_map`]).
+//! ID there (see [`patchouli_db::id_map`]).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::Duration;
 
-use patchouli_core::{Fields, ListEntry, QueueItem, ServiceId};
+use patchouli_core::{Fields, ListEntry, MediaId, MediaKind, QueueItem, ServiceId};
 use patchouli_db::queue::mirror as mirror_queue;
-use patchouli_db::{Connection, anime, history, id_map, list, queue};
+use patchouli_db::{Connection, anime, history, id_map, list, manga, queue};
 use serde::Serialize;
 use tokio::sync::Notify;
 
@@ -33,6 +33,10 @@ const QUEUE_DEBOUNCE: Duration = Duration::from_secs(10);
 /// Retry failed items this often.
 const QUEUE_RETRY_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
+/// What the second service is sent. Privacy is left as it is there, because
+/// MyAnimeList doesn't have it: copying from there would publish private entries.
+const MIRRORED: Fields = Fields::all().difference(Fields::PRIVATE);
+
 /// Serialised as `{ "type": "queueChanged" }`, `{ "type": "busy", "busy": true }`, etc.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(
@@ -43,7 +47,7 @@ const QUEUE_RETRY_INTERVAL: Duration = Duration::from_secs(5 * 60);
 pub enum SyncEvent {
     /// Items were added to or removed from the queue.
     QueueChanged,
-    /// List entries or anime changed in the database.
+    /// List entries, anime or manga changed in the database.
     ListChanged,
     /// A sync started or finished.
     Busy { busy: bool },
@@ -55,7 +59,7 @@ type Listener = Box<dyn Fn(SyncEvent) + Send + Sync>;
 
 #[derive(Default)]
 struct Processing {
-    anime_id: Option<i32>,
+    media: Option<MediaId>,
     /// The entry being sent was edited again before the response arrived.
     modified: bool,
 }
@@ -155,24 +159,26 @@ impl Synchronizer {
     /// Returns how many were queued.
     pub fn mirror_all(&self) -> Result<usize> {
         let db = self.db();
-        let entries = list::all(&db)?;
         let time = now();
-        for entry in &entries {
-            mirror_queue::upsert(
-                &db,
-                &QueueItem {
-                    anime_id: entry.anime_id,
-                    dirty: Fields::all(),
-                    time,
-                    retry_count: 0,
-                    last_error: None,
-                },
-            )?;
+        let mut queued = 0;
+        for kind in MediaKind::ALL {
+            for entry in list::all(&db, kind)? {
+                mirror_queue::upsert(
+                    &db,
+                    &QueueItem {
+                        media: entry.media,
+                        dirty: MIRRORED,
+                        time,
+                        ..QueueItem::default()
+                    },
+                )?;
+                queued += 1;
+            }
         }
         drop(db);
         self.wake.notify_one();
         self.emit(SyncEvent::QueueChanged);
-        Ok(entries.len())
+        Ok(queued)
     }
 
     /// Forgets mirror changes that failed, such as anime with no match.
@@ -181,7 +187,7 @@ impl Synchronizer {
         let mut removed = 0;
         for item in mirror_queue::all(&db)? {
             if item.last_error.is_some() {
-                mirror_queue::remove(&db, item.anime_id)?;
+                mirror_queue::remove(&db, item.media)?;
                 removed += 1;
             }
         }
@@ -194,7 +200,7 @@ impl Synchronizer {
     // Local edits
 
     /// Saves an edited entry and queues the changed fields. Returns `false` if
-    /// nothing changed. Records history when the episode number changes.
+    /// nothing changed. Records history when the progress changes.
     pub fn save_entry(&self, entry: ListEntry) -> Result<bool> {
         self.save(entry, true)
     }
@@ -207,9 +213,9 @@ impl Synchronizer {
 
     fn save(&self, mut entry: ListEntry, record_history: bool) -> Result<bool> {
         let db = self.db();
-        let previous = list::get(&db, entry.anime_id)?;
+        let previous = list::get(&db, entry.media)?;
         let baseline = previous.unwrap_or_else(|| ListEntry {
-            anime_id: entry.anime_id,
+            media: entry.media,
             ..ListEntry::default()
         });
         let dirty = changed_fields(&baseline, &entry);
@@ -221,15 +227,18 @@ impl Synchronizer {
         entry.pending_delete = false;
         entry.last_updated = now();
         list::upsert(&db, &entry)?;
-        if record_history && dirty.contains(Fields::EPISODE) && entry.watched_episodes > 0 {
+        let progressed = (dirty.contains(Fields::PROGRESS) && entry.progress > 0)
+            || (dirty.contains(Fields::VOLUMES) && entry.volumes > 0);
+        if record_history && progressed {
             history::add(
                 &db,
-                entry.anime_id,
-                entry.watched_episodes,
+                entry.media,
+                entry.progress,
+                entry.volumes,
                 entry.last_updated,
             )?;
         }
-        self.push(&db, entry.anime_id, dirty)?;
+        self.push(&db, entry.media, dirty)?;
         drop(db);
         self.emit(SyncEvent::ListChanged);
         Ok(true)
@@ -237,38 +246,38 @@ impl Synchronizer {
 
     /// Marks an entry for deletion and queues it. Returns `false` if there's
     /// no such entry.
-    pub fn remove_entry(&self, anime_id: i32) -> Result<bool> {
+    pub fn remove_entry(&self, media: MediaId) -> Result<bool> {
         let db = self.db();
-        let Some(mut entry) = list::get(&db, anime_id)? else {
+        let Some(mut entry) = list::get(&db, media)? else {
             return Ok(false);
         };
         entry.pending_delete = true;
         entry.last_updated = now();
         list::upsert(&db, &entry)?;
         // A delete replaces any pending update.
-        queue::remove(&db, anime_id)?;
-        self.push(&db, anime_id, Fields::empty())?;
+        queue::remove(&db, media)?;
+        self.push(&db, media, Fields::empty())?;
         drop(db);
         self.emit(SyncEvent::ListChanged);
         Ok(true)
     }
 
-    /// Adds `dirty` to the queue item for `anime_id`.
-    fn push(&self, db: &Connection, anime_id: i32, dirty: Fields) -> Result<()> {
+    /// Adds `dirty` to the queue item for `media`.
+    fn push(&self, db: &Connection, media: MediaId, dirty: Fields) -> Result<()> {
         {
             let mut processing = self.processing();
-            if processing.anime_id == Some(anime_id) {
+            if processing.media == Some(media) {
                 processing.modified = true;
             }
         }
-        let item = match queue::get(db, anime_id)? {
+        let item = match queue::get(db, media)? {
             Some(item) => QueueItem {
                 dirty: item.dirty | dirty,
                 time: now(),
                 ..item
             },
             None => QueueItem {
-                anime_id,
+                media,
                 dirty,
                 time: now(),
                 retry_count: 0,
@@ -279,18 +288,17 @@ impl Synchronizer {
         if self.is_mirroring() {
             {
                 let mut processing = self.mirror_processing();
-                if processing.anime_id == Some(anime_id) {
+                if processing.media == Some(media) {
                     processing.modified = true;
                 }
             }
             mirror_queue::upsert(
                 db,
                 &QueueItem {
-                    anime_id,
-                    dirty: Fields::all(),
+                    media,
+                    dirty: MIRRORED,
                     time: now(),
-                    retry_count: 0,
-                    last_error: None,
+                    ..QueueItem::default()
                 },
             )?;
         }
@@ -335,15 +343,15 @@ impl Synchronizer {
             let Some(item) = queue::all(&self.db())?.into_iter().next() else {
                 return Ok(());
             };
-            let Some(entry) = list::get(&self.db(), item.anime_id)? else {
+            let Some(entry) = list::get(&self.db(), item.media)? else {
                 // Nothing left to send.
-                queue::remove(&self.db(), item.anime_id)?;
+                queue::remove(&self.db(), item.media)?;
                 self.emit(SyncEvent::QueueChanged);
                 continue;
             };
 
             *self.processing() = Processing {
-                anime_id: Some(item.anime_id),
+                media: Some(item.media),
                 modified: false,
             };
             let deleting = entry.pending_delete;
@@ -357,8 +365,8 @@ impl Synchronizer {
             match result {
                 Ok(saved) => {
                     let db = self.db();
-                    reconcile(&db, item.anime_id, deleting, saved, modified)?;
-                    match queue::get(&db, item.anime_id)? {
+                    reconcile(&db, item.media, deleting, saved, modified)?;
+                    match queue::get(&db, item.media)? {
                         // Edited while in flight: send again later.
                         Some(mut current) if modified => {
                             current.retry_count = 0;
@@ -366,7 +374,7 @@ impl Synchronizer {
                             queue::upsert(&db, &current)?;
                         }
                         _ => {
-                            queue::remove(&db, item.anime_id)?;
+                            queue::remove(&db, item.media)?;
                         }
                     }
                     drop(db);
@@ -375,7 +383,7 @@ impl Synchronizer {
                 }
                 Err(error) => {
                     let db = self.db();
-                    if let Some(mut current) = queue::get(&db, item.anime_id)? {
+                    if let Some(mut current) = queue::get(&db, item.media)? {
                         current.retry_count += 1;
                         current.last_error = Some(error.to_string());
                         queue::upsert(&db, &current)?;
@@ -388,7 +396,7 @@ impl Synchronizer {
         }
     }
 
-    /// Sends the mirror queue. Unlike the main queue, an anime with no match
+    /// Sends the mirror queue. Unlike the main queue, something with no match
     /// on the mirror is skipped (and stays queued with an error) rather than
     /// stopping the rest.
     pub async fn process_mirror(&self) -> Result<()> {
@@ -410,43 +418,55 @@ impl Synchronizer {
         if items.is_empty() {
             return Ok(());
         }
-        let ids: Vec<i32> = items.iter().map(|i| i.anime_id).collect();
-        let targets = self.match_ids(&primary, &mirror, &ids).await?;
+        let mut targets = HashMap::new();
+        for kind in MediaKind::ALL {
+            let ids: Vec<i32> = items
+                .iter()
+                .filter(|i| i.media.kind == kind)
+                .map(|i| i.media.id)
+                .collect();
+            let found = self.match_ids(&primary, &mirror, kind, &ids).await?;
+            targets.extend(found.into_iter().map(|(id, to)| (MediaId { kind, id }, to)));
+        }
         let target_name = mirror.service().name();
 
         for item in items {
-            let target = targets.get(&item.anime_id).copied().unwrap_or(0);
+            let target = targets.get(&item.media).copied().unwrap_or(0);
             if target == 0 {
-                self.mirror_failed(item.anime_id, format!("Not found on {target_name}."))?;
+                self.mirror_failed(item.media, format!("Not found on {target_name}."))?;
                 continue;
             }
-            let local = list::get(&self.db(), item.anime_id)?;
+            let target = MediaId {
+                id: target,
+                ..item.media
+            };
+            let local = list::get(&self.db(), item.media)?;
             *self.mirror_processing() = Processing {
-                anime_id: Some(item.anime_id),
+                media: Some(item.media),
                 modified: false,
             };
             let result = match local {
                 Some(entry) if !entry.pending_delete => {
                     let entry = ListEntry {
                         id: 0,
-                        anime_id: target,
+                        media: target,
                         ..entry
                     };
-                    mirror.save_entry(&entry, Fields::all()).await.map(|_| ())
+                    mirror.save_entry(&entry, MIRRORED).await.map(|_| ())
                 }
-                _ => mirror.delete_anime(&account.username, target).await,
+                _ => mirror.delete_media(&account.username, target).await,
             };
             let modified = std::mem::take(&mut *self.mirror_processing()).modified;
             match result {
                 Ok(()) => {
                     // Edited again while in flight: send again.
                     if !modified {
-                        mirror_queue::remove(&self.db(), item.anime_id)?;
+                        mirror_queue::remove(&self.db(), item.media)?;
                     }
                     self.emit(SyncEvent::QueueChanged);
                 }
                 Err(error) => {
-                    self.mirror_failed(item.anime_id, error.to_string())?;
+                    self.mirror_failed(item.media, error.to_string())?;
                     return Err(error);
                 }
             }
@@ -460,10 +480,11 @@ impl Synchronizer {
         &self,
         primary: &Client,
         mirror: &Client,
+        kind: MediaKind,
         ids: &[i32],
     ) -> Result<HashMap<i32, i32>> {
         let (from, to) = (primary.service(), mirror.service());
-        let mut known = id_map::get_many(&self.db(), from, to, ids)?;
+        let mut known = id_map::get_many(&self.db(), kind, from, to, ids)?;
         let missing: Vec<i32> = ids
             .iter()
             .copied()
@@ -482,7 +503,7 @@ impl Synchronizer {
         };
         let from_mal = from == ServiceId::MyAnimeList;
         let found: HashMap<i32, i32> = anilist
-            .match_ids(&missing, from_mal)
+            .match_ids(kind, &missing, from_mal)
             .await?
             .into_iter()
             .map(|(al, mal)| if from_mal { (mal, al) } else { (al, mal) })
@@ -491,14 +512,14 @@ impl Synchronizer {
             .iter()
             .map(|id| (*id, found.get(id).copied().unwrap_or(0)))
             .collect();
-        id_map::set_many(&self.db(), from, to, &rows)?;
+        id_map::set_many(&self.db(), kind, from, to, &rows)?;
         known.extend(rows);
         Ok(known)
     }
 
-    fn mirror_failed(&self, anime_id: i32, message: String) -> Result<()> {
+    fn mirror_failed(&self, media: MediaId, message: String) -> Result<()> {
         let db = self.db();
-        if let Some(mut current) = mirror_queue::get(&db, anime_id)? {
+        if let Some(mut current) = mirror_queue::get(&db, media)? {
             current.retry_count += 1;
             current.last_error = Some(message);
             mirror_queue::upsert(&db, &current)?;
@@ -523,28 +544,28 @@ impl Synchronizer {
 
     async fn fetch_list_locked(&self) -> Result<()> {
         let (client, account) = self.session().ok_or(Error::NotLoggedIn)?;
-        let remote = client.fetch_list(&account.username).await?;
+        for kind in MediaKind::ALL {
+            let remote = client.fetch_list(kind, &account.username).await?;
 
-        let db = self.db();
-        anime::upsert_many(&db, &remote.anime)?;
-        // Entries with unsent changes keep their local version.
-        let queued: HashSet<i32> = queue::all(&db)?.iter().map(|q| q.anime_id).collect();
-        let entries: Vec<ListEntry> = remote
-            .entries
-            .into_iter()
-            .filter(|e| !queued.contains(&e.anime_id))
-            .collect();
-        list::upsert_many(&db, &entries)?;
+            let db = self.db();
+            anime::upsert_many(&db, &remote.anime)?;
+            manga::upsert_many(&db, &remote.manga)?;
+            // Entries with unsent changes keep their local version.
+            let queued: HashSet<MediaId> = queue::all(&db)?.iter().map(|q| q.media).collect();
+            let fetched: HashSet<MediaId> = remote.entries.iter().map(|e| e.media).collect();
+            let mut entries = remote.entries;
+            entries.retain(|e| !queued.contains(&e.media));
+            list::upsert_many(&db, &entries)?;
 
-        // Remove entries that are no longer on the service.
-        let fetched: HashSet<i32> = entries.iter().map(|e| e.anime_id).collect();
-        for local in list::all(&db)? {
-            if !fetched.contains(&local.anime_id) && !queued.contains(&local.anime_id) {
-                list::delete(&db, local.anime_id)?;
+            // Remove entries that are no longer on the service.
+            for local in list::all(&db, kind)? {
+                if !fetched.contains(&local.media) && !queued.contains(&local.media) {
+                    list::delete(&db, local.media)?;
+                }
             }
+            drop(db);
+            self.emit(SyncEvent::ListChanged);
         }
-        drop(db);
-        self.emit(SyncEvent::ListChanged);
         Ok(())
     }
 
@@ -606,40 +627,36 @@ impl Synchronizer {
 
 fn changed_fields(old: &ListEntry, new: &ListEntry) -> Fields {
     let mut dirty = Fields::empty();
-    dirty.set(
-        Fields::EPISODE,
-        old.watched_episodes != new.watched_episodes,
-    );
+    dirty.set(Fields::PROGRESS, old.progress != new.progress);
+    dirty.set(Fields::VOLUMES, old.volumes != new.volumes);
     dirty.set(Fields::SCORE, old.score != new.score);
     dirty.set(Fields::STATUS, old.status != new.status);
-    dirty.set(Fields::REWATCHING, old.rewatching != new.rewatching);
-    dirty.set(
-        Fields::REWATCHED_TIMES,
-        old.rewatched_times != new.rewatched_times,
-    );
+    dirty.set(Fields::REPEATING, old.repeating != new.repeating);
+    dirty.set(Fields::REPEATS, old.repeats != new.repeats);
     dirty.set(Fields::DATE_STARTED, old.date_started != new.date_started);
     dirty.set(
         Fields::DATE_COMPLETED,
         old.date_completed != new.date_completed,
     );
     dirty.set(Fields::NOTES, old.notes != new.notes);
+    dirty.set(Fields::PRIVATE, old.is_private != new.is_private);
     dirty
 }
 
 /// Applies a successful response to the local entry.
 fn reconcile(
     db: &Connection,
-    anime_id: i32,
+    media: MediaId,
     deleting: bool,
     saved: Option<SavedEntry>,
     modified: bool,
 ) -> Result<()> {
-    let Some(local) = list::get(db, anime_id)? else {
+    let Some(local) = list::get(db, media)? else {
         return Ok(());
     };
     if deleting {
         if local.pending_delete {
-            list::delete(db, anime_id)?;
+            list::delete(db, media)?;
         } else {
             // Saved again while the delete was in flight, so the service no
             // longer has it: it must be added again.
@@ -652,6 +669,9 @@ fn reconcile(
     };
     if let Some(anime) = &saved.anime {
         anime::upsert(db, anime)?;
+    }
+    if let Some(manga) = &saved.manga {
+        manga::upsert(db, manga)?;
     }
     if let Some(remote) = saved.entry {
         let entry = if modified {
@@ -684,8 +704,8 @@ mod tests {
 
     fn entry(anime_id: i32) -> ListEntry {
         ListEntry {
-            anime_id,
-            watched_episodes: 1,
+            media: MediaId::anime(anime_id),
+            progress: 1,
             status: ListStatus::Watching,
             ..ListEntry::default()
         }
@@ -697,8 +717,8 @@ mod tests {
         assert!(sync.save_entry(entry(1)).unwrap());
 
         let db = sync.db();
-        let item = queue::get(&db, 1).unwrap().unwrap();
-        assert_eq!(item.dirty, Fields::EPISODE | Fields::STATUS);
+        let item = queue::get(&db, MediaId::anime(1)).unwrap().unwrap();
+        assert_eq!(item.dirty, Fields::PROGRESS | Fields::STATUS);
         assert_eq!(history::all(&db).unwrap().len(), 1);
         drop(db);
 
@@ -710,10 +730,10 @@ mod tests {
         edited.score = 70;
         edited.date_started = FuzzyDate::new(2024, 1, 1);
         assert!(sync.save_entry(edited).unwrap());
-        let item = queue::get(&sync.db(), 1).unwrap().unwrap();
+        let item = queue::get(&sync.db(), MediaId::anime(1)).unwrap().unwrap();
         assert_eq!(
             item.dirty,
-            Fields::EPISODE | Fields::STATUS | Fields::SCORE | Fields::DATE_STARTED
+            Fields::PROGRESS | Fields::STATUS | Fields::SCORE | Fields::DATE_STARTED
         );
         assert!(events.lock().unwrap().contains(&SyncEvent::QueueChanged));
     }
@@ -723,21 +743,35 @@ mod tests {
         let (sync, _) = synchronizer();
         list::upsert(&sync.db(), &ListEntry { id: 77, ..entry(1) }).unwrap();
         let mut edited = entry(1);
-        edited.watched_episodes = 2;
+        edited.progress = 2;
         sync.save_entry(edited).unwrap();
-        assert_eq!(list::get(&sync.db(), 1).unwrap().unwrap().id, 77);
+        assert_eq!(
+            list::get(&sync.db(), MediaId::anime(1))
+                .unwrap()
+                .unwrap()
+                .id,
+            77
+        );
     }
 
     #[test]
     fn remove_marks_pending_delete_and_replaces_update() {
         let (sync, _) = synchronizer();
         sync.save_entry(entry(1)).unwrap();
-        assert!(sync.remove_entry(1).unwrap());
+        assert!(sync.remove_entry(MediaId::anime(1)).unwrap());
         let db = sync.db();
-        assert!(list::get(&db, 1).unwrap().unwrap().pending_delete);
-        assert_eq!(queue::get(&db, 1).unwrap().unwrap().dirty, Fields::empty());
+        assert!(
+            list::get(&db, MediaId::anime(1))
+                .unwrap()
+                .unwrap()
+                .pending_delete
+        );
+        assert_eq!(
+            queue::get(&db, MediaId::anime(1)).unwrap().unwrap().dirty,
+            Fields::empty()
+        );
         drop(db);
-        assert!(!sync.remove_entry(2).unwrap());
+        assert!(!sync.remove_entry(MediaId::anime(2)).unwrap());
     }
 
     #[test]
@@ -745,8 +779,8 @@ mod tests {
         let (sync, _) = synchronizer();
         let db = sync.db();
         list::upsert(&db, &ListEntry { id: 5, ..entry(1) }).unwrap();
-        reconcile(&db, 1, true, None, false).unwrap();
-        let local = list::get(&db, 1).unwrap().unwrap();
+        reconcile(&db, MediaId::anime(1), true, None, false).unwrap();
+        let local = list::get(&db, MediaId::anime(1)).unwrap().unwrap();
         assert_eq!(local.id, 0);
     }
 
@@ -755,25 +789,25 @@ mod tests {
         let (sync, _) = synchronizer();
         let db = sync.db();
         let local = ListEntry {
-            watched_episodes: 3,
+            progress: 3,
             ..entry(1)
         };
         list::upsert(&db, &local).unwrap();
         let remote = ListEntry {
             id: 42,
-            watched_episodes: 2,
+            progress: 2,
             ..entry(1)
         };
         let saved = SavedEntry {
             entry: Some(remote.clone()),
-            anime: None,
+            ..SavedEntry::default()
         };
-        reconcile(&db, 1, false, Some(saved.clone()), true).unwrap();
-        let after = list::get(&db, 1).unwrap().unwrap();
-        assert_eq!((after.id, after.watched_episodes), (42, 3));
+        reconcile(&db, MediaId::anime(1), false, Some(saved.clone()), true).unwrap();
+        let after = list::get(&db, MediaId::anime(1)).unwrap().unwrap();
+        assert_eq!((after.id, after.progress), (42, 3));
 
-        reconcile(&db, 1, false, Some(saved), false).unwrap();
-        assert_eq!(list::get(&db, 1).unwrap().unwrap(), remote);
+        reconcile(&db, MediaId::anime(1), false, Some(saved), false).unwrap();
+        assert_eq!(list::get(&db, MediaId::anime(1)).unwrap().unwrap(), remote);
     }
 
     #[test]
@@ -784,11 +818,11 @@ mod tests {
 
         sync.set_mirroring(true);
         sync.save_entry(entry(2)).unwrap();
-        sync.remove_entry(1).unwrap();
+        sync.remove_entry(MediaId::anime(1)).unwrap();
         let queued: Vec<i32> = mirror_queue::all(&sync.db())
             .unwrap()
             .iter()
-            .map(|i| i.anime_id)
+            .map(|i| i.media.id)
             .collect();
         assert_eq!(queued.len(), 2);
         assert!(queued.contains(&1) && queued.contains(&2));
@@ -806,5 +840,35 @@ mod tests {
             Err(Error::NotLoggedIn)
         ));
         assert!(matches!(sync.fetch_list().await, Err(Error::NotLoggedIn)));
+    }
+
+    #[test]
+    fn manga_is_queued_with_volumes_and_recorded_in_history() {
+        let (sync, _) = synchronizer();
+        sync.set_mirroring(true);
+        let entry = ListEntry {
+            media: MediaId::manga(1),
+            progress: 12,
+            volumes: 2,
+            is_private: true,
+            ..ListEntry::default()
+        };
+        // An anime with the same number is something else.
+        sync.save_entry(self::entry(1)).unwrap();
+        assert!(sync.save_entry(entry.clone()).unwrap());
+        assert!(!sync.save_entry(entry).unwrap());
+
+        let db = sync.db();
+        assert_eq!(
+            queue::get(&db, MediaId::manga(1)).unwrap().unwrap().dirty,
+            Fields::PROGRESS | Fields::VOLUMES | Fields::PRIVATE
+        );
+        let read = &history::all(&db).unwrap()[1];
+        assert_eq!(
+            (read.media, read.progress, read.volumes),
+            (MediaId::manga(1), 12, 2)
+        );
+        let copied = mirror_queue::get(&db, MediaId::manga(1)).unwrap().unwrap();
+        assert!(!copied.dirty.contains(Fields::PRIVATE));
     }
 }

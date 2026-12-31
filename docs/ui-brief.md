@@ -2,7 +2,7 @@
 
 ## What the app is
 
-Patchouli is a Windows desktop app for people who watch anime and keep a list on **AniList** or **MyAnimeList**. It's a modern rewrite of Taiga, a long-running open-source app.
+Patchouli is a Windows desktop app for people who watch anime, read manga and keep a list on **AniList** or **MyAnimeList**. It's a modern rewrite of Taiga, a long-running open-source app.
 
 It does three things:
 
@@ -30,7 +30,7 @@ Users are anime fans who often have lists of hundreds of entries. Many come from
 │ Patchouli │  Page title                     [actions]│
 │           │                                          │
 │ Home      │  Page content                            │
-│ Anime List│                                          │
+│ List      │                                          │
 │ Search    │                                          │
 │ Seasons   │                                          │
 │ History   │                                          │
@@ -56,14 +56,15 @@ Overlays sit on top of every page:
 | Page | What it shows | Main interactions |
 |---|---|---|
 | **Home** | The "Now playing" card, a "Continue watching" grid (posters with progress bars), and prompts such as "Log in" or "Import from Taiga". | Accept or cancel a pending list update, open an anime. |
-| **Anime List** | The user's list, with tabs per status: Watching, Completed, On hold, Dropped, Plan to watch. There are two views: a dense **table** (title, progress with ± buttons, score, type, season, dates, last updated) and **poster cards**. | Filter by title or type, sort, +1 episode, change the score, right-click menu, open the anime dialog. |
+| **List** | The user's anime or manga, chosen with a switch, with tabs per status: Watching, Completed, On hold, Dropped, Plan to watch. There are two views: a dense **table** (title, progress with ± buttons, score, type, season, dates, last updated) and **poster cards**. | Filter by title or type, sort, +1 episode, change the score, right-click menu, open the anime dialog. |
 | **Search** | Search by title, or browse a season. The results are a poster grid with an "in your list" badge. | Search, filter by type or status, add to the list. |
 | **Seasons** | Every anime in one season (e.g. "Fall 2026"), grouped into TV, ONA, Movies, and OVA & specials. | Previous / next season, sort, hide anime already in the list. |
 | **History** | Episodes watched, grouped by day ("Today", "Yesterday", dates). | Remove an item, clear the history. |
 | **Library** | Anime found in the user's video folders, with episode counts and unrecognised files. | Rescan, play the next episode, open a folder. |
+| **Manga Library** | Series being read, with unread counts. *Find manga* browses the sources with filters; a chapter opens in the reader. | Add a series, read, mark chapters as read. |
 | **Torrents** | A table of releases from an RSS feed: anime, episode, fansub group, resolution, size, seeders, release time. Rows can be *selected* (highlighted, to download), *discarded* (dimmed) or *hidden*, and new episodes carry a "New" badge. | Check the feed, search, tick or untick rows, download the selected ones. |
 | **Profile** | Avatar and username, stat tiles (anime count, episodes, time watched, time left, mean score), a score-distribution bar chart, an episodes-per-month chart, and breakdowns by status, type and genre. | Open the profile on AniList or MyAnimeList. |
-| **Settings** | A section list on the left and forms on the right. The sections are Application, Accounts, Library, Recognition, Media players, Streaming, Sharing, Torrents and Advanced. Torrents contains a **filter editor** (rules made of "element / operator / value" rows). | Toggles, selects, folder pickers, log in or out. |
+| **Settings** | A section list on the left and forms on the right. The sections are Application, Accounts, Library, Recognition, Media players, Streaming, Torrents and Advanced. Torrents contains a **filter editor** (rules made of "element / operator / value" rows). | Toggles, selects, folder pickers, log in or out. |
 
 ## Key components
 

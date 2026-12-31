@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use patchouli_core::{ListEntry, ListStatus, ServiceId};
+use patchouli_core::{ListEntry, ListStatus, MediaId, MediaKind, ServiceId};
 use patchouli_db::queue::mirror as mirror_queue;
 use patchouli_db::{Connection, id_map, list};
 use patchouli_sync::anilist::AniList;
@@ -52,8 +52,8 @@ async fn mirrored() -> (Synchronizer, Arc<Mutex<Connection>>, MockServer, MockSe
 
 fn watching(anime_id: i32, episodes: i32) -> ListEntry {
     ListEntry {
-        anime_id,
-        watched_episodes: episodes,
+        media: MediaId::anime(anime_id),
+        progress: episodes,
         status: ListStatus::Watching,
         ..ListEntry::default()
     }
@@ -93,14 +93,20 @@ async fn copies_saves_and_deletes_under_matching_ids() {
         let conn = db.lock().unwrap();
         let left = mirror_queue::all(&conn).unwrap();
         assert_eq!(left.len(), 1, "only the unmatched anime stays queued");
-        assert_eq!(left[0].anime_id, 999);
+        assert_eq!(left[0].media.id, 999);
         assert_eq!(
             left[0].last_error.as_deref(),
             Some("Not found on MyAnimeList.")
         );
         assert_eq!(
-            id_map::get_many(&conn, ServiceId::AniList, ServiceId::MyAnimeList, &[154587]).unwrap()
-                [&154587],
+            id_map::get_many(
+                &conn,
+                MediaKind::Anime,
+                ServiceId::AniList,
+                ServiceId::MyAnimeList,
+                &[154587]
+            )
+            .unwrap()[&154587],
             52991
         );
     }
@@ -112,16 +118,16 @@ async fn copies_saves_and_deletes_under_matching_ids() {
         .expect(1)
         .mount(&mal)
         .await;
-    sync.remove_entry(154587).unwrap();
+    sync.remove_entry(MediaId::anime(154587)).unwrap();
     assert!(
-        list::get(&db.lock().unwrap(), 154587)
+        list::get(&db.lock().unwrap(), MediaId::anime(154587))
             .unwrap()
             .unwrap()
             .pending_delete
     );
     sync.process_mirror().await.unwrap();
     let left = mirror_queue::all(&db.lock().unwrap()).unwrap();
-    assert_eq!(left.iter().map(|i| i.anime_id).collect::<Vec<_>>(), [999]);
+    assert_eq!(left.iter().map(|i| i.media.id).collect::<Vec<_>>(), [999]);
 
     assert_eq!(sync.mirror_dismiss_failed().unwrap(), 1);
     assert!(mirror_queue::all(&db.lock().unwrap()).unwrap().is_empty());
@@ -157,6 +163,7 @@ async fn deleting_on_anilist_looks_up_the_entry() {
     sync.set_mirroring(true);
     id_map::set_many(
         &db.lock().unwrap(),
+        MediaKind::Anime,
         ServiceId::MyAnimeList,
         ServiceId::AniList,
         &[(52991, 154587)],
@@ -184,7 +191,45 @@ async fn deleting_on_anilist_looks_up_the_entry() {
         .await;
 
     list::upsert(&db.lock().unwrap(), &watching(52991, 2)).unwrap();
-    sync.remove_entry(52991).unwrap();
+    sync.remove_entry(MediaId::anime(52991)).unwrap();
+    sync.process_mirror().await.unwrap();
+    assert!(mirror_queue::all(&db.lock().unwrap()).unwrap().is_empty());
+}
+
+/// Manga goes to the manga half of the service, even when an anime there has
+/// the same number, and is sent with its volumes.
+#[tokio::test]
+async fn copies_manga_with_its_volumes() {
+    let (sync, db, anilist, mal) = mirrored().await;
+    Mock::given(method("POST"))
+        .and(body_string_contains("idMal_in"))
+        .and(body_string_contains("\"type\":\"MANGA\""))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "data": { "Page": {
+            "media": [{ "id": 30002, "idMal": 2 }]
+        } } })),
+        )
+        .expect(1)
+        .mount(&anilist)
+        .await;
+    Mock::given(method("PATCH"))
+        .and(path("/manga/2/my_list_status"))
+        .and(body_string_contains("num_chapters_read=50"))
+        .and(body_string_contains("num_volumes_read=6"))
+        .and(body_string_contains("status=reading"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "status": "reading", "num_chapters_read": 50, "num_volumes_read": 6, "score": 0
+        })))
+        .expect(1)
+        .mount(&mal)
+        .await;
+
+    sync.save_entry(ListEntry {
+        media: MediaId::manga(30002),
+        volumes: 6,
+        ..watching(0, 50)
+    })
+    .unwrap();
     sync.process_mirror().await.unwrap();
     assert!(mirror_queue::all(&db.lock().unwrap()).unwrap().is_empty());
 }

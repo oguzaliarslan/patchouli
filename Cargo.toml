@@ -20,14 +20,14 @@ patchouli-anitomy = { path = "crates/anitomy" }
 patchouli-recognition = { path = "crates/recognition" }
 patchouli-detect = { path = "crates/detect" }
 patchouli-track = { path = "crates/track" }
-patchouli-share = { path = "crates/share" }
 patchouli-compat = { path = "crates/compat" }
 patchouli-feed = { path = "crates/feed" }
+patchouli-manga = { path = "crates/manga" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 bitflags = { version = "2", features = ["serde"] }
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.37", features = ["backup", "bundled"] }
 regex = "1"
 unicode-normalization = "0.1"
 unicode-general-category = "1"
@@ -63,6 +63,12 @@ tokio = { version = "1", features = ["sync", "time", "net", "io-util", "macros",
 getrandom = "0.3"
 keyring = { version = "3", features = ["windows-native", "apple-native"] }
 wiremock = "0.6"
+async-trait = "0.1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
+base64 = "0.22"
+scraper = "0.29"
+thiserror = "2"
+url = "2"
 
 [profile.release]
 lto = true

@@ -22,21 +22,11 @@ Your login is stored in Windows Credential Manager under `app.tracker.desktop`, 
 
 ## Using AniList and MyAnimeList together
 
-The two services number their anime differently, so your list in Patchouli belongs to one of them at a time. That's your main list. Switching the main list to the other service asks before replacing what's there.
+The two services number their anime and manga differently, so your list in Patchouli belongs to one of them at a time. That's your main list. Switching the main list to the other service asks before replacing what's there.
 
-You can still keep both accounts up to date. Under Settings › Accounts, turn on **Copy changes here** for the other service, and every change you make from then on is sent there too. **Copy whole list now** sends everything once, which is handy right after you turn copying on. Anime are matched by the MyAnimeList IDs that AniList keeps, and the few without a match are listed so you can fix them by hand.
+You can still keep both accounts up to date. Under Settings › Accounts, turn on **Copy changes here** for the other service, and every change you make from then on is sent there too. **Copy whole list now** sends everything once, which is handy right after you turn copying on. Anime and manga are matched by the MyAnimeList IDs that AniList keeps, and the few without a match are listed so you can fix them by hand.
 
-Changes made on the other service's website don't come back. **Compare lists** shows every anime where the two lists disagree and lets you pick which side wins.
-
-## Discord
-
-Patchouli can show what you're watching on your Discord profile. Create an application at <https://discord.com/developers/applications>. Its name is what Discord shows, so something like "Watching Patchouli". Then set its ID:
-
-```powershell
-$env:TRACKER_DISCORD_APP_ID = "123456789012345678"
-```
-
-Under Rich Presence › Art Assets, upload images named `default`, `anilist` and `myanimelist`. The anime's poster is used instead when there is one.
+Changes made on the other service's website don't come back. **Compare lists** (anime only) shows every one where the two lists disagree and lets you pick which side wins.
 
 ## Importing from Taiga
 
@@ -55,6 +45,10 @@ mpv, MPC-HC, MPC-BE and VLC can also tell Patchouli how far into the episode you
 - VLC: Tools › Preferences, show all settings, then Interface › Main interfaces and tick Web. Set a password under Main interfaces › Lua and enter the same one in Patchouli. The port is 8080 unless you changed it.
 
 If Patchouli can't reach the player, it falls back to the timer.
+
+## Manga
+
+Anime and manga share the List page; switch between them at the top. Manga Library is the reader: find a series on MangaDex, MangaKatana or Atsumaru, add it, and read it there. A series is linked to the manga on your list when the match is certain, and finishing a chapter then updates your progress.
 
 ## Torrents
 
