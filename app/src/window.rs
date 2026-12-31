@@ -1,5 +1,5 @@
 //! Tray icon, start-in-tray, monitor bounds and starting with Windows.
-//! Close-to-tray and minimise-to-tray are handled by the UI, which owns the
+//! Close-to-tray is handled by the UI, which owns the
 //! window.
 
 use std::cell::RefCell;
@@ -7,7 +7,6 @@ use std::cell::RefCell;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
-use crate::AppState;
 use crate::host::{AppHandle, Event};
 
 /// Passed when Windows starts the app at sign-in.
@@ -232,11 +231,9 @@ pub fn apply_autostart(enabled: bool) {
     }
 }
 
-/// Whether the window should show at start: not when "start in tray" is on
-/// or Windows started the app.
-pub fn show_on_start(state: &AppState) -> bool {
-    let autostarted = std::env::args().any(|a| a == AUTOSTART_ARG);
-    !state.settings.get().app_start_in_tray && !autostarted
+/// Whether the window should show at start: not when Windows started the app.
+pub fn show_on_start() -> bool {
+    !std::env::args().any(|a| a == AUTOSTART_ARG)
 }
 
 #[cfg(test)]

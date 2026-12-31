@@ -10,16 +10,20 @@ use crate::host::{AppHandle, Event};
 use patchouli_core::feed::Preset;
 use patchouli_core::{Anime, AnimeSettings, ListEntry, MediaKind};
 use patchouli_db::{anime, anime_settings, list, meta};
-use patchouli_feed::download::{self, SortBy};
+use patchouli_feed::download;
 use patchouli_feed::{Archive, Feed, FeedItem, Library, State as ItemState};
 use patchouli_recognition::Recognizer;
-use patchouli_settings::{Settings, TorrentApp, TorrentNewAction, TorrentSortBy};
+use patchouli_settings::{Settings, TorrentNewAction};
 use serde::Serialize;
 
 use crate::AppState;
 use crate::error::{CommandError, CommandResult};
 
 pub const ARCHIVE_FILE: &str = "feed_archive.json";
+/// How many downloaded torrents are remembered.
+const ARCHIVE_MAX: usize = 1000;
+/// Between automatic checks.
+const CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
 /// `meta` key holding episode keys already notified for torrent feeds, as JSON.
 const META_NOTIFIED: &str = "torrents.notified";
 const MAX_NOTIFIED: usize = 500;
@@ -76,13 +80,12 @@ impl Library for AppLibrary {
 async fn examine(app: &AppHandle, state: &AppState, raw: &Feed) -> CommandResult<Feed> {
     let settings = state.settings.get();
     // Only scan the library when a filter needs it.
-    let needs_library = settings.torrent_filters_enabled
-        && settings.torrent_filters.iter().any(|f| {
-            f.enabled
-                && f.conditions
-                    .iter()
-                    .any(|c| c.element == patchouli_core::feed::Element::LocalEpisodeAvailable)
-        });
+    let needs_library = settings.torrent_filters.iter().any(|f| {
+        f.enabled
+            && f.conditions
+                .iter()
+                .any(|c| c.element == patchouli_core::feed::Element::LocalEpisodeAvailable)
+    });
     // The library index is filled a few seconds after start; scan now if
     // a filter needs it before then.
     if needs_library
@@ -111,9 +114,7 @@ async fn examine(app: &AppHandle, state: &AppState, raw: &Feed) -> CommandResult
         };
         {
             let archive = lock(&state.torrents.archive);
-            let filters = settings
-                .torrent_filters_enabled
-                .then_some(settings.torrent_filters.as_slice());
+            let filters = Some(settings.torrent_filters.as_slice());
             patchouli_feed::examine(&mut feed, &recognizer, &library, filters, &archive);
         }
         *lock(&state.torrents.feed) = Some(feed.clone());
@@ -262,11 +263,10 @@ pub fn torrents_archive_info(state: &AppState) -> ArchiveInfo {
 
 /// Forgets downloaded items, so they can be selected again.
 pub fn torrents_archive_clear(app: AppHandle, state: &AppState) -> CommandResult<()> {
-    let max = state.settings.get().torrent_archive_max_count as usize;
     {
         let mut archive = lock(&state.torrents.archive);
         archive.clear();
-        archive.save(max)?;
+        archive.save(ARCHIVE_MAX)?;
     }
     let db = lock(&state.db);
     if let Err(e) = meta::set(&db, META_NOTIFIED, "[]") {
@@ -283,12 +283,9 @@ pub struct DownloadResult {
     pub errors: Vec<String>,
 }
 
-/// Where the client should save an anime: its folder, else (if allowed) the
-/// fallback folder, in a subfolder named after it.
+/// Where the client should save an anime: its folder, else one named after it
+/// in the download folder.
 fn download_folder(state: &AppState, settings: &Settings, item: &FeedItem) -> Option<String> {
-    if !settings.torrent_use_anime_folder {
-        return None;
-    }
     let id = item.anime_id?;
     let db = state.db.lock().ok()?;
     let existing = anime_settings::get(&db, id).ok().flatten();
@@ -298,45 +295,37 @@ fn download_folder(state: &AppState, settings: &Settings, item: &FeedItem) -> Op
     {
         return Some(folder);
     }
-    if !settings.torrent_fallback_to_folder || settings.torrent_download_folder.is_empty() {
+    if settings.torrent_download_folder.is_empty() {
         return None;
     }
-    let mut path = PathBuf::from(&settings.torrent_download_folder);
-    if settings.torrent_create_subfolder {
-        let title = patchouli_db::anime::get(&db, id)
-            .ok()
-            .flatten()
-            .map_or_else(|| item.episode.title.clone(), |a| a.titles.romaji);
-        path.push(download::file_name(&title));
-        if std::fs::create_dir_all(&path).is_ok() {
-            // Remember it, as Taiga does.
-            let mut saved = existing.unwrap_or(AnimeSettings {
-                id,
-                ..AnimeSettings::default()
-            });
-            saved.folder = path.display().to_string();
-            let _ = anime_settings::upsert(&db, &saved);
-        }
+    let title = patchouli_db::anime::get(&db, id)
+        .ok()
+        .flatten()
+        .map_or_else(|| item.episode.title.clone(), |a| a.titles.romaji);
+    let path = Path::new(&settings.torrent_download_folder).join(download::file_name(&title));
+    if std::fs::create_dir_all(&path).is_ok() {
+        // Remember it, as Taiga does.
+        let mut saved = existing.unwrap_or(AnimeSettings {
+            id,
+            ..AnimeSettings::default()
+        });
+        saved.folder = path.display().to_string();
+        let _ = anime_settings::upsert(&db, &saved);
     }
     Some(path.display().to_string())
 }
 
 /// Opens a torrent file or magnet link with the configured client.
 fn open(settings: &Settings, target: &str, folder: Option<&str>) -> Result<(), String> {
-    if !settings.torrent_app_open {
-        return Ok(());
-    }
-    let custom = (settings.torrent_app == TorrentApp::Custom)
-        .then_some(settings.torrent_app_path.trim())
-        .filter(|p| !p.is_empty());
-    let Some(client) = custom else {
+    let client = settings.torrent_app_path.trim();
+    if client.is_empty() {
         let result = if target.starts_with("magnet:") {
             crate::host::open_url(target)
         } else {
             crate::host::open_path(target)
         };
         return result.map_err(|e| format!("Couldn't open {target}: {e}"));
-    };
+    }
     let (args, hidden) = download::client_arguments(client, target, folder);
     let mut command = std::process::Command::new(client);
     command.args(&args);
@@ -368,9 +357,9 @@ async fn download_item(
             .await
             .map_err(|e| e.to_string())?
     };
-    if download::use_magnet(item, settings.torrent_use_magnet) {
+    if item.link.starts_with("magnet:") {
         let settings = settings.clone();
-        let magnet = download::magnet_link(item).to_owned();
+        let magnet = item.link.clone();
         return crate::host::spawn_blocking(move || open(&settings, &magnet, folder.as_deref()))
             .await
             .map_err(|e| e.to_string())?;
@@ -395,7 +384,7 @@ async fn download_item(
     let body = response.bytes().await.map_err(|e| e.to_string())?;
     download::validate(status, &url, content_type.as_deref(), disposition, &body)?;
 
-    let dir = file_folder(&state.data_dir, settings);
+    let dir = file_folder(&state.data_dir);
     let file = dir.join(format!("{}.torrent", download::file_name(&item.title)));
     let settings = settings.clone();
     crate::host::spawn_blocking(move || -> Result<(), String> {
@@ -426,11 +415,7 @@ async fn download_items(app: &AppHandle, state: &AppState, links: Vec<String>) -
                 .collect()
         })
         .unwrap_or_default();
-    let by = match settings.torrent_sort_by {
-        TorrentSortBy::EpisodeNumber => SortBy::EpisodeNumber,
-        TorrentSortBy::ReleaseDate => SortBy::ReleaseDate,
-    };
-    items.sort_by(|a, b| download::compare(a, b, by, settings.torrent_sort_descending));
+    items.sort_by_key(|i| (i.anime_id, i.episode_high()));
 
     let mut result = DownloadResult {
         downloaded: Vec::new(),
@@ -452,10 +437,9 @@ async fn download_items(app: &AppHandle, state: &AppState, links: Vec<String>) -
     }
     if !result.downloaded.is_empty() {
         let handle = app.clone();
-        let max_count = settings.torrent_archive_max_count as usize;
         let _ = crate::host::spawn_blocking(move || {
             let state = handle.state();
-            if let Err(e) = lock(&state.torrents.archive).save(max_count) {
+            if let Err(e) = lock(&state.torrents.archive).save(ARCHIVE_MAX) {
                 log::warn!("Torrent archive: {e}");
             }
             let db = lock(&state.db);
@@ -661,9 +645,8 @@ pub fn start(app: &AppHandle) {
             if !settings.torrent_auto_check {
                 continue;
             }
-            let interval =
-                Duration::from_secs(u64::from(settings.torrent_auto_check_interval) * 60);
-            let due = lock(&state.torrents.last_check).is_none_or(|t| t.elapsed() >= interval);
+            let due =
+                lock(&state.torrents.last_check).is_none_or(|t| t.elapsed() >= CHECK_INTERVAL);
             if !due {
                 continue;
             }
@@ -692,12 +675,8 @@ pub fn start(app: &AppHandle) {
 }
 
 /// Where downloaded `.torrent` files are saved.
-pub fn file_folder(data_dir: &Path, settings: &patchouli_settings::Settings) -> PathBuf {
-    if settings.torrent_file_folder.trim().is_empty() {
-        data_dir.join("torrents")
-    } else {
-        PathBuf::from(settings.torrent_file_folder.trim())
-    }
+pub fn file_folder(data_dir: &Path) -> PathBuf {
+    data_dir.join("torrents")
 }
 
 #[cfg(test)]

@@ -705,16 +705,16 @@ pub fn batch_menu(items: &[&crate::sync::ListItem], data: &Data) -> Message {
     Message::ShowMenu(menu)
 }
 
-/// What a double or middle click on a list row does (Settings › Application).
-/// Manga has only its page to open.
+/// What a double click on a list row does, or (not `double`) a middle click:
+/// opens it, or plays the next episode.
 pub fn list_action(double: bool, target: &Target, data: &Data) -> Message {
-    if target.media.kind == MediaKind::Manga {
+    if double || target.media.kind == MediaKind::Manga {
         return open_media(target.media, data);
     }
-    let action = if double {
-        data.settings.list_double_click_action
-    } else {
-        data.settings.list_middle_click_action
-    };
-    Message::ListAction(action, target.media.id, target.title.clone())
+    Message::Play {
+        anime_id: target.media.id,
+        title: target.title.clone(),
+        episode: None,
+        random: false,
+    }
 }

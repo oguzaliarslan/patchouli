@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use iced::widget::{
     Space, button, column, container, mouse_area, row, scrollable, text, text_editor,
@@ -202,8 +202,6 @@ struct CacheKey {
     secondary: Option<Sort>,
     hide_nsfw: bool,
     title_language: patchouli_core::TitleLanguage,
-    new_first: bool,
-    available_hash: u64,
 }
 
 #[derive(Default)]
@@ -305,20 +303,6 @@ fn compare_dates(a: &FuzzyDate, b: &FuzzyDate) -> Ordering {
     Ordering::Equal
 }
 
-/// Order-independent fingerprint of `data.available` for cache invalidation.
-fn available_hash(available: &HashMap<i32, Vec<i32>>) -> u64 {
-    let mut hash = available.len() as u64;
-    for (&id, eps) in available {
-        let mut entry = (id as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        entry ^= (eps.len() as u64).rotate_left(17);
-        for &ep in eps {
-            entry = entry.wrapping_add((ep as u64).wrapping_mul(0x517c_c1b7_2722_0a95));
-        }
-        hash ^= entry;
-    }
-    hash
-}
-
 impl State {
     fn ensure_cache(&self, data: &Data) {
         let media = kind(data);
@@ -328,13 +312,6 @@ impl State {
         let second = secondary(data);
         let hide_nsfw = data.settings.app_hide_nsfw;
         let title_language = data.settings.app_title_language;
-        let new_first =
-            data.settings.list_highlight_new_episodes && data.settings.list_new_episodes_first;
-        let avail_hash = if new_first {
-            available_hash(&data.available)
-        } else {
-            0
-        };
         let list_ptr = items.as_ptr() as usize;
         let list_len = items.len();
 
@@ -352,8 +329,6 @@ impl State {
                 && k.secondary == second
                 && k.hide_nsfw == hide_nsfw
                 && k.title_language == title_language
-                && k.new_first == new_first
-                && k.available_hash == avail_hash
             {
                 return;
             }
@@ -411,7 +386,6 @@ impl State {
         .into_iter()
         .flatten()
         .collect();
-        let has_new = |i: &ListItem| format::availability(i, &data.available).next.is_some();
         let compare = |a: &(usize, &ListItem, String),
                        b: &(usize, &ListItem, String),
                        column: Column|
@@ -438,12 +412,6 @@ impl State {
         };
         rows.sort_by(|a, b| {
             // Taiga v1's "display highlighted anime on top".
-            if new_first {
-                let first = has_new(b.1).cmp(&has_new(a.1));
-                if first != Ordering::Equal {
-                    return first;
-                }
-            }
             for s in &sorts {
                 let result = compare(a, b, s.column);
                 if result != Ordering::Equal {
@@ -473,8 +441,6 @@ impl State {
             secondary: second,
             hide_nsfw,
             title_language,
-            new_first,
-            available_hash: avail_hash,
         });
     }
 
@@ -1167,7 +1133,7 @@ impl State {
                 };
                 content = content.push(crate::ui::icons::icon(arrow, theme::icon_size::SM));
             }
-            let cell = button(content)
+            let cell = button(container(content).center_y(Length::Fill))
                 .padding([0, 12])
                 .height(32)
                 .width(if width > 0.0 {
@@ -1239,9 +1205,7 @@ impl State {
         ]
         .spacing(theme::space::SM)
         .align_y(Alignment::Center);
-        if data.settings.list_highlight_new_episodes
-            && let Some(next) = available.next
-        {
+        if let Some(next) = available.next {
             title_cell = title_cell.push(widgets::badge_styled(
                 format!("Ep {next} on disk"),
                 theme::badge_success,
@@ -1251,7 +1215,10 @@ impl State {
             title_cell = title_cell.push(widgets::badge(format::airing_badge(airing, data.now)));
         }
         if item.entry.repeating {
-            title_cell = title_cell.push(widgets::badge("again"));
+            title_cell = title_cell.push(widgets::badge(match item.entry.media.kind {
+                MediaKind::Anime => "rewatching",
+                MediaKind::Manga => "rereading",
+            }));
         }
         if item.queued {
             title_cell = title_cell.push(widgets::badge_styled("unsent", theme::badge_accent));
@@ -1651,9 +1618,7 @@ fn card<'a>(item: &'a ListItem, selected: bool, data: &'a Data) -> Element<'a, M
     .spacing(theme::space::XS)
     .width(CARD_WIDTH);
     let mut badges = row![].spacing(4);
-    if data.settings.list_highlight_new_episodes
-        && let Some(next) = available.next
-    {
+    if let Some(next) = available.next {
         badges = badges.push(widgets::badge_styled(
             format!("Ep {next} on disk"),
             theme::badge_success,

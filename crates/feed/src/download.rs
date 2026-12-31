@@ -1,52 +1,6 @@
 //! Downloading torrents and handing them to a BitTorrent client (Taiga v1
 //! `Aggregator::Download` and `HandleFeedDownloadOpen`).
 
-use std::cmp::Ordering;
-
-use serde::{Deserialize, Serialize};
-
-use crate::item::FeedItem;
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum SortBy {
-    #[default]
-    EpisodeNumber,
-    ReleaseDate,
-}
-
-/// Order for downloading several selected items: by anime, then by episode
-/// number or release date.
-pub fn compare(a: &FeedItem, b: &FeedItem, by: SortBy, descending: bool) -> Ordering {
-    let anime = a.anime_id.cmp(&b.anime_id);
-    if anime != Ordering::Equal {
-        return anime;
-    }
-    let ordering = match by {
-        SortBy::EpisodeNumber => a.episode_high().cmp(&b.episode_high()),
-        SortBy::ReleaseDate => a.pub_time.cmp(&b.pub_time),
-    };
-    if descending {
-        ordering.reverse()
-    } else {
-        ordering
-    }
-}
-
-/// Use the magnet link instead of downloading the `.torrent` file.
-pub fn use_magnet(item: &FeedItem, prefer_magnet: bool) -> bool {
-    (prefer_magnet && !item.magnet_link.is_empty()) || item.link.starts_with("magnet:")
-}
-
-/// The magnet link to open.
-pub fn magnet_link(item: &FeedItem) -> &str {
-    if item.magnet_link.is_empty() {
-        &item.link
-    } else {
-        &item.magnet_link
-    }
-}
-
 /// Checks that a response is a torrent file (Taiga's `ValidateFeedDownload`).
 pub fn validate(
     status: u16,

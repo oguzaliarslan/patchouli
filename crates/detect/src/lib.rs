@@ -9,8 +9,7 @@
 //! - `ui_automation`: a browser's address bar, tabs and title
 //!
 //! Linux uses MPRIS over D-Bus ([`mpris`]) and macOS asks players through
-//! AppleScript ([`mac`]); neither reports the focused window, so "pause when
-//! unfocused" only works on Windows.
+//! AppleScript ([`mac`]).
 //!
 //! [erengy/anisthesia]: https://github.com/erengy/anisthesia
 
@@ -79,17 +78,5 @@ pub fn detect(players: &[Player]) -> Vec<Detection> {
     {
         let _ = players;
         Vec::new()
-    }
-}
-
-/// The window that has the keyboard focus.
-pub fn foreground_window() -> Option<isize> {
-    #[cfg(windows)]
-    {
-        win::foreground_window()
-    }
-    #[cfg(not(windows))]
-    {
-        None
     }
 }

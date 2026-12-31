@@ -25,7 +25,7 @@ use iced::{
 };
 use patchouli_core::list::ListEntry;
 use patchouli_core::{MediaId, MediaKind};
-use patchouli_settings::{ColorScheme, ListAction, Settings};
+use patchouli_settings::{ColorScheme, Settings};
 use tokio::sync::mpsc;
 
 use crate::AppState;
@@ -48,7 +48,7 @@ static EVENTS: Mutex<Option<mpsc::UnboundedReceiver<Event>>> = Mutex::new(None);
 pub fn run(app: AppHandle) -> iced::Result {
     *EVENTS.lock().unwrap_or_else(|e| e.into_inner()) = app.take_events();
     let saved = WindowState::load(&app.state().data_dir);
-    let visible = crate::window::show_on_start(app.state());
+    let visible = crate::window::show_on_start();
     let icon = crate::window::icon_rgba()
         .and_then(|(rgba, w, h)| window::icon::from_rgba(rgba, w, h).ok());
     let width = saved.width.max(800.0);
@@ -135,7 +135,6 @@ pub enum Message {
     WindowMovedChecked(Point, bool),
     WindowResized(Size),
     WindowResizedChecked(Size, bool),
-    Minimized(Option<bool>),
     SystemTheme(iced::theme::Mode),
     Tick,
     Key(keyboard::Key, keyboard::Modifiers, bool),
@@ -194,7 +193,6 @@ pub enum Message {
     },
     Played(String, Result<crate::recognition::PlayResult, CommandError>),
     OpenFolder(i32),
-    ListAction(ListAction, i32, String),
 
     Page(pages::Msg),
 }
@@ -561,7 +559,7 @@ impl App {
             window: None,
             window_state,
             window_size: initial_size,
-            hidden: !crate::window::show_on_start(app.state()),
+            hidden: !crate::window::show_on_start(),
             system_dark: false,
             settings_saving: false,
             settings_dirty: false,
@@ -832,7 +830,6 @@ impl App {
             | Message::List(_)
             | Message::Tracking(_)
             | Message::OpenAnime(_, _)
-            | Message::ListAction(_, _, _)
             | Message::ClearPosterCache => true,
             Message::Played(_, Err(_)) => true,
             Message::Dialog(msg) => {
@@ -912,11 +909,8 @@ impl App {
                 let Some(id) = self.window else {
                     return Task::none();
                 };
-                Task::batch([
-                    window::is_minimized(id).map(Message::Minimized),
-                    window::is_maximized(id)
-                        .map(move |maximized| Message::WindowResizedChecked(size, maximized)),
-                ])
+                window::is_maximized(id)
+                    .map(move |maximized| Message::WindowResizedChecked(size, maximized))
             }
             Message::WindowResizedChecked(size, maximized) => {
                 self.window_state.maximized = maximized;
@@ -925,13 +919,6 @@ impl App {
                     self.window_state.height = size.height;
                 }
                 Task::none()
-            }
-            Message::Minimized(minimized) => {
-                if minimized == Some(true) && self.data.settings.app_minimize_to_tray {
-                    self.hide_window()
-                } else {
-                    Task::none()
-                }
             }
             Message::SystemTheme(mode) => {
                 self.system_dark = mode == iced::theme::Mode::Dark;
@@ -1281,28 +1268,6 @@ impl App {
                 },
                 Message::Done,
             ),
-            Message::ListAction(action, anime_id, title) => match action {
-                ListAction::None => Task::none(),
-                ListAction::Edit => self.handle(Message::OpenAnime(anime_id, DialogTab::Entry)),
-                ListAction::Info => self.handle(Message::OpenAnime(anime_id, DialogTab::Details)),
-                ListAction::OpenFolder => self.handle(Message::OpenFolder(anime_id)),
-                ListAction::PlayNext => self.handle(Message::Play {
-                    anime_id,
-                    title,
-                    episode: None,
-                    random: false,
-                }),
-                ListAction::Page => {
-                    match format::page_url(
-                        self.data.settings.sync_service,
-                        MediaId::anime(anime_id),
-                    ) {
-                        Some(url) => self.handle(Message::OpenUrl(url)),
-                        None => Task::none(),
-                    }
-                }
-            },
-
             Message::Page(msg) => self.pages.update(msg, &self.app, &self.data),
         }
     }
@@ -1670,7 +1635,8 @@ impl App {
         let suffix = match update.phase {
             UpdatePhase::Countdown if update.by_position => format!(
                 " · {}% of {}%",
-                update.position_percent, update.watched_at_percent
+                update.position_percent,
+                patchouli_track::WATCHED_AT_PERCENT
             ),
             UpdatePhase::Countdown => format!(" · updating in {}s", update.remaining_secs),
             UpdatePhase::Committed => " · updated".into(),
@@ -1690,11 +1656,7 @@ impl App {
         ]
         .spacing(theme::space::SM)
         .align_y(Alignment::Center);
-        let can_accept = self.page != Page::Home
-            && matches!(
-                update.phase,
-                UpdatePhase::WaitingForClose | UpdatePhase::Confirming
-            );
+        let can_accept = self.page != Page::Home && update.phase == UpdatePhase::Confirming;
         if can_accept {
             status = status.push(
                 button(text("Update now").size(theme::type_scale::MICRO).font(BOLD))

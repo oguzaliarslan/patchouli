@@ -63,13 +63,10 @@ pub fn start(app: &AppHandle) {
         tokio::time::sleep(Duration::from_secs(30)).await;
         loop {
             let state = app.state();
-            // Made each time, so a changed proxy applies.
             let http = patchouli_sync::http::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .build();
-            if let Ok(http) = http
-                && state.settings.get().app_check_for_updates
-            {
+            if let Ok(http) = http {
                 let cache = state.data_dir.join(CACHE);
                 let relations = refresh(&http, &cache, RELATIONS,
                     "https://raw.githubusercontent.com/erengy/anime-relations/master/anime-relations.txt",

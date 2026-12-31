@@ -18,6 +18,8 @@ use serde::Serialize;
 use crate::AppState;
 use crate::error::{CommandError, CommandResult};
 
+/// How many backups to keep.
+const KEEP: usize = 7;
 const BACKUPS_DIR: &str = "backups";
 const RESTORE_DIR: &str = "restore";
 /// Copied as they are; the database is written separately.
@@ -154,11 +156,7 @@ fn create_inner(state: &AppState, protect: Option<&str>) -> CommandResult<Backup
         let _ = std::fs::remove_dir_all(&dir);
         return Err(e);
     }
-    prune(
-        &state.data_dir,
-        state.settings.get().app_backup_keep.max(1) as usize,
-        protect,
-    );
+    prune(&state.data_dir, KEEP, protect);
     list(&state.data_dir)
         .into_iter()
         .find(|b| b.name == name)
@@ -238,7 +236,7 @@ pub fn apply_pending_restore(data_dir: &Path) {
     }
 }
 
-/// Backs up once a day while backups are on.
+/// Backs up once a day.
 pub fn start(app: &AppHandle) {
     let app = app.clone();
     crate::host::spawn(async move {
@@ -248,9 +246,6 @@ pub fn start(app: &AppHandle) {
             let handle = app.clone();
             let _ = crate::host::spawn_blocking(move || {
                 let state = handle.state();
-                if !state.settings.get().app_backup_enabled {
-                    return;
-                }
                 let today = chrono::Local::now().format("%Y-%m-%d").to_string();
                 if list(&state.data_dir)
                     .iter()

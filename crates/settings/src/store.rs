@@ -312,16 +312,16 @@ mod tests {
     }
 
     #[test]
-    fn keeps_unknown_keys_on_save() {
+    fn keeps_page_state_on_save() {
         let dir = TempDir::new("unknown");
         let path = dir.0.join(FILE_NAME);
-        std::fs::write(&path, r#"{"app.style": "fusion", "sync.service": "kitsu"}"#).unwrap();
+        std::fs::write(&path, r#"{"ui.style": "fusion", "sync.service": "kitsu"}"#).unwrap();
 
         let store = SettingsStore::load(&path).unwrap();
         store.update(|s| s.sync_mirror = true).unwrap();
 
         let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(saved["app.style"], "fusion");
+        assert_eq!(saved["ui.style"], "fusion");
         assert_eq!(saved["sync.service"], "kitsu");
         assert_eq!(saved["sync.mirror.enabled"], true);
     }
@@ -342,14 +342,14 @@ mod tests {
         let path = dir.0.join(FILE_NAME);
         std::fs::write(
             &path,
-            r#"{"track.update.delay": 30, "track.detection.disabledPlayers": [{"x": 1}], "app.style": "fusion"}"#,
+            r#"{"track.update.delay": 30, "track.detection.disabledPlayers": [{"x": 1}], "ui.style": "fusion"}"#,
         )
         .unwrap();
         let store = SettingsStore::load(&path).unwrap();
         let settings = store.get();
         assert_eq!(settings.update_delay_secs, 30);
         assert!(settings.disabled_players.is_empty());
-        assert_eq!(settings.extra["app.style"], "fusion");
+        assert_eq!(settings.extra["ui.style"], "fusion");
         assert!(!dir.0.join("settings.json.corrupt").exists());
     }
 
