@@ -369,20 +369,6 @@ pub fn get_chapter(conn: &Connection, id: i64) -> Result<Option<LibraryChapter>>
         .optional()?)
 }
 
-pub fn get_chapter_by_external(
-    conn: &Connection,
-    series_id: i64,
-    external_id: &str,
-) -> Result<Option<LibraryChapter>> {
-    Ok(conn
-        .query_row(
-            "SELECT * FROM library_chapters WHERE series_id = ?1 AND external_id = ?2",
-            params![series_id, external_id],
-            chapter_from_row,
-        )
-        .optional()?)
-}
-
 pub fn list_chapters(conn: &Connection, series_id: i64) -> Result<Vec<LibraryChapter>> {
     let mut stmt = conn.prepare(
         "SELECT * FROM library_chapters WHERE series_id = ?1 \
@@ -420,29 +406,6 @@ pub fn update_chapter_progress(
         }
         Ok(updated)
     })
-}
-
-pub fn mark_chapter_completed(
-    conn: &Connection,
-    chapter_id: i64,
-    completed: bool,
-    timestamp: i64,
-) -> Result<bool> {
-    Ok(conn.execute(
-        "UPDATE library_chapters SET completed = ?1, last_read_at = CASE WHEN ?2 > 0 THEN ?2 ELSE last_read_at END WHERE id = ?3",
-        params![completed, timestamp, chapter_id],
-    )? > 0)
-}
-
-pub fn delete_chapter(conn: &Connection, chapter_id: i64) -> Result<bool> {
-    Ok(conn.execute("DELETE FROM library_chapters WHERE id = ?1", [chapter_id])? > 0)
-}
-
-pub fn delete_chapters_for_series(conn: &Connection, series_id: i64) -> Result<usize> {
-    Ok(conn.execute(
-        "DELETE FROM library_chapters WHERE series_id = ?1",
-        [series_id],
-    )?)
 }
 
 fn chapter_from_row(row: &Row) -> rusqlite::Result<LibraryChapter> {

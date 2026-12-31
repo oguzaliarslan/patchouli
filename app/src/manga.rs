@@ -74,18 +74,6 @@ impl MangaManager {
         }
     }
 
-    /// Clears all cached decoded pages and chapter page descriptors.
-    pub fn clear_cache(&self) {
-        if let Ok(mut cache) = self.page_cache.lock() {
-            cache.chapter_key = None;
-            cache.total_pages = 0;
-            cache.window.clear();
-        }
-        if let Ok(mut chapters) = self.chapters.lock() {
-            chapters.clear();
-        }
-    }
-
     /// Drops a cached source client and any cached chapter/page data belonging to it.
     pub fn invalidate_source(&self, source_id: &str) {
         if let Ok(mut sources) = self.sources.lock() {
@@ -105,18 +93,6 @@ impl MangaManager {
             cache.total_pages = 0;
             cache.window.clear();
         }
-    }
-
-    /// Returns cached page descriptors for `(source_id, chapter_external_id)`, if present.
-    pub fn cached_pages(
-        &self,
-        source_id: &str,
-        chapter_external_id: &str,
-    ) -> Option<Vec<PageDescriptor>> {
-        let chapters = self.chapters.lock().ok()?;
-        chapters
-            .get(&(source_id.to_owned(), chapter_external_id.to_owned()))
-            .map(|c| c.pages.clone())
     }
 
     fn cache_source(&self, source_id: String, source: Arc<dyn MangaSource>) {

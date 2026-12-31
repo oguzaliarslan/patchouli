@@ -315,11 +315,6 @@ impl Synchronizer {
         self.save_manga(entry, true)
     }
 
-    /// [`Self::save_manga_entry`] without recording history.
-    pub fn import_manga_entry(&self, entry: MangaListEntry) -> Result<bool> {
-        self.save_manga(entry, false)
-    }
-
     fn save_manga(&self, mut entry: MangaListEntry, record_history: bool) -> Result<bool> {
         let db = self.db();
         let previous = manga_list::get(&db, entry.manga_id)?;
@@ -368,11 +363,6 @@ impl Synchronizer {
         drop(db);
         self.emit(SyncEvent::MangaListChanged);
         Ok(true)
-    }
-
-    /// Alias for [`Self::delete_manga_entry`], mirroring [`Self::remove_entry`].
-    pub fn remove_manga_entry(&self, manga_id: i32) -> Result<bool> {
-        self.delete_manga_entry(manga_id)
     }
 
     fn push_manga(&self, db: &Connection, manga_id: i32, dirty: MangaFields) -> Result<()> {

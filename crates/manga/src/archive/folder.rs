@@ -136,10 +136,6 @@ impl FolderArchive {
     pub fn root_path(&self) -> &Path {
         &self.root
     }
-
-    pub fn page_path(&self, index: usize) -> Option<&Path> {
-        self.pages.get(index).map(|p| p.path.as_path())
-    }
 }
 
 impl PageArchive for FolderArchive {

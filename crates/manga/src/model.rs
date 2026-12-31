@@ -330,14 +330,6 @@ impl PageDim {
     pub const fn is_landscape(self) -> bool {
         self.width > self.height
     }
-
-    pub fn aspect_ratio(self) -> f32 {
-        if self.height == 0 {
-            0.0
-        } else {
-            self.width as f32 / self.height as f32
-        }
-    }
 }
 
 /// Descriptor for a single page inside a chapter (before fetching bytes).
@@ -458,24 +450,9 @@ pub struct Spread {
 }
 
 impl Spread {
-    /// Returns `true` if this spread displays only a single page.
-    pub const fn is_single(self) -> bool {
-        self.left.is_none() || self.right.is_none()
-    }
-
     /// Returns `true` if the given page index is displayed in this spread.
     pub const fn contains(self, page: usize) -> bool {
         matches!(self.left, Some(p) if p == page) || matches!(self.right, Some(p) if p == page)
-    }
-
-    /// Returns the lowest (earliest-reading) page index present in this spread.
-    pub fn primary_page(self) -> Option<usize> {
-        match (self.left, self.right) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        }
     }
 }
 

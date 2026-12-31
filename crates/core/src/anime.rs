@@ -2,7 +2,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::FuzzyDate;
 
-pub const MAX_EPISODE_COUNT: i32 = 1900;
 pub const UNKNOWN_EPISODE_COUNT: i32 = -1;
 pub const UNKNOWN_EPISODE_LENGTH: i32 = -1;
 pub const UNKNOWN_ID: i32 = 0;

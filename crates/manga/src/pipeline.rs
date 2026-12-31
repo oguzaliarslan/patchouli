@@ -322,16 +322,6 @@ impl PageWindowCache {
         out_of_window
     }
 
-    /// Returns the pages inside the active sliding window that are not currently cached,
-    /// ordered by prefetch priority.
-    pub fn missing_in_window(&self, current: usize, total_pages: usize) -> Vec<usize> {
-        self.planner
-            .ordered_targets(current, total_pages)
-            .into_iter()
-            .filter(|p| !self.entries.contains_key(p))
-            .collect()
-    }
-
     /// Looks up cached slices for `page`, refreshing its recency timestamp.
     pub fn get(&mut self, page: usize) -> Option<&[DecodedPage]> {
         self.access_clock = self.access_clock.wrapping_add(1);

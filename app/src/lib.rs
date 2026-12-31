@@ -105,10 +105,6 @@ pub fn app_info(state: &AppState) -> CommandResult<AppInfo> {
     })
 }
 
-pub fn settings_get(state: &AppState) -> Settings {
-    state.settings.get()
-}
-
 /// Saves `settings` and returns the keys that changed.
 pub fn settings_set(state: &AppState, settings: Settings) -> CommandResult<BTreeSet<String>> {
     Ok(state.settings.replace(settings)?)
