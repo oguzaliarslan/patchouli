@@ -63,7 +63,7 @@ Overlays sit on top of every page:
 | **Library** | Anime found in the user's video folders, with episode counts and unrecognised files. | Rescan, play the next episode, open a folder. |
 | **Torrents** | A table of releases from an RSS feed: anime, episode, fansub group, resolution, size, seeders, release time. Rows can be *selected* (highlighted, to download), *discarded* (dimmed) or *hidden*, and new episodes carry a "New" badge. | Check the feed, search, tick or untick rows, download the selected ones. |
 | **Profile** | Avatar and username, stat tiles (anime count, episodes, time watched, time left, mean score), a score-distribution bar chart, an episodes-per-month chart, and breakdowns by status, type and genre. | Open the profile on AniList or MyAnimeList. |
-| **Settings** | A section list on the left and forms on the right. The sections are Application, Accounts, Library, Recognition, Media players, Streaming, Sharing, Torrents and Advanced. Torrents contains a **filter editor** (rules made of "element / operator / value" rows). | Toggles, selects, folder pickers, log in or out. |
+| **Settings** | A section list on the left and forms on the right. The sections are Application, Accounts, Library, Recognition, Media players, Streaming, Torrents and Advanced. Torrents contains a **filter editor** (rules made of "element / operator / value" rows). | Toggles, selects, folder pickers, log in or out. |
 
 ## Key components
 

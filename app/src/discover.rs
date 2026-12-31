@@ -269,10 +269,9 @@ fn load(state: &AppState) -> CommandResult<Data> {
 
 fn title(data: &Data, state: &AppState, id: i32) -> String {
     data.titles.get(&id).cloned().unwrap_or_else(|| {
-        data.anime.get(&id).map_or_else(
-            || format!("#{id}"),
-            |a| crate::sharing::preferred_title(a, state),
-        )
+        data.anime
+            .get(&id)
+            .map_or_else(|| format!("#{id}"), |a| state.title(a))
     })
 }
 

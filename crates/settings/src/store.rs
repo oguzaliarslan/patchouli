@@ -318,12 +318,12 @@ mod tests {
         std::fs::write(&path, r#"{"app.style": "fusion", "sync.service": "kitsu"}"#).unwrap();
 
         let store = SettingsStore::load(&path).unwrap();
-        store.update(|s| s.discord_enabled = true).unwrap();
+        store.update(|s| s.sync_mirror = true).unwrap();
 
         let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["app.style"], "fusion");
         assert_eq!(saved["sync.service"], "kitsu");
-        assert_eq!(saved["sharing.discord.enabled"], true);
+        assert_eq!(saved["sync.mirror.enabled"], true);
     }
 
     #[test]

@@ -281,16 +281,6 @@ fn read_settings(settings: &Element, slug: &str) -> Map<String, Value> {
     if let Some(torrent) = settings.child("rss").and_then(|r| r.child("torrent")) {
         read_torrent_settings(torrent, &mut map);
     }
-    if let Some(discord) = settings
-        .child("announce")
-        .and_then(|a| a.child("discord"))
-        .filter(|d| d.has_attr("enabled"))
-    {
-        map.insert(
-            "sharing.discord.enabled".into(),
-            json!(discord.attr_bool("enabled")),
-        );
-    }
     if let Some(program) = settings.child("program") {
         if let Some(action) = program.child("list").and_then(|l| l.child("action")) {
             let language = match action.attr("titlelang") {
@@ -299,15 +289,6 @@ fn read_settings(settings: &Element, slug: &str) -> Map<String, Value> {
                 _ => "romaji",
             };
             map.insert("app.titleLanguage".into(), json!(language));
-        }
-        if let Some(general) = program
-            .child("general")
-            .filter(|g| g.has_attr("enablesharing"))
-        {
-            map.insert(
-                "sharing.enabled".into(),
-                json!(general.attr_bool("enablesharing")),
-            );
         }
         if let Some(proxy) = program
             .child("proxy")
@@ -858,7 +839,6 @@ mod tests {
         );
         assert_eq!(s["track.detection.interval"], 5000);
         assert_eq!(s["track.detection.streaming.enabled"], true);
-        assert_eq!(s["sharing.discord.enabled"], true);
         assert_eq!(s["app.titleLanguage"], "english");
         assert_eq!(s["network.proxy.type"], "socks5");
         assert_eq!(s["network.proxy.host"], "proxy.local");

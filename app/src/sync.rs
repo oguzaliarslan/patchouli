@@ -388,10 +388,10 @@ pub fn mirror_status(state: &AppState) -> CommandResult<MirrorStatus> {
         .filter_map(|item| {
             let error = item.last_error.clone()?;
             let title = titles.remove(&item.anime_id).unwrap_or_else(|| {
-                anime::get(&db, item.anime_id).ok().flatten().map_or_else(
-                    || format!("#{}", item.anime_id),
-                    |a| crate::sharing::preferred_title(&a, state),
-                )
+                anime::get(&db, item.anime_id)
+                    .ok()
+                    .flatten()
+                    .map_or_else(|| format!("#{}", item.anime_id), |a| state.title(&a))
             });
             Some(MirrorFailure {
                 anime_id: item.anime_id,

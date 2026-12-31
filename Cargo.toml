@@ -20,7 +20,6 @@ patchouli-anitomy = { path = "crates/anitomy" }
 patchouli-recognition = { path = "crates/recognition" }
 patchouli-detect = { path = "crates/detect" }
 patchouli-track = { path = "crates/track" }
-patchouli-share = { path = "crates/share" }
 patchouli-compat = { path = "crates/compat" }
 patchouli-feed = { path = "crates/feed" }
 patchouli-manga = { path = "crates/manga" }

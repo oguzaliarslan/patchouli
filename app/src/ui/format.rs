@@ -96,19 +96,9 @@ pub fn preferred_title(
 }
 
 pub fn anime_title(anime: &Anime, settings: &Settings) -> String {
-    use patchouli_core::anime::TitleLanguage;
-    let t = &anime.titles;
-    match settings.app_title_language {
-        TitleLanguage::English if !t.english.is_empty() => return t.english.clone(),
-        TitleLanguage::Native if !t.japanese.is_empty() => return t.japanese.clone(),
-        _ => {}
-    }
-    if !t.romaji.is_empty() {
-        t.romaji.clone()
-    } else if !t.english.is_empty() {
-        t.english.clone()
-    } else {
-        format!("#{}", anime.id)
+    match anime.titles.preferred(settings.app_title_language) {
+        "" => format!("#{}", anime.id),
+        title => title.to_owned(),
     }
 }
 

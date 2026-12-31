@@ -618,12 +618,10 @@ async fn notify_new_episodes(app: &AppHandle, feed: Feed) {
         let display = crate::library::display_titles(&db).unwrap_or_default();
         let episodes = collect_new_episodes(&feed.items, &mut notified, |item| {
             let resolved = item.anime_id.and_then(|id| {
-                display.get(&id).cloned().or_else(|| {
-                    anime::get(&db, id)
-                        .ok()
-                        .flatten()
-                        .map(|a| crate::sharing::preferred_title(&a, state))
-                })
+                display
+                    .get(&id)
+                    .cloned()
+                    .or_else(|| anime::get(&db, id).ok().flatten().map(|a| state.title(&a)))
             });
             resolved
                 .filter(|t| !t.is_empty())

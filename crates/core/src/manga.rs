@@ -102,30 +102,8 @@ impl Default for Manga {
 }
 
 impl Manga {
-    /// Preferred display title for `language`, falling back to romaji, english, or japanese.
     pub fn preferred_title(&self, language: TitleLanguage) -> &str {
-        let candidates = match language {
-            TitleLanguage::Romaji => [
-                &self.titles.romaji,
-                &self.titles.english,
-                &self.titles.japanese,
-            ],
-            TitleLanguage::English => [
-                &self.titles.english,
-                &self.titles.romaji,
-                &self.titles.japanese,
-            ],
-            TitleLanguage::Native => [
-                &self.titles.japanese,
-                &self.titles.romaji,
-                &self.titles.english,
-            ],
-        };
-        candidates
-            .into_iter()
-            .map(String::as_str)
-            .find(|s| !s.is_empty())
-            .unwrap_or("")
+        self.titles.preferred(language)
     }
 }
 

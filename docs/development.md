@@ -50,7 +50,6 @@ crates/
   recognition/  title matching, anime-relations, library scanning
   track/        deciding when an episode counts as watched
   sync/         AniList and MyAnimeList, logins, the queue of unsent changes
-  share/        Discord and the webhook
   compat/       Taiga 1.x and 2 importers
   feed/         torrent feeds and filters
 app/            the app itself: backend services, tray, poster cache, bundled data

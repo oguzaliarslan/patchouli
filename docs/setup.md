@@ -28,16 +28,6 @@ You can still keep both accounts up to date. Under Settings › Accounts, turn o
 
 Changes made on the other service's website don't come back. **Compare lists** shows every anime where the two lists disagree and lets you pick which side wins.
 
-## Discord
-
-Patchouli can show what you're watching on your Discord profile. Create an application at <https://discord.com/developers/applications>. Its name is what Discord shows, so something like "Watching Patchouli". Then set its ID:
-
-```powershell
-$env:TRACKER_DISCORD_APP_ID = "123456789012345678"
-```
-
-Under Rich Presence › Art Assets, upload images named `default`, `anilist` and `myanimelist`. The anime's poster is used instead when there is one.
-
 ## Importing from Taiga
 
 If Patchouli finds Taiga's data and your list is empty, Home offers to import it. Otherwise use Settings › Advanced › Import from Taiga. It looks in `%APPDATA%\erengy\taiga\data` (Taiga 2) and `%APPDATA%\Taiga\data` (Taiga 1.x), or you can point it at a portable Taiga folder.

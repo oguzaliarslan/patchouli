@@ -169,18 +169,6 @@ pub struct Settings {
     #[serde(rename = "network.proxy.password")]
     pub proxy_password: String,
 
-    #[serde(rename = "sharing.enabled")]
-    pub sharing_enabled: bool,
-    #[serde(rename = "sharing.discord.enabled")]
-    pub discord_enabled: bool,
-    #[serde(rename = "sharing.webhook.enabled")]
-    pub webhook_enabled: bool,
-    /// `Name: value` lines.
-    #[serde(rename = "sharing.webhook.headers")]
-    pub webhook_headers: Vec<String>,
-    #[serde(rename = "sharing.webhook.url")]
-    pub webhook_url: String,
-
     #[serde(rename = "sync.enabled")]
     pub sync_enabled: bool,
     /// Copy list changes to the other service too.
@@ -313,11 +301,6 @@ impl Default for Settings {
             proxy_port: -1,
             proxy_username: String::new(),
             proxy_password: String::new(),
-            sharing_enabled: true,
-            discord_enabled: false,
-            webhook_enabled: false,
-            webhook_headers: Vec::new(),
-            webhook_url: String::new(),
             sync_enabled: true,
             sync_mirror: false,
             sync_service: ServiceId::AniList,

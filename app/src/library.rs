@@ -83,12 +83,11 @@ pub fn anime_settings_save(state: &AppState, settings: AnimeSettings) -> Command
             anime_settings::upsert(&db, &settings)?;
         }
     }
-    // Alternative titles are recognition titles, and display titles affect sharing.
+    // Alternative titles are recognition titles.
     state.recognition.invalidate();
     if let Some(app) = state.app() {
         crate::torrents::refilter(&app);
         crate::available::schedule(&app);
-        crate::sharing::schedule_update(&app);
     }
     Ok(())
 }

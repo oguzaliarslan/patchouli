@@ -17,7 +17,6 @@ mod playback;
 mod posters;
 mod recognition;
 mod resources;
-mod sharing;
 mod stats;
 mod sync;
 mod taiga;
@@ -42,7 +41,6 @@ pub use crate::error::{CommandError, CommandResult};
 use crate::host::WeakAppHandle;
 pub use crate::host::{AppHandle, Event};
 use crate::recognition::RecognitionCache;
-use crate::sharing::Sharing;
 use crate::tracking::Tracker;
 
 /// Shared backend state.
@@ -58,7 +56,6 @@ pub struct AppState {
     sync: Arc<Synchronizer>,
     recognition: Arc<RecognitionCache>,
     tracker: Tracker,
-    sharing: Sharing,
     torrents: torrents::Torrents,
     available: available::Available,
     airing: airing::Airing,
@@ -73,6 +70,12 @@ pub struct AppState {
 impl AppState {
     pub(crate) fn app(&self) -> Option<AppHandle> {
         self.app.upgrade()
+    }
+
+    /// The title in the language chosen in the settings.
+    fn title(&self, anime: &patchouli_core::Anime) -> String {
+        let language = self.settings.get().app_title_language;
+        anime.titles.preferred(language).to_owned()
     }
 }
 
@@ -134,12 +137,6 @@ fn init_state(
         if keys.contains("sync.service") {
             cache.invalidate();
         }
-        if keys
-            .iter()
-            .any(|k| k.starts_with("sharing.") || k == "app.titleLanguage")
-        {
-            sharing::schedule_update(&handle);
-        }
         if keys.iter().any(|k| k.starts_with("track.update.")) && handle.try_state().is_some() {
             tracking::settings_changed(&handle, new);
         }
@@ -177,11 +174,6 @@ fn init_state(
 
     let players = resources::players(&data_dir.path);
     let tracker = Tracker::new(players, &settings.get());
-    let (sharing, discord) = Sharing::new();
-    if let Some(discord) = discord {
-        crate::host::spawn(discord);
-    }
-
     let db = patchouli_db::open(data_dir.path.join(patchouli_db::FILE_NAME))?;
     meta::set(&db, "version", &version)?;
     let db = Arc::new(Mutex::new(db));
@@ -194,7 +186,6 @@ fn init_state(
         };
         if event == patchouli_sync::SyncEvent::ListChanged {
             cache.invalidate();
-            sharing::schedule_update(&handle);
             if handle.try_state().is_some() {
                 torrents::refilter(&handle);
                 // New anime in the list can match more files.
@@ -223,7 +214,6 @@ fn init_state(
         sync: Arc::new(sync),
         recognition,
         tracker,
-        sharing,
         torrents,
         available: available::Available::default(),
         airing: airing::Airing::default(),

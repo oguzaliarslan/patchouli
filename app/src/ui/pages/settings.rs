@@ -2,9 +2,7 @@
 
 use std::collections::HashMap;
 
-use iced::widget::{
-    Space, button, checkbox, column, container, row, scrollable, text, text_editor,
-};
+use iced::widget::{Space, button, checkbox, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Length, Task, keyboard};
 use patchouli_core::feed::{
     Action as FilterAction, Condition, DiscardOption, Element as FilterElement, Filter, Match,
@@ -24,7 +22,6 @@ use crate::error::CommandError;
 use crate::host::AppHandle;
 use crate::hotkeys::HotkeyStatus;
 use crate::recognition::RecognitionTest;
-use crate::sharing::SharingStatus;
 use crate::sync::{AccountStatus, MirrorStatus};
 use crate::taiga::Detection;
 use crate::ui::format::{self, LIST_STATUSES};
@@ -42,19 +39,17 @@ pub enum Section {
     Recognition,
     Players,
     Streaming,
-    Sharing,
     Torrents,
     Advanced,
 }
 
-const SECTIONS: [(Section, &str); 9] = [
+const SECTIONS: [(Section, &str); 8] = [
     (Section::Application, "Application"),
     (Section::Accounts, "Accounts"),
     (Section::Library, "Library"),
     (Section::Recognition, "Recognition"),
     (Section::Players, "Media players"),
     (Section::Streaming, "Streaming"),
-    (Section::Sharing, "Sharing"),
     (Section::Torrents, "Torrents"),
     (Section::Advanced, "Advanced"),
 ];
@@ -67,7 +62,6 @@ pub enum Text {
     MpcPort,
     VlcPort,
     VlcPassword,
-    WebhookUrl,
     ProxyHost,
     ProxyPort,
     ProxyUser,
@@ -95,7 +89,6 @@ impl Text {
             Text::MpcPort => s.position_mpc_port.to_string(),
             Text::VlcPort => s.position_vlc_port.to_string(),
             Text::VlcPassword => s.position_vlc_password.clone(),
-            Text::WebhookUrl => s.webhook_url.clone(),
             Text::ProxyHost => s.proxy_host.clone(),
             Text::ProxyPort => {
                 if s.proxy_port > 0 {
@@ -152,7 +145,6 @@ impl Text {
                 }
             }
             Text::VlcPassword => s.position_vlc_password = v.into(),
-            Text::WebhookUrl => s.webhook_url = v.trim().into(),
             Text::ProxyHost => s.proxy_host = v.trim().into(),
             Text::ProxyPort => s.proxy_port = v.trim().parse().unwrap_or(-1),
             Text::ProxyUser => s.proxy_username = v.into(),
@@ -216,10 +208,6 @@ pub enum Msg {
     Players(Vec<String>),
     PlayerFilter(String),
     TogglePlayer(String, bool),
-    // Sharing
-    Sharing(SharingStatus),
-    Headers(text_editor::Action),
-    SaveHeaders,
     // Torrents
     Presets(Vec<Preset>),
     Archive(usize),
@@ -275,8 +263,6 @@ pub struct State {
     testing: bool,
     players: Vec<String>,
     player_filter: String,
-    sharing: Option<SharingStatus>,
-    headers: Option<text_editor::Content>,
     presets: Vec<Preset>,
     archive: usize,
     editing: Option<u64>,
@@ -565,7 +551,6 @@ impl State {
     pub fn open(&mut self, app: &AppHandle, data: &Data) -> Task<Message> {
         self.drafts.clear();
         self.number_drafts.clear();
-        self.headers = None;
         self.recording = None;
         self.filter_ids.clear();
         self.editing = None;
@@ -593,7 +578,6 @@ impl State {
                 |s| Ok(crate::library::players_get(s)),
                 |r| wrap(Msg::Players(r.unwrap_or_default())),
             ),
-            Section::Sharing => self.load_sharing(app),
             Section::Torrents => Task::batch([
                 Task::done(wrap(Msg::Presets(crate::torrents::torrents_presets()))),
                 blocking(
@@ -619,17 +603,9 @@ impl State {
         blocking(app, crate::sync::mirror_status, |r| wrap(Msg::Mirror(r)))
     }
 
-    fn load_sharing(&self, app: &AppHandle) -> Task<Message> {
-        blocking(
-            app,
-            |s| Ok(crate::sharing::sharing_status(s)),
-            |r| r.map_or(Message::Noop, |s| wrap(Msg::Sharing(s))),
-        )
-    }
-
-    /// Settings polls the Discord connection and the copy queue while shown.
+    /// Settings polls the copy queue while shown.
     pub fn polling(&self, data: &Data) -> bool {
-        matches!(section(data), Section::Sharing | Section::Accounts)
+        section(data) == Section::Accounts
     }
 
     pub fn changed(&mut self, what: Changed, app: &AppHandle, data: &Data) -> Task<Message> {
@@ -703,7 +679,6 @@ impl State {
             Msg::Section(section) => {
                 self.drafts.clear();
                 self.number_drafts.clear();
-                self.headers = None;
                 self.recording = None;
                 self.sync_filter_ids(&data.settings.torrent_filters);
                 Task::batch([
@@ -714,7 +689,6 @@ impl State {
             Msg::Poll => {
                 self.polls += 1;
                 match section(data) {
-                    Section::Sharing => self.load_sharing(app),
                     // The copy queue changes slowly.
                     Section::Accounts if self.polls % 8 == 0 => self.load_mirror(app),
                     _ => Task::none(),
@@ -981,31 +955,6 @@ impl State {
                 }
                 s.disabled_players = disabled.into_iter().collect();
             })),
-
-            Msg::Sharing(status) => {
-                self.sharing = Some(status);
-                Task::none()
-            }
-            Msg::Headers(action) => {
-                let content = self.headers.get_or_insert_with(|| {
-                    text_editor::Content::with_text(&data.settings.webhook_headers.join("\n"))
-                });
-                content.perform(action);
-                Task::none()
-            }
-            Msg::SaveHeaders => {
-                let Some(content) = self.headers.take() else {
-                    return Task::none();
-                };
-                let headers: Vec<String> = content
-                    .text()
-                    .lines()
-                    .map(str::trim)
-                    .filter(|l| !l.is_empty())
-                    .map(str::to_owned)
-                    .collect();
-                Task::done(set(move |s| s.webhook_headers = headers.clone()))
-            }
 
             Msg::Presets(presets) => {
                 self.presets = presets;
@@ -1295,7 +1244,6 @@ impl State {
             ]
             .spacing(16)
             .into(),
-            Section::Sharing => self.sharing_view(s),
             Section::Torrents => self.torrents_view(s, data),
             Section::Advanced => self.advanced(s),
         };
@@ -2074,109 +2022,6 @@ impl State {
         .into()
     }
 
-    fn sharing_view<'a>(&'a self, s: &'a Settings) -> Element<'a, Message> {
-        let sharing = s.sharing_enabled;
-        let configured = self.sharing.as_ref().is_none_or(|st| st.discord_configured);
-        let mut page = column![
-            widgets::h2("Sharing"),
-            toggle(
-                "Share what I'm watching",
-                Some("Anime whose list entry is private are never shared."),
-                sharing,
-                true,
-                |s, v| s.sharing_enabled = v
-            ),
-            toggle(
-                "Discord status",
-                Some(if configured {
-                    "Shows the episode on your Discord profile (needs the Discord app)."
-                } else {
-                    "No Discord application ID is configured (TRACKER_DISCORD_APP_ID, see README)."
-                }),
-                s.discord_enabled,
-                sharing && configured,
-                |s, v| s.discord_enabled = v
-            ),
-        ]
-        .spacing(16);
-        if let Some(status) = self
-            .sharing
-            .as_ref()
-            .filter(|_| configured && sharing && s.discord_enabled)
-        {
-            let (label, error) = match status.discord {
-                "connecting" => ("Looking for the Discord app…", false),
-                "connected" => ("Connected to Discord", false),
-                "invalidClientId" => ("Discord doesn't recognize the application ID", true),
-                _ => ("Off", false),
-            };
-            page = page.push(if error {
-                text(label).size(12).style(theme::danger)
-            } else {
-                text(label).size(12).style(theme::muted)
-            });
-        }
-        page = page.push(toggle(
-            "Webhook",
-            Some("Sends playing, stopped and updated events as JSON to a URL."),
-            s.webhook_enabled,
-            sharing,
-            |s, v| s.webhook_enabled = v,
-        ));
-        if s.webhook_enabled {
-            if let Some(error) = self
-                .sharing
-                .as_ref()
-                .and_then(|st| st.webhook_error.clone())
-            {
-                page = page.push(
-                    text(format!("Last event failed: {error}"))
-                        .size(12)
-                        .style(theme::danger),
-                );
-            }
-            page = page.push(widgets::field(
-                "URL",
-                self.lazy(Text::WebhookUrl, s, "https://", false),
-                None,
-            ));
-            let editor: Element<'a, Message> = match &self.headers {
-                Some(content) => column![
-                    text_editor(content)
-                        .height(80)
-                        .padding(8)
-                        .style(theme::text_editor)
-                        .on_action(|a| wrap(Msg::Headers(a))),
-                    row![widgets::primary("Save", Some(wrap(Msg::SaveHeaders)))],
-                ]
-                .spacing(8)
-                .into(),
-                None => button(
-                    container(text(if s.webhook_headers.is_empty() {
-                        "No headers. Click to add.".to_owned()
-                    } else {
-                        s.webhook_headers.join("\n")
-                    }))
-                    .padding(8)
-                    .width(Length::Fill)
-                    .style(theme::sunken),
-                )
-                .padding(0)
-                .style(theme::bare)
-                .on_press(wrap(Msg::Headers(text_editor::Action::Click(
-                    iced::Point::ORIGIN,
-                ))))
-                .into(),
-            };
-            page = page.push(widgets::field(
-                "Headers",
-                editor,
-                Some("One “Name: value” per line."),
-            ));
-        }
-        page.into()
-    }
-
     fn torrents_view<'a>(&'a self, s: &'a Settings, data: &'a Data) -> Element<'a, Message> {
         let mut page = column![
             widgets::h2("Torrents"),
@@ -2644,7 +2489,7 @@ impl State {
             .spacing(8),
             widgets::h3("Proxy"),
             widgets::small(
-                "Used for syncing, logins, torrents, the webhook, posters and updates. Leave the host empty to use the Windows proxy settings."
+                "Used for syncing, logins, torrents, posters and updates. Leave the host empty to use the Windows proxy settings."
             ),
             widgets::field(
                 "Type",

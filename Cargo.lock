@@ -4100,7 +4100,6 @@ dependencies = [
  "patchouli-manga",
  "patchouli-recognition",
  "patchouli-settings",
- "patchouli-share",
  "patchouli-sync",
  "patchouli-track",
  "reqwest",
@@ -4232,17 +4231,6 @@ dependencies = [
  "tempfile",
  "windows 0.62.2",
  "winreg 0.55.0",
-]
-
-[[package]]
-name = "patchouli-share"
-version = "0.1.0"
-dependencies = [
- "getrandom 0.3.4",
- "log",
- "reqwest",
- "serde_json",
- "tokio",
 ]
 
 [[package]]

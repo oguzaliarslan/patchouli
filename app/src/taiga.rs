@@ -156,7 +156,6 @@ pub async fn taiga_import(
     .await
     .map_err(|e| CommandError::new(e.to_string()))??;
 
-    crate::sharing::schedule_update(&app);
     crate::torrents::refilter(&app);
     crate::available::schedule(&app);
     app.emit(Event::Sync(patchouli_sync::SyncEvent::ListChanged));

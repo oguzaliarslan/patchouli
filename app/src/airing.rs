@@ -116,11 +116,9 @@ async fn check(app: &AppHandle) -> Result<(), Box<dyn std::error::Error + Send +
         let titles: Vec<(String, i32)> = announced
             .iter()
             .filter_map(|a| {
-                let title = display.remove(&a.anime_id).or_else(|| {
-                    anime
-                        .get(&a.anime_id)
-                        .map(|x| crate::sharing::preferred_title(x, state))
-                })?;
+                let title = display
+                    .remove(&a.anime_id)
+                    .or_else(|| anime.get(&a.anime_id).map(|x| state.title(x)))?;
                 Some((title, a.episode))
             })
             .collect();

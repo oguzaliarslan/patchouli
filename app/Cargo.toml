@@ -39,7 +39,6 @@ patchouli-anitomy.workspace = true
 patchouli-recognition.workspace = true
 patchouli-detect.workspace = true
 patchouli-track.workspace = true
-patchouli-share.workspace = true
 patchouli-compat.workspace = true
 patchouli-feed.workspace = true
 patchouli-manga.workspace = true
