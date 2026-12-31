@@ -775,7 +775,9 @@ fn bar_chart<'a>(bars: Vec<(String, i64, String)>) -> Element<'a, Message> {
             })
             .size(11)
             .style(theme::muted),
-            Space::new().height(Length::FillPortion(1000 - filled)),
+            // A zero portion takes all the space instead of none, which hid the
+            // tallest bar.
+            Space::new().height(Length::FillPortion((1000 - filled).max(1))),
             container(Space::new())
                 .width(Length::Fill)
                 .height(Length::FillPortion(filled.max(1)))
