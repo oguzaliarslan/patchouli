@@ -414,7 +414,7 @@ impl State {
         let connected = data.connected().is_some();
         let actions: Vec<Element<'a, Message>> = vec![
             button(text("Add manga"))
-                .padding([5, 12])
+                .padding([4, 12])
                 .style({
                     let on = self.adding;
                     move |t: &iced::Theme, s| {
@@ -499,7 +499,7 @@ impl State {
             .push(body);
 
         container(content)
-            .padding([20, 28])
+            .padding(24)
             .height(Length::Fill)
             .into()
     }
@@ -512,7 +512,7 @@ impl State {
     ) -> Element<'a, Message> {
         let head = |label: &'static str, width: Length| {
             container(text(label).size(12).font(widgets::BOLD))
-                .padding([0, 10])
+                .padding([0, 12])
                 .width(width)
                 .height(HEADER_HEIGHT)
                 .align_y(Alignment::Center)
@@ -612,7 +612,7 @@ impl State {
                                 Some(wrap(Msg::Add(manga.id, ListStatus::Watching)))
                             ),
                         ]
-                        .spacing(6)
+                        .spacing(8)
                         .into(),
                     };
                     let line = row![
@@ -629,7 +629,7 @@ impl State {
                                 .wrapping(text::Wrapping::None),
                             widgets::small(details.join(" · ")),
                         ]
-                        .spacing(3)
+                        .spacing(4)
                         .width(Length::Fill),
                         actions,
                     ]
@@ -645,8 +645,8 @@ impl State {
             }
         };
 
-        container(column![search, container(results).max_height(280)].spacing(10))
-            .padding(14)
+        container(column![search, container(results).max_height(280)].spacing(12))
+            .padding(16)
             .width(Length::Fill)
             .style(theme::panel)
             .into()
@@ -683,15 +683,15 @@ fn table_row<'a>(
             container(text(title).wrapping(text::Wrapping::None)).clip(true),
             widgets::small(subtitle.join(" · ")),
         ]
-        .spacing(3)
+        .spacing(4)
         .width(Length::Fill),
     ]
-    .spacing(10)
+    .spacing(12)
     .align_y(Alignment::Center);
 
     let step = |label: &'static str, unit: Unit, enabled: bool| {
         button(text(label).size(12).font(widgets::BOLD))
-            .padding([3, 8])
+            .padding([4, 8])
             .style(theme::secondary)
             .on_press_maybe(enabled.then_some(wrap(Msg::Step(id, unit))))
     };
@@ -699,9 +699,9 @@ fn table_row<'a>(
         row![
             column![
                 widgets::progress(ratio(read, total), 0.0, 4.0),
-                text(format!("{prefix} {}", format::episodes_text(read, total))).size(11.5),
+                text(format!("{prefix} {}", format::episodes_text(read, total))).size(12),
             ]
-            .spacing(3)
+            .spacing(4)
             .width(Length::Fill),
             step(label, unit, total <= 0 || read < total),
         ]
@@ -711,7 +711,7 @@ fn table_row<'a>(
 
     let cell = |content: Element<'a, Message>, width: Length| -> Element<'a, Message> {
         container(content)
-            .padding([0, 10])
+            .padding([0, 12])
             .width(width)
             .height(ROW_HEIGHT)
             .align_y(Alignment::Center)
@@ -744,7 +744,7 @@ fn table_row<'a>(
         ),
         cell(
             text(format::format_score(entry.score, data.score_format()))
-                .size(12.5)
+                .size(12)
                 .into(),
             Length::Fixed(SCORE_WIDTH)
         ),

@@ -506,13 +506,13 @@ impl State {
             column![
                 header,
                 tabs,
-                scrollable(container(body).padding([4, 2]))
+                scrollable(container(body).padding([theme::space::XS, 0.0]))
                     .height(Length::Shrink)
                     .style(theme::scrollbar)
             ]
-            .spacing(12),
+            .spacing(theme::space::LG),
         )
-        .padding([16, 20])
+        .padding(theme::space::XL)
         .width(760)
         .max_height(640)
         .style(theme::dialog)
@@ -544,7 +544,7 @@ impl State {
             widgets::btn_icon(Icon::Folder, "Open folder", Some(Message::OpenFolder(id)))
                 .width(Length::Fill),
         ]
-        .spacing(6);
+        .spacing(theme::space::SM);
         if let Some(url) = &details.page_url {
             actions = actions.push(
                 widgets::btn_icon(
@@ -589,7 +589,7 @@ impl State {
         if !anime.genres.is_empty() {
             main = main.push(
                 iced::widget::row(anime.genres.iter().map(|g| widgets::badge(g.clone())))
-                    .spacing(6)
+                    .spacing(theme::space::XS)
                     .wrap(),
             );
         }
@@ -597,7 +597,7 @@ impl State {
         if !synopsis.is_empty() {
             main = main.push(text(synopsis).style(theme::soft));
         }
-        row![side, main].spacing(20).into()
+        row![side, main].spacing(theme::space::XL).into()
     }
 
     fn entry_tab<'a>(&'a self, details: &'a AnimeDetails, data: &'a Data) -> Element<'a, Message> {
@@ -709,7 +709,7 @@ impl State {
             None,
         ));
 
-        let mut footer = row![].spacing(10).align_y(Alignment::Center);
+        let mut footer = row![].spacing(theme::space::SM).align_y(Alignment::Center);
         if original.is_some() {
             footer = footer.push(widgets::danger(
                 "Remove from list",
@@ -735,7 +735,9 @@ impl State {
             },
             can_save.then_some(Message::Dialog(Msg::Save)),
         ));
-        column![form, widgets::divider(), footer].spacing(14).into()
+        column![form, widgets::divider(), footer]
+            .spacing(theme::space::LG)
+            .into()
     }
 
     fn settings_tab<'a>(&'a self, details: &'a AnimeDetails) -> Element<'a, Message> {
@@ -747,7 +749,7 @@ impl State {
             )
             .on_input(|v| Message::Dialog(Msg::DisplayTitle(v)))
         ]
-        .spacing(6);
+        .spacing(theme::space::SM);
         if !choices.is_empty() {
             title_row = title_row.push(
                 widgets::select(choices, None::<String>, |t| {
@@ -791,7 +793,9 @@ impl State {
                 (!self.saving).then_some(Message::Dialog(Msg::SaveSettings))
             )
         ];
-        column![form, widgets::divider(), footer].spacing(14).into()
+        column![form, widgets::divider(), footer]
+            .spacing(theme::space::LG)
+            .into()
     }
 }
 
@@ -837,7 +841,7 @@ fn facts<'a>(anime: &Anime) -> Element<'a, Message> {
             )
         ),
     ]
-    .spacing(5);
+    .spacing(theme::space::XS);
     if anime.next_episode_time > 0 {
         facts = facts.push(widgets::fact(
             "Next episode",

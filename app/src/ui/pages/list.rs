@@ -26,11 +26,11 @@ use crate::ui::{
     widgets,
 };
 
-const ROW_HEIGHT: f32 = 44.0;
+const ROW_HEIGHT: f32 = 48.0;
 const CARD_WIDTH: f32 = 168.0;
-const CARD_HEIGHT: f32 = 168.0 * 1.5 + 84.0;
+const CARD_HEIGHT: f32 = 168.0 * 1.5 + 88.0;
 const CARD_GAP: f32 = 16.0;
-const INSPECTOR_WIDTH: f32 = 290.0;
+const INSPECTOR_WIDTH: f32 = 296.0;
 const SCROLL_ID: &str = "list-scroll";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -948,12 +948,12 @@ impl State {
         if view == View::Table {
             actions.push(
                 button(text("Inspector"))
-                    .padding([5, 12])
+                    .padding([4, 12])
                     .style({
                         let on = inspector(data);
                         move |t: &iced::Theme, s| {
                             if on {
-                                theme::segment(true)(t, s)
+                                theme::secondary_active(t, s)
                             } else {
                                 theme::secondary(t, s)
                             }
@@ -1049,7 +1049,7 @@ impl State {
             let table = self.table(&rows, &selected, data);
             if inspector(data) {
                 row![table, self.inspector_panel(&rows, data)]
-                    .spacing(14)
+                    .spacing(theme::space::LG)
                     .height(Length::Fill)
                     .into()
             } else {
@@ -1063,14 +1063,14 @@ impl State {
             column![
                 widgets::header("Anime List", actions),
                 widgets::tabs(tabs, tab, |t| wrap(Msg::Tab(t))),
-                Space::new().height(10),
+                Space::new().height(theme::space::MD),
                 toolbar,
-                Space::new().height(10),
+                Space::new().height(theme::space::MD),
                 body,
             ]
             .height(Length::Fill),
         )
-        .padding([20, 28])
+        .padding(theme::space::XL)
         .height(Length::Fill)
         .into()
     }
@@ -1084,21 +1084,35 @@ impl State {
         let primary = sort(data);
         let second = secondary(data);
         let header = row(COLUMNS.iter().map(|&(column, label, width)| {
-            let mut content = row![text(label).size(12).font(widgets::BOLD)]
-                .spacing(4)
-                .align_y(Alignment::Center);
+            let mut content = row![
+                text(label.to_uppercase())
+                    .size(theme::type_scale::MICRO)
+                    .font(widgets::BOLD)
+            ]
+            .spacing(theme::space::XS)
+            .align_y(Alignment::Center);
             if primary.column == column {
-                content = content.push(text(if primary.descending { "▼" } else { "▲" }).size(9));
+                let arrow = if primary.descending {
+                    Icon::ChevronDown
+                } else {
+                    Icon::ChevronUp
+                };
+                content = content.push(crate::ui::icons::colored(
+                    arrow,
+                    theme::icon_size::SM,
+                    |t| t.accent,
+                ));
             }
             if let Some(s) = second.filter(|s| s.column == column) {
-                content = content.push(
-                    text(if s.descending { "▽" } else { "△" })
-                        .size(9)
-                        .style(theme::muted),
-                );
+                let arrow = if s.descending {
+                    Icon::ChevronDown
+                } else {
+                    Icon::ChevronUp
+                };
+                content = content.push(crate::ui::icons::icon(arrow, theme::icon_size::SM));
             }
             let cell = button(content)
-                .padding([0, 10])
+                .padding([0, 12])
                 .height(32)
                 .width(if width > 0.0 {
                     Length::Fixed(width)
@@ -1160,7 +1174,7 @@ impl State {
                 .width(Length::Fill)
                 .clip(true)
         ]
-        .spacing(6)
+        .spacing(theme::space::SM)
         .align_y(Alignment::Center);
         if data.settings.list_highlight_new_episodes
             && let Some(next) = available.next
@@ -1184,28 +1198,39 @@ impl State {
         } else {
             0.0
         };
-        let step = |label: &'static str, delta: i32, enabled: bool| {
-            button(text(label).size(13).font(widgets::BOLD))
-                .padding([0, 7])
+        let step = |icon: Icon, delta: i32, enabled: bool| {
+            let glyph = if enabled {
+                crate::ui::icons::icon(icon, theme::icon_size::SM)
+            } else {
+                crate::ui::icons::icon_disabled(icon, theme::icon_size::SM)
+            };
+            button(container(glyph).center(20))
+                .padding(0)
                 .style(theme::ghost)
                 .on_press_maybe(enabled.then_some(wrap(Msg::Step(id, delta))))
         };
         let progress = row![
-            step("−", -1, item.entry.watched_episodes > 0),
+            step(Icon::Minus, -1, item.entry.watched_episodes > 0),
             column![
                 widgets::progress(format::progress_ratio(item), available_ratio, 4.0),
-                text(format::episodes_text(item.entry.watched_episodes, total)).size(11.5),
+                text(format::episodes_text(item.entry.watched_episodes, total))
+                    .size(theme::type_scale::CAPTION)
+                    .style(theme::muted),
             ]
-            .spacing(3)
+            .spacing(theme::space::XS)
             .width(Length::Fill),
-            step("+", 1, total <= 0 || item.entry.watched_episodes < total),
+            step(
+                Icon::Plus,
+                1,
+                total <= 0 || item.entry.watched_episodes < total
+            ),
         ]
-        .spacing(4)
+        .spacing(theme::space::XS)
         .align_y(Alignment::Center);
 
         let cell = |content: Element<'a, Message>, width: f32| -> Element<'a, Message> {
             container(content)
-                .padding([0, 10])
+                .padding([0, 12])
                 .width(if width > 0.0 {
                     Length::Fixed(width)
                 } else {
@@ -1217,10 +1242,20 @@ impl State {
                 .into()
         };
         let small = |s: String| -> Element<'a, Message> {
-            text(s).size(12.5).wrapping(text::Wrapping::None).into()
+            text(s)
+                .size(theme::type_scale::CAPTION)
+                .wrapping(text::Wrapping::None)
+                .into()
         };
         let anime = item.anime.as_ref();
+        let accent_bar = container(Space::new().width(2).height(ROW_HEIGHT)).style(
+            move |theme: &iced::Theme| container::Style {
+                background: selected.then(|| theme::tokens(theme).accent.into()),
+                ..Default::default()
+            },
+        );
         let line = row![
+            accent_bar,
             cell(title_cell.into(), 0.0),
             cell(progress.into(), 200.0),
             cell(
@@ -1340,56 +1375,65 @@ impl State {
         let statuses: Vec<StatusChoice> = LIST_STATUSES.iter().copied().map(StatusChoice).collect();
         let options = format::score_options(data.score_format());
         let score = format::nearest_option(&options, draft.score);
-        let mini = |label: &'static str, delta: i32, enabled: bool| {
-            button(text(label).font(widgets::BOLD))
-                .padding([4, 9])
+        let mini = |icon: Icon, delta: i32, enabled: bool| {
+            let glyph = if enabled {
+                crate::ui::icons::icon(icon, theme::icon_size::SM)
+            } else {
+                crate::ui::icons::icon_disabled(icon, theme::icon_size::SM)
+            };
+            button(container(glyph).center(20))
+                .padding(4)
                 .style(theme::secondary)
                 .on_press_maybe(enabled.then_some(wrap(Msg::DraftStep(delta))))
         };
         let episodes = column![
-            widgets::small("Episodes"),
+            widgets::label("Episodes"),
             row![
-                mini("−", -1, draft.watched_episodes > 0),
+                mini(Icon::Minus, -1, draft.watched_episodes > 0),
                 widgets::input("0", &self.episodes)
                     .on_input(|v| wrap(Msg::DraftEpisodes(v)))
                     .align_x(Alignment::Center)
                     .width(Length::Fill),
-                mini("+", 1, total <= 0 || draft.watched_episodes < total),
+                mini(
+                    Icon::Plus,
+                    1,
+                    total <= 0 || draft.watched_episodes < total
+                ),
             ]
-            .spacing(4)
+            .spacing(theme::space::XS)
             .align_y(Alignment::Center),
         ]
-        .spacing(4)
+        .spacing(theme::space::XS)
         .width(Length::FillPortion(1));
         let score = column![
-            widgets::small("Score"),
+            widgets::label("Score"),
             widgets::select(options, score, |o| wrap(Msg::DraftScore(o))).width(Length::Fill),
         ]
-        .spacing(4)
+        .spacing(theme::space::XS)
         .width(Length::FillPortion(1));
 
         container(
             column![
                 head,
                 column![
-                    widgets::small("Status"),
+                    widgets::label("Status"),
                     widgets::select(statuses, Some(StatusChoice(status)), |s| wrap(
                         Msg::DraftStatus(s)
                     ))
                     .width(Length::Fill),
                 ]
-                .spacing(4),
-                row![episodes, score].spacing(10),
+                .spacing(theme::space::XS),
+                row![episodes, score].spacing(theme::space::MD),
                 column![
-                    widgets::small("Notes"),
+                    widgets::label("Notes"),
                     text_editor(&self.notes)
                         .placeholder("Add a note…")
                         .height(80)
-                        .padding(8)
+                        .padding(theme::space::SM)
                         .style(theme::text_editor)
                         .on_action(|a| wrap(Msg::DraftNotes(a))),
                 ]
-                .spacing(4),
+                .spacing(theme::space::XS),
                 row![
                     widgets::btn(
                         "Full details",
@@ -1399,9 +1443,9 @@ impl State {
                     widgets::primary("Save", changed.then_some(wrap(Msg::SaveDraft))),
                 ],
             ]
-            .spacing(14),
+            .spacing(theme::space::LG),
         )
-        .padding(14)
+        .padding(theme::space::LG)
         .width(INSPECTOR_WIDTH)
         .style(theme::panel)
         .into()
@@ -1445,7 +1489,7 @@ fn same(a: Option<&ListEntry>, b: Option<&ListEntry>) -> bool {
 }
 
 fn per_row(data: &Data) -> usize {
-    (((data.width - 56.0 + CARD_GAP) / (CARD_WIDTH + CARD_GAP)).floor() as usize).max(1)
+    (((data.width - 48.0 + CARD_GAP) / (CARD_WIDTH + CARD_GAP)).floor() as usize).max(1)
 }
 
 /// The rows (with a margin) inside the visible part of a list.
@@ -1463,7 +1507,7 @@ fn visible_range(scroll: f32, height: f32, row_height: f32, count: usize) -> (us
 fn view_switch<'a>(view: View) -> Element<'a, Message> {
     let option = |v: View, icon: Icon, tip: &str| {
         widgets::tip_over(
-            button(crate::ui::icons::icon(icon, 16.0))
+            button(crate::ui::icons::icon(icon, theme::icon_size::MD))
                 .padding([4, 8])
                 .style(theme::segment(view == v))
                 .on_press(wrap(Msg::View(v))),
@@ -1475,9 +1519,9 @@ fn view_switch<'a>(view: View) -> Element<'a, Message> {
             option(View::Table, Icon::Rows, "Table"),
             option(View::Cards, Icon::Grid, "Cards")
         ]
-        .spacing(2),
+        .spacing(theme::space::XS),
     )
-    .padding(2)
+    .padding(theme::space::XS)
     .style(theme::segment_group)
     .into()
 }
@@ -1512,11 +1556,14 @@ fn card<'a>(item: &'a ListItem, selected: bool, data: &'a Data) -> Element<'a, M
     };
     let mut content = column![
         widgets::poster(&data.posters, url, &title, CARD_WIDTH),
-        widgets::progress(format::progress_ratio(item), available_ratio, 3.0),
-        text(title).font(widgets::BOLD).size(13).height(36),
+        widgets::progress(format::progress_ratio(item), available_ratio, 4.0),
+        text(title)
+            .font(widgets::BOLD)
+            .size(theme::type_scale::SUBHEAD)
+            .height(36),
         widgets::small(detail),
     ]
-    .spacing(5)
+    .spacing(theme::space::XS)
     .width(CARD_WIDTH);
     let mut badges = row![].spacing(4);
     if data.settings.list_highlight_new_episodes

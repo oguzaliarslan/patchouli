@@ -611,7 +611,7 @@ impl State {
             widgets::tip_over(widgets::btn("›", Some(wrap(Msg::Step(1)))), "Next season"),
             widgets::link("Current", wrap(Msg::Current)),
         ]
-        .spacing(6)
+        .spacing(8)
         .align_y(Alignment::Center);
         let refresh = widgets::btn_icon(
             Icon::Refresh,
@@ -668,7 +668,7 @@ impl State {
         .spacing(8)
         .align_y(Alignment::Center);
 
-        let mut page = column![header, toolbar].spacing(14);
+        let mut page = column![header, toolbar].spacing(16);
         let label = current.label();
         if data.connected().is_none() {
             page = page.push(
@@ -679,7 +679,7 @@ impl State {
                         Message::Navigate(super::Page::Settings)
                     ),
                 ]
-                .spacing(6),
+                .spacing(8),
             );
             return widgets::page(page);
         }
@@ -802,7 +802,7 @@ fn tile<'a>(anime: &'a Anime, data: &'a Data) -> Element<'a, Message> {
             .wrapping(text::Wrapping::None)
             .width(Length::Fill)
     ]
-    .spacing(6)
+    .spacing(8)
     .align_y(Alignment::Center);
     if let Some(status) = entry_status(data, anime.id) {
         title_bar = title_bar.push(widgets::badge_styled(
@@ -842,7 +842,7 @@ fn tile<'a>(anime: &'a Anime, data: &'a Data) -> Element<'a, Message> {
             container(widgets::small(label.to_owned())).width(60),
             text(value).size(12).width(Length::Fill)
         ]
-        .spacing(6)
+        .spacing(8)
     };
     let mut body = column![
         title_bar,
@@ -899,7 +899,7 @@ fn tile<'a>(anime: &'a Anime, data: &'a Data) -> Element<'a, Message> {
         ]
         .spacing(12),
     )
-    .padding(10)
+    .padding(12)
     .height(190)
     .clip(true)
     .style(theme::panel);
@@ -955,10 +955,10 @@ fn image_card<'a>(anime: &'a Anime, data: &'a Data) -> Element<'a, Message> {
                 ..Default::default()
             }
         }),
-        text(title).font(widgets::BOLD).size(13),
+        text(title).font(widgets::BOLD).size(14),
         widgets::small(sort_value(anime, data)),
     ]
-    .spacing(5)
+    .spacing(4)
     .width(150);
     if let Some(status) = entry_status(data, anime.id) {
         content = content.push(widgets::badge_styled(

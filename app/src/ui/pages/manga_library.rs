@@ -944,10 +944,10 @@ impl State {
                             "A source is a folder of manga on this computer, or a Suwayomi, \
                              Komga, OPDS or MangaDex server."
                         )
-                        .size(13),
+                        .size(14),
                         widgets::primary("Add source", Some(wrap(Msg::ShowAdd))),
                     ]
-                    .spacing(10),
+                    .spacing(12),
                 );
             }
             return widgets::page(page);
@@ -972,7 +972,7 @@ impl State {
                     "Browse",
                     Some(wrap(Msg::Browse(source.id.clone())))
                 )
-                .padding([3, 10]),
+                .padding([4, 12]),
                 widgets::icon_button(
                     Icon::Close,
                     "Remove source",
@@ -982,9 +982,9 @@ impl State {
                     ))),
                 ),
             ]
-            .spacing(10)
+            .spacing(12)
             .align_y(Alignment::Center);
-            list = list.push(container(line).padding([6, 4]).width(Length::Fill));
+            list = list.push(container(line).padding([8, 4]).width(Length::Fill));
             list = list.push(widgets::divider());
         }
         page = page.push(widgets::section("Sources", list));
@@ -1010,7 +1010,7 @@ impl State {
             widgets::spacer(),
             widgets::select(filters, selected, |f| wrap(Msg::Filter(f))),
         ]
-        .spacing(10)
+        .spacing(12)
         .align_y(Alignment::Center);
         page = page.push(head);
 
@@ -1045,7 +1045,7 @@ impl State {
 
     fn view_browse<'a>(&'a self, b: &'a Browse, data: &'a Data) -> Element<'a, Message> {
         let back = widgets::btn_icon(Icon::ChevronLeft, "Library", Some(wrap(Msg::Home)));
-        let mut page = column![widgets::header(&b.source.name, vec![back.into()])].spacing(14);
+        let mut page = column![widgets::header(&b.source.name, vec![back.into()])].spacing(16);
 
         let placeholder = match &b.ext_selected {
             Some(ext) => format!("Search {}", ext.label),
@@ -1093,7 +1093,7 @@ impl State {
                         widgets::error_notice(&e.message),
                         widgets::btn("Try again", Some(wrap(Msg::BrowseSubmit))),
                     ]
-                    .spacing(10)
+                    .spacing(12)
                     .align_y(Alignment::Center),
                 );
             }
@@ -1159,7 +1159,7 @@ impl State {
                 Some((title, error)) => (title.as_str(), error.as_ref()),
                 None => ("Series", None),
             };
-            let page = column![widgets::header(title, vec![back.into()])].spacing(14);
+            let page = column![widgets::header(title, vec![back.into()])].spacing(16);
             let page = match error {
                 Some(e) => page.push(widgets::error_notice(&e.message)),
                 None => page.push(widgets::empty("Loading chapters…")),
@@ -1186,10 +1186,10 @@ impl State {
                         icons::colored(Icon::Play, 15.0, |t| t.accent_text),
                         text(label)
                     ]
-                    .spacing(6)
+                    .spacing(8)
                     .align_y(Alignment::Center),
                 )
-                .padding([5, 14])
+                .padding([4, 16])
                 .style(theme::primary)
                 .on_press(wrap(Msg::Read(index))),
             );
@@ -1219,7 +1219,7 @@ impl State {
             actions,
             self.view_link(view, data),
         ]
-        .spacing(10)
+        .spacing(12)
         .width(Length::Fill);
 
         let top = row![cover(data, &series.cover_url, &series.title, 180.0), info].spacing(24);
@@ -1267,14 +1267,14 @@ impl State {
             };
             let line = row![
                 column![title, widgets::small(detail.join(" · "))]
-                    .spacing(2)
+                    .spacing(4)
                     .width(Length::Fill),
                 status,
             ]
             .spacing(12)
             .align_y(Alignment::Center);
             list = list.push(
-                button(container(line).padding([6, 4]).width(Length::Fill))
+                button(container(line).padding([8, 4]).width(Length::Fill))
                     .padding(0)
                     .style(theme::plain)
                     .on_press(wrap(Msg::Read(index))),
@@ -1304,7 +1304,7 @@ impl State {
                     text(format!("Linked to {linked_to} #{id}")),
                     widgets::link("Unlink", wrap(Msg::Link(None))),
                 ]
-                .spacing(10)
+                .spacing(12)
                 .align_y(Alignment::Center),
             );
             col = col.push(widgets::small(
@@ -1363,18 +1363,18 @@ impl State {
                         row![
                             widgets::poster(&data.posters, &manga.image_url, &title, 36.0),
                             column![
-                                text(title).font(widgets::BOLD).size(13),
+                                text(title).font(widgets::BOLD).size(14),
                                 widgets::small(detail.join(" · ")),
                             ]
-                            .spacing(2)
+                            .spacing(4)
                             .width(Length::Fill),
                             widgets::btn(
                                 "Link",
                                 (!view.linking).then(|| wrap(Msg::Link(Some(manga.id)))),
                             )
-                            .padding([3, 10]),
+                            .padding([4, 12]),
                         ]
-                        .spacing(10)
+                        .spacing(12)
                         .align_y(Alignment::Center),
                     );
                 }
@@ -1586,10 +1586,10 @@ fn series_card<'a>(
         container(
             column![
                 cover(data, cover_src, title, CARD_WIDTH),
-                text(title.to_owned()).font(widgets::BOLD).size(13),
+                text(title.to_owned()).font(widgets::BOLD).size(14),
                 widgets::small(detail),
             ]
-            .spacing(6),
+            .spacing(8),
         )
         .width(CARD_WIDTH)
         .height(CARD_WIDTH * 1.5 + 58.0)

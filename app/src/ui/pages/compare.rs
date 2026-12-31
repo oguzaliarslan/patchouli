@@ -221,10 +221,10 @@ impl State {
         );
         let mut page = column![
             row![widgets::h2("Compare lists"), widgets::spacer(), action]
-                .spacing(10)
+                .spacing(12)
                 .align_y(Alignment::Center)
         ]
-        .spacing(14);
+        .spacing(16);
         if let Some(error) = &self.error {
             if error.code == Some("other-not-logged-in") {
                 page = page.push(widgets::notice(
@@ -232,7 +232,7 @@ impl State {
                         text(error.message.clone()),
                         widgets::link("Go to Settings", Message::Navigate(super::Page::Settings)),
                     ]
-                    .spacing(6),
+                    .spacing(8),
                 ));
             } else {
                 page = page.push(widgets::error_notice(&error.message));
@@ -312,10 +312,10 @@ impl State {
                 container(widgets::label(other)).width(Length::FillPortion(3)),
                 container(text("")).width(Length::FillPortion(3)),
             ]
-            .spacing(10),
+            .spacing(12),
             widgets::divider(),
         ]
-        .spacing(6);
+        .spacing(8);
         for row_data in rows.iter().take(SHOWN) {
             let title = row_data
                 .main
@@ -349,7 +349,7 @@ impl State {
                     container(self.actions(row_data, &title, main, other))
                         .width(Length::FillPortion(3)),
                 ]
-                .spacing(10)
+                .spacing(12)
                 .align_y(Alignment::Center),
             );
             list = list.push(widgets::divider());
@@ -382,25 +382,25 @@ impl State {
                 ))
             })
         };
-        let small = |label: String, msg: Option<Message>| widgets::btn(&label, msg).padding([3, 8]);
+        let small = |label: String, msg: Option<Message>| widgets::btn(&label, msg).padding([4, 8]);
         match row_data.kind {
             Kind::Different => row![
                 small(format!("Use {main}'s"), go(Target::Other)),
                 small(format!("Use {other}'s"), go(Target::Main)),
             ]
-            .spacing(6)
+            .spacing(8)
             .into(),
             Kind::OnlyMain => row![
                 small(format!("Add to {other}"), go(Target::Other)),
                 small(format!("Remove from {main}"), remove(Target::Main, main)),
             ]
-            .spacing(6)
+            .spacing(8)
             .into(),
             Kind::OnlyOther => row![
                 small(format!("Add to {main}"), go(Target::Main)),
                 small(format!("Remove from {other}"), remove(Target::Other, other)),
             ]
-            .spacing(6)
+            .spacing(8)
             .into(),
             _ => text("").into(),
         }

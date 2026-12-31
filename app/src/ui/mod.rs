@@ -80,7 +80,7 @@ pub fn run(app: AppHandle) -> iced::Result {
     .window(settings)
     .default_font(widgets::FONT)
     .settings(iced::Settings {
-        default_text_size: iced::Pixels(13.5),
+        default_text_size: iced::Pixels(theme::type_scale::BODY),
         ..iced::Settings::default()
     })
     .antialiasing(true)
@@ -1445,12 +1445,12 @@ impl App {
             layers = layers.push(
                 container(
                     container(text(message.clone()))
-                        .padding([9, 16])
+                        .padding([theme::space::SM, theme::space::LG])
                         .style(theme::toast),
                 )
                 .align_bottom(Length::Fill)
                 .center_x(Length::Fill)
-                .padding(Padding::default().bottom(44)),
+                .padding(Padding::default().bottom(theme::space::XXXL)),
             );
         }
         widgets::track_cursor(layers)
@@ -1458,11 +1458,31 @@ impl App {
 
     fn sidebar(&self) -> Element<'_, Message> {
         let data = &self.data;
+        let dark = data.dark;
+        let theme_toggle = widgets::icon_button(
+            Icon::Contrast,
+            if dark {
+                "Switch to light theme"
+            } else {
+                "Switch to dark theme"
+            },
+            Some(set(move |s| {
+                s.app_color_scheme = if dark {
+                    ColorScheme::Light
+                } else {
+                    ColorScheme::Dark
+                };
+            })),
+        );
         let brand = row![
-            icons::leaf(32.0),
-            text(host::PRODUCT).size(15).font(widgets::HEAVY),
+            icons::leaf(24.0),
+            text(host::PRODUCT)
+                .size(theme::type_scale::SUBHEAD)
+                .font(widgets::HEAVY),
+            widgets::spacer(),
+            theme_toggle,
         ]
-        .spacing(9)
+        .spacing(theme::space::SM)
         .align_y(Alignment::Center);
 
         let selected = data
@@ -1480,10 +1500,13 @@ impl App {
             Page::Torrents => Some(selected),
             _ => None,
         };
-        let mut nav = column![brand, Space::new().height(10)].spacing(2);
+        let mut nav = column![brand, Space::new().height(theme::space::SM)].spacing(theme::space::XS);
         for (group, items) in pages::NAV {
-            nav =
-                nav.push(container(widgets::label(group)).padding(Padding::from([4, 10]).top(12)));
+            nav = nav.push(
+                container(widgets::label(group)).padding(
+                    Padding::from([theme::space::XS, theme::space::MD]).top(theme::space::LG),
+                ),
+            );
             for &(page, label, icon) in *items {
                 nav = nav.push(nav_button(
                     page,
@@ -1506,21 +1529,21 @@ impl App {
                 widgets::avatar(
                     username.as_deref().unwrap_or("?"),
                     self.data.avatar_handle(),
-                    28.0,
+                    32.0,
                 ),
                 column![
                     text(username.clone().unwrap_or_else(|| "Not logged in".into()))
-                        .size(13)
+                        .size(theme::type_scale::BODY)
                         .font(BOLD),
                     small(subtitle),
                 ]
-                .spacing(1)
+                .spacing(theme::space::XS)
                 .width(Length::Fill),
             ]
-            .spacing(9)
+            .spacing(theme::space::SM)
             .align_y(Alignment::Center),
         )
-        .padding([6, 8])
+        .padding([theme::space::SM, theme::space::SM])
         .width(Length::Fill)
         .style(theme::nav_item(self.page == Page::Profile))
         .on_press(Message::Navigate(if username.is_some() {
@@ -1535,15 +1558,18 @@ impl App {
             None,
             self.page == Page::Settings,
         );
-        let footer = column![settings, chip].spacing(4);
+        let footer = column![widgets::divider(), settings, chip].spacing(theme::space::SM);
 
-        container(column![
-            iced::widget::scrollable(nav)
-                .height(Length::Fill)
-                .style(theme::scrollbar),
-            footer
-        ])
-        .padding(Padding::from([14, 10]).bottom(10))
+        container(
+            column![
+                iced::widget::scrollable(nav)
+                    .height(Length::Fill)
+                    .style(theme::scrollbar),
+                footer
+            ]
+            .spacing(theme::space::SM),
+        )
+        .padding(theme::space::MD)
         .width(224)
         .height(Length::Fill)
         .style(theme::sidebar)
@@ -1572,25 +1598,28 @@ impl App {
             "Not logged in".into()
         };
         let mut bar = row![
-            container(Space::new()).width(7).height(7).style(dot),
-            icons::icon(Icon::Sync, 14.0),
-            text(sync_label).size(12),
+            container(Space::new()).width(8).height(8).style(dot),
+            text(sync_label).size(theme::type_scale::CAPTION),
         ]
-        .spacing(6)
+        .spacing(theme::space::SM)
         .align_y(Alignment::Center);
         if pending > 0 {
-            bar = bar.push(Space::new().width(14)).push(
+            bar = bar.push(Space::new().width(theme::space::LG)).push(
                 text(format!(
                     "{pending} unsent change{}",
                     if pending == 1 { "" } else { "s" }
                 ))
-                .size(12),
+                .size(theme::type_scale::CAPTION),
             );
         }
         if let Some(error) = &data.sync.error {
-            let mut error_row = row![text(error.clone()).size(12).style(theme::danger)]
-                .spacing(8)
-                .align_y(Alignment::Center);
+            let mut error_row = row![
+                text(error.clone())
+                    .size(theme::type_scale::CAPTION)
+                    .style(theme::danger)
+            ]
+            .spacing(theme::space::SM)
+            .align_y(Alignment::Center);
             if data.sync.unauthorized {
                 error_row = error_row.push(widgets::link(
                     "Log in again",
@@ -1598,11 +1627,13 @@ impl App {
                 ));
             }
             error_row = error_row.push(widgets::link("Dismiss", Message::ClearSyncError));
-            bar = bar.push(Space::new().width(14)).push(error_row);
+            bar = bar
+                .push(Space::new().width(theme::space::LG))
+                .push(error_row);
         }
         bar = bar.push(widgets::spacer()).push(self.detection_status());
         container(bar)
-            .padding([0, 12])
+            .padding([0.0, theme::space::LG])
             .height(32)
             .align_y(Alignment::Center)
             .width(Length::Fill)
@@ -1614,13 +1645,16 @@ impl App {
         use patchouli_track::Phase as UpdatePhase;
         let data = &self.data;
         if !data.settings.detection_enabled {
-            return text("Detection: off").size(12).into();
+            return text("Detection paused")
+                .size(theme::type_scale::CAPTION)
+                .style(theme::muted)
+                .into();
         }
         let Some(tracking) = &data.tracking else {
-            return text("Detection: on").size(12).into();
+            return Space::new().into();
         };
         let Some(playing) = &tracking.now_playing else {
-            return text("Detection: on").size(12).into();
+            return Space::new().into();
         };
         let update = &tracking.update;
         let episode = if playing.episodes.is_empty() {
@@ -1644,12 +1678,12 @@ impl App {
             playing.title.clone()
         };
         let mut status = row![
-            icons::icon(Icon::Play, 12.0),
+            icons::colored(Icon::Play, theme::icon_size::SM, |t| t.accent),
             text(format!("{title}{episode}{suffix}"))
-                .size(12)
+                .size(theme::type_scale::CAPTION)
                 .style(theme::soft),
         ]
-        .spacing(6)
+        .spacing(theme::space::SM)
         .align_y(Alignment::Center);
         let can_accept = self.page != Page::Home
             && matches!(
@@ -1658,10 +1692,14 @@ impl App {
             );
         if can_accept {
             status = status.push(
-                button(text("Update now").size(11.5))
-                    .padding([1, 8])
-                    .style(theme::secondary)
-                    .on_press(Message::AcceptUpdate),
+                button(
+                    text("Update now")
+                        .size(theme::type_scale::MICRO)
+                        .font(BOLD),
+                )
+                .padding([4, 8])
+                .style(theme::mini_accent)
+                .on_press(Message::AcceptUpdate),
             );
         }
         status.into()
@@ -1675,18 +1713,30 @@ fn nav_button<'a>(
     count: Option<usize>,
     active: bool,
 ) -> Element<'a, Message> {
-    let mut content = row![icons::icon(icon, 18.0), text(label)]
-        .spacing(10)
-        .align_y(Alignment::Center);
+    let glyph = icons::colored(
+        icon,
+        theme::icon_size::MD,
+        if active { |t| t.accent } else { |t| t.muted },
+    );
+    let mut content = row![
+        glyph,
+        text(label).font(if active { BOLD } else { widgets::FONT }),
+    ]
+    .spacing(theme::space::MD)
+    .align_y(Alignment::Center);
     if let Some(count) = count.filter(|&c| c > 0) {
         content = content.push(widgets::spacer()).push(
-            container(text(count.to_string()).size(11).font(BOLD))
-                .padding([0, 6])
-                .style(theme::badge),
+            container(
+                text(count.to_string())
+                    .size(theme::type_scale::MICRO)
+                    .font(BOLD),
+            )
+            .padding([0, 8])
+            .style(theme::nav_count(active)),
         );
     }
     button(content)
-        .padding([7, 10])
+        .padding([theme::space::SM, theme::space::MD])
         .width(Length::Fill)
         .style(theme::nav_item(active))
         .on_press(Message::Navigate(page))

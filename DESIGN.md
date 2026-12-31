@@ -4,12 +4,16 @@ description: A calm, neutral desktop tracker for an AniList or MyAnimeList list,
 colors:
   cobalt: "#2563eb"
   cobalt-deep: "#1d4ed8"
-  cobalt-wash: "rgb(37 99 235 / 0.11)"
-  cobalt-edge: "rgb(37 99 235 / 0.28)"
+  cobalt-hover: "#1e40af"
+  cobalt-pressed: "#1e3a8a"
+  cobalt-wash: "rgb(37 99 235 / 0.10)"
+  cobalt-edge: "rgb(37 99 235 / 0.30)"
   cobalt-dark: "#60a5fa"
   cobalt-deep-dark: "#2563eb"
-  cobalt-wash-dark: "rgb(96 165 250 / 0.15)"
-  cobalt-edge-dark: "rgb(96 165 250 / 0.34)"
+  cobalt-hover-dark: "#1d4ed8"
+  cobalt-pressed-dark: "#1e40af"
+  cobalt-wash-dark: "rgb(96 165 250 / 0.14)"
+  cobalt-edge-dark: "rgb(96 165 250 / 0.36)"
   on-cobalt: "#ffffff"
   washi-ground: "#f5f4f0"
   washi-panel: "#ffffff"
@@ -42,56 +46,60 @@ colors:
   score-gold: "#c27803"
   score-gold-dark: "#fbbf24"
 typography:
-  headline:
+  display:
     fontFamily: "Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
-    fontSize: "22px"
+    fontSize: "24px"
     fontWeight: 700
-    letterSpacing: "-0.01em"
+    lineHeight: 1.25
+    letterSpacing: "-0.015em"
   title:
     fontFamily: "Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
-    fontSize: "16px"
+    fontSize: "18px"
     fontWeight: 600
-  title-small:
+    lineHeight: 1.3
+  subhead:
     fontFamily: "Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
     fontSize: "14px"
-    fontWeight: 700
-    lineHeight: 1.3
+    fontWeight: 600
+    lineHeight: 1.35
   body:
     fontFamily: "Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
-    fontSize: "13.5px"
+    fontSize: "14px"
     fontWeight: 400
-  body-small:
+    lineHeight: 1.45
+  caption:
     fontFamily: "Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
     fontSize: "12px"
     fontWeight: 400
-  label:
+    lineHeight: 1.4
+  micro:
     fontFamily: "Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
     fontSize: "11px"
     fontWeight: 600
+    lineHeight: 1.2
     letterSpacing: "0.05em"
-  numeric:
-    fontFamily: "Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
-    fontSize: "20px"
-    fontWeight: 700
-    letterSpacing: "-0.01em"
-    fontFeature: "tnum"
   mono:
     fontFamily: "Cascadia Mono, JetBrains Mono, Consolas, monospace"
-    fontSize: "0.92em"
+    fontSize: "12px"
 rounded:
-  xs: "4px"
-  sm: "7px"
-  md: "10px"
-  lg: "14px"
-  pill: "999px"
-spacing:
-  xxs: "2px"
   xs: "4px"
   sm: "8px"
   md: "12px"
   lg: "16px"
-  xl: "20px"
-  page: "28px"
+  pill: "999px"
+spacing:
+  xs: "4px"
+  sm: "8px"
+  md: "12px"
+  lg: "16px"
+  xl: "24px"
+  xxl: "32px"
+  xxxl: "48px"
+icons:
+  style: "1.75px rounded-stroke geometric outline on 24x24 grid"
+  sm: "12px"
+  md: "16px"
+  lg: "20px"
 components:
   button:
     backgroundColor: "{colors.washi-panel}"
@@ -226,13 +234,13 @@ A neutral paper-and-ink palette in two themes, with a single cobalt accent and a
 **Character:** One Windows system family at a compact 13.5px base, weighted rather than sized for hierarchy. No web fonts.
 
 ### Hierarchy
-- **Headline** (700, 22px, -0.01em): page titles (h1). Dialog titles step to 18px, settings section titles to 17px.
-- **Title** (600, 16px): the Now playing title. The brand wordmark and calendar title sit at 15px.
-- **Title Small** (700, 14px, 1.3): Inspector title; h3 is 14px at 600.
-- **Body** (400, 13.5px): everything else; nav items and buttons at 500, active nav at 600. Synopsis runs at 1.55 line height.
-- **Body Small** (400, 12px): meta lines, status bar, chips, calendar entries.
-- **Label** (600, 11px, 0.05em, uppercase): table column headers, Inspector field labels, section titles, weekday headers. Sidebar group labels are 10.5px at 0.07em.
-- **Numeric** (700, 20px, tabular): profile stat values.
+A strict 6-step integer scale (zero fractional pixel sizes for crisp DirectWrite/ClearType rendering):
+- **Display** (700, 24px, lh 1.25, -0.015em): page titles (`h1`) and profile stat figures (tabular).
+- **Title** (600, 18px, lh 1.3): section headings (`h2`), dialog titles, and Now Playing active title.
+- **Subhead** (600, 14px, lh 1.35): card titles, Inspector title, `h3`, brand wordmark, active nav items.
+- **Body** (400, 14px, lh 1.45): default application text, inputs, buttons, menu items.
+- **Caption** (400, 12px, lh 1.4): meta lines, status bar, secondary table columns, hints, tooltips.
+- **Micro** (600, 11px, lh 1.2, 0.05em, uppercase): table column headers, Inspector field labels, sidebar group labels, badges, count pills.
 
 ### Named Rules
 **The Tabular Figures Rule.** Any number that can sit above another (counts, scores, progress, stats, times) uses `font-variant-numeric: tabular-nums`.
@@ -243,7 +251,7 @@ A neutral paper-and-ink palette in two themes, with a single cobalt accent and a
 
 A fixed desktop shell: a grid of a 224px sidebar and a fluid content column over a full-width 32px status bar. The sidebar stacks the brand row (mark, wordmark, theme toggle), grouped nav items with count chips, a spacer, then the account chip and settings button divided by a rule. Pages scroll inside the content column with 20px vertical and 28px horizontal padding; a page header (34px min) holds the h1 and right-aligned actions 18px above content.
 
-Rhythm runs on 2/4/8/12/16/20/28px. Controls and chips sit 6–8px apart, cards in a grid 12px apart, panels 16px apart. Home lays Continue watching cards on an auto-fill grid with a 248px minimum. The Anime List is a split view: the table flexes, and a 296px Inspector panel sits 16px to its right for inline edits.
+Rhythm runs strictly on the 4/8pt scale: `4 / 8 / 12 / 16 / 24 / 32 / 48px`. Zero arbitrary values. Controls and chips sit 8px apart, cards in a grid 12px apart, panels and split views 16px apart, page padding is 24px, and modal insets are 32px. Home lays Continue watching cards on an auto-fill grid. The Anime List is a split view: the table flexes, and a 296px Inspector panel sits 16px to its right for inline edits.
 
 Narrow windows (800px minimum):
 - With the Inspector open (1021px and up) the table keeps only title, progress, score, type and season; Started, Completed and Updated are hidden. Between 1021 and 1180px it hides Season as well.
@@ -267,7 +275,7 @@ A hybrid of tonal layering and three soft shadows. The ground is the lowest plan
 
 ## Shapes
 
-Gently rounded rectangles throughout, sized to the object: 4px for inner pieces (segmented buttons, menu items, mini buttons, bar tops), 7px for controls (buttons, inputs, nav items, chips, the brand mark and account avatar), 10px for cards and lists, 14px for large panels, dialogs and the palette. Posters crop to 2:3 at 8px. Count chips in the nav are full pills; tab counts and badges stay at 5px. Every panel has a 1px rule border. Selected nav tiles carry no edge marker; a selected table row keeps a 2px inset cobalt edge inside its wash. Status dots and the Now playing icon are circles.
+Gently rounded rectangles on a strict 4pt radius scale: `4px` (`xs`) for inner pieces (badges, checkboxes, segmented inner tiles, menu items, progress bars), `8px` (`sm`) for controls (buttons, inputs, selects, nav items, posters, notices, toasts), `12px` (`md`) for cards, panels, tables and popups, `16px` (`lg`) for dialogs and the command palette, and `999px` (`pill`) for avatars, status dots and count pills. Every panel has a 1px rule border and resting shadow. Selected table rows keep a 2px cobalt left edge inside their wash.
 
 ## Components
 

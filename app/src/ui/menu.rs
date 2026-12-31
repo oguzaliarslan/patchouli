@@ -6,8 +6,8 @@ use iced::{Alignment, Element, Length, Point, Size};
 use super::icons::{self, Icon};
 use super::{Message, theme, widgets};
 
-const WIDTH: f32 = 230.0;
-const ITEM_HEIGHT: f32 = 30.0;
+const WIDTH: f32 = 224.0;
+const ITEM_HEIGHT: f32 = 32.0;
 const MARGIN: f32 = 8.0;
 /// Top/bottom padding (4 px each) plus 1 px borders.
 const MENU_CHROME: f32 = 10.0;
@@ -179,22 +179,24 @@ fn list(items: &[MenuEntry], open: Option<Option<usize>>, top: bool) -> Element<
                 let mut content = row![
                     container(if *checked {
                         Element::from(if disabled {
-                            icons::icon_disabled(Icon::Check, 14.0)
+                            icons::icon_disabled(Icon::Check, theme::icon_size::SM)
                         } else {
-                            icons::icon(Icon::Check, 14.0)
+                            icons::colored(Icon::Check, theme::icon_size::SM, |t| t.accent)
                         })
                     } else {
-                        Space::new().width(14).into()
+                        Space::new().width(theme::icon_size::SM).into()
                     })
-                    .width(18),
-                    text(label.clone()).size(13).width(Length::Fill),
+                    .width(20),
+                    text(label.clone())
+                        .size(theme::type_scale::BODY)
+                        .width(Length::Fill),
                 ]
                 .align_y(Alignment::Center);
                 if !children.is_empty() {
                     content = content.push(if disabled {
-                        icons::icon_disabled(Icon::ChevronRight, 14.0)
+                        icons::icon_disabled(Icon::ChevronRight, theme::icon_size::SM)
                     } else {
-                        icons::icon(Icon::ChevronRight, 14.0)
+                        icons::icon(Icon::ChevronRight, theme::icon_size::SM)
                     });
                 }
                 let selected = open.flatten() == Some(index) && !children.is_empty();

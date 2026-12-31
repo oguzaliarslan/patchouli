@@ -649,7 +649,7 @@ impl State {
             Some(_) => self.table(&items, data),
         };
         container(column![header, toolbar, Space::new().height(12), body].height(Length::Fill))
-            .padding([20, 28])
+            .padding(24)
             .height(Length::Fill)
             .into()
     }
@@ -667,7 +667,7 @@ impl State {
         for &(column, width) in &columns {
             let mut label = row![text(column.label).size(12).font(widgets::BOLD)].spacing(4);
             if let Some(s) = active.filter(|s| s.column == column.id) {
-                label = label.push(text(if s.descending { "▼" } else { "▲" }).size(9));
+                label = label.push(text(if s.descending { "▼" } else { "▲" }).size(11));
             }
             let sort_button = button(container(label).width(Length::Fill).align_x(
                 if column.numeric {
@@ -791,7 +791,7 @@ impl State {
                     .into()
             };
         let plain = |s: String| -> Element<'a, Message> {
-            text(s).size(12.5).wrapping(text::Wrapping::None).into()
+            text(s).size(12).wrapping(text::Wrapping::None).into()
         };
         let mut line = row![].align_y(Alignment::Center);
         for &(column, width) in columns {
@@ -801,10 +801,10 @@ impl State {
                     let mut title = row![
                         widgets::check("", item.state == ItemState::Selected, None),
                         text(title_of(item, data))
-                            .size(12.5)
+                            .size(12)
                             .wrapping(text::Wrapping::None),
                     ]
-                    .spacing(6)
+                    .spacing(8)
                     .align_y(Alignment::Center);
                     if item.category != Category::Anime {
                         title = title.push(widgets::badge(item.category.name()));
@@ -835,7 +835,7 @@ impl State {
                 ColumnId::Group => plain(item.episode.group.clone()),
                 ColumnId::Video => plain(video(item)),
                 ColumnId::File => text(item.title.clone())
-                    .size(12.5)
+                    .size(12)
                     .style(theme::muted)
                     .wrapping(text::Wrapping::None)
                     .into(),
@@ -852,7 +852,7 @@ impl State {
                 } else {
                     String::new()
                 })
-                .size(12.5)
+                .size(12)
                 .style(theme::muted)
                 .into(),
             };

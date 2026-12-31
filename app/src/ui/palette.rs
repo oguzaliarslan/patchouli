@@ -189,11 +189,11 @@ impl State {
         let results = results(data, &self.query);
         let input = widgets::input("Go to a page or anime, or run an action…", &self.query)
             .id(INPUT_ID)
-            .size(15)
-            .padding([10, 12])
+            .size(theme::type_scale::BODY)
+            .padding([theme::space::SM, theme::space::MD])
             .on_input(|q| Message::Palette(Msg::Query(q)))
             .on_submit(Message::Palette(Msg::Submit));
-        let mut list = column![].spacing(1);
+        let mut list = column![].spacing(theme::space::XS);
         if results.is_empty() {
             list = list.push(widgets::empty("Nothing matches."));
         }
@@ -202,12 +202,14 @@ impl State {
                 button(
                     row![
                         text(command.label).width(Length::Fill),
-                        text(command.kind).size(12).style(theme::muted),
+                        text(command.kind)
+                            .size(theme::type_scale::CAPTION)
+                            .style(theme::muted),
                     ]
-                    .spacing(10)
+                    .spacing(theme::space::MD)
                     .align_y(Alignment::Center),
                 )
-                .padding([7, 10])
+                .padding([theme::space::SM, theme::space::MD])
                 .width(Length::Fill)
                 .style(theme::menu_item(index == self.index, false))
                 .on_press(Message::Palette(Msg::Run(index))),
@@ -219,11 +221,11 @@ impl State {
                 scrollable(list)
                     .height(Length::Shrink)
                     .style(theme::scrollbar),
-                widgets::small("↑ ↓ to choose · Enter to open · Esc to close"),
+                widgets::small("↑↓ Navigate · Enter Open · Esc Close"),
             ]
-            .spacing(10),
+            .spacing(theme::space::MD),
         )
-        .padding(12)
+        .padding(theme::space::MD)
         .width(560)
         .max_height(480)
         .style(theme::dialog)

@@ -292,7 +292,7 @@ impl State {
                 }
             }
         };
-        widgets::page(column![header, toolbar, body].spacing(14))
+        widgets::page(column![header, toolbar, body].spacing(16))
     }
 }
 
@@ -340,7 +340,7 @@ fn week_view<'a>(days: &[NaiveDate], slots: &[Slot<'a>], data: &'a Data) -> Elem
     let today = date_of(data.now);
     let columns = days.iter().map(|&day| {
         let is_today = day == today;
-        let mut list = column![].spacing(6);
+        let mut list = column![].spacing(8);
         let day_slots: Vec<&Slot<'a>> = slots.iter().filter(|s| date_of(s.time) == day).collect();
         let now_at = if is_today {
             day_slots
@@ -361,7 +361,7 @@ fn week_view<'a>(days: &[NaiveDate], slots: &[Slot<'a>], data: &'a Data) -> Elem
         }
         let head = column![
             text(day.format("%a").to_string())
-                .size(11.5)
+                .size(12)
                 .style(theme::muted),
             text(day.day().to_string())
                 .size(18)
@@ -419,16 +419,16 @@ fn week_slot<'a>(slot: &Slot<'a>, data: &'a Data) -> Element<'a, Message> {
     let content = column![
         row![
             widgets::poster(&data.posters, url, &title, 28.0),
-            button(text(title.clone()).size(12.5).font(widgets::BOLD))
+            button(text(title.clone()).size(12).font(widgets::BOLD))
                 .padding(0)
                 .style(theme::link)
                 .on_press(Message::OpenAnime(item.entry.anime_id, DialogTab::Details)),
         ]
-        .spacing(6),
+        .spacing(8),
         widgets::small(detail),
         status_badge(slot.time, data.now),
     ]
-    .spacing(3);
+    .spacing(4);
     let content = container(content).style(move |_: &iced::Theme| iced::widget::container::Style {
         text_color: None,
         ..Default::default()
@@ -460,15 +460,15 @@ fn month_view<'a>(
         row(days.iter().take(7).map(|d| {
             container(
                 text(d.format("%a").to_string())
-                    .size(11.5)
+                    .size(12)
                     .style(theme::muted),
             )
             .width(Length::FillPortion(1))
             .into()
         }))
-        .spacing(6)
+        .spacing(8)
     ]
-    .spacing(6);
+    .spacing(8);
     for week in days.chunks(7) {
         let cells = week.iter().map(|&day| {
             let outside = month.is_some_and(|m| day.month() != m);
@@ -485,7 +485,7 @@ fn month_view<'a>(
                         theme::soft
                     })
             ]
-            .spacing(3);
+            .spacing(4);
             for slot in slots.iter().filter(|s| date_of(s.time) == day) {
                 let title = data.title(slot.item);
                 let chip = button(
@@ -496,7 +496,7 @@ fn month_view<'a>(
                             .style(theme::muted),
                         container(
                             text(title.clone())
-                                .size(11.5)
+                                .size(12)
                                 .wrapping(text::Wrapping::None)
                         )
                         .width(Length::Fill)
@@ -509,7 +509,7 @@ fn month_view<'a>(
                     .spacing(4)
                     .align_y(Alignment::Center),
                 )
-                .padding([1, 4])
+                .padding([4, 4])
                 .width(Length::Fill)
                 .style(theme::plain)
                 .on_press(Message::OpenAnime(
@@ -522,7 +522,7 @@ fn month_view<'a>(
                 ));
             }
             container(list)
-                .padding(6)
+                .padding(8)
                 .width(Length::FillPortion(1))
                 .height(Length::Shrink)
                 .clip(true)
@@ -539,7 +539,7 @@ fn month_view<'a>(
                 })
                 .into()
         });
-        grid = grid.push(row(cells).spacing(6).height(Length::Shrink));
+        grid = grid.push(row(cells).spacing(8).height(Length::Shrink));
     }
     grid.into()
 }
@@ -569,7 +569,7 @@ fn list_view<'a>(rows: &[Row<'a>], data: &'a Data) -> Element<'a, Message> {
     }
     let mut page = column![].spacing(16);
     for (_, label, items) in groups {
-        let mut list = column![].spacing(2);
+        let mut list = column![].spacing(4);
         for r in items {
             let item = r.item;
             let title = data.title(item);
@@ -600,14 +600,14 @@ fn list_view<'a>(rows: &[Row<'a>], data: &'a Data) -> Element<'a, Message> {
                         .on_press(Message::OpenAnime(item.entry.anime_id, DialogTab::Details)),
                     widgets::small(detail),
                 ]
-                .spacing(2)
+                .spacing(4)
                 .width(Length::Fill),
                 status_badge(r.next.time, data.now),
             ]
             .spacing(12)
             .align_y(Alignment::Center);
             list = list.push(with_menu(
-                container(line).padding([6, 4]),
+                container(line).padding([8, 4]),
                 item.entry.anime_id,
             ));
         }

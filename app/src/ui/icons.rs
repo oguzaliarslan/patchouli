@@ -1,5 +1,5 @@
-//! Small icon set (Material Symbols outlines, simplified) and the pixel-art
-//! leaf mark.
+//! Cohesive 1.75px rounded-stroke geometric icon set (24×24 grid) and the
+//! pixel-art leaf brand mark.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -36,72 +36,81 @@ pub enum Icon {
     ChevronRight,
     ChevronLeft,
     ChevronDown,
+    ChevronUp,
     Check,
     Book,
     Shelf,
 }
 
 impl Icon {
-    fn path(self) -> &'static str {
+    /// Unified 1.75px stroke geometric outline paths on a 24×24 viewBox.
+    fn svg_body(self) -> &'static str {
         match self {
-            Icon::Home => "M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z",
-            Icon::List => "M4 6h2v2H4zm4 0h12v2H8zM4 11h2v2H4zm4 0h12v2H8zm-4 5h2v2H4zm4 0h12v2H8z",
-            Icon::Search => {
-                "M10.5 4a6.5 6.5 0 0 1 5.2 10.4l4.4 4.4-1.4 1.4-4.4-4.4A6.5 6.5 0 1 1 10.5 4zm0 2a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z"
+            Icon::Home => {
+                r#"<path d="M3.5 10.5 12 4l8.5 6.5V19.5a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5z"/><path d="M9.5 21v-6.5h5V21"/>"#
             }
+            Icon::List => {
+                r#"<path d="M8.5 6.5h11.5M8.5 12h11.5M8.5 17.5h11.5M4 6.5h.01M4 12h.01M4 17.5h.01"/>"#
+            }
+            Icon::Search => r#"<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>"#,
             Icon::History => {
-                "M13 4a8 8 0 1 1-7.6 10.5l1.9-.6A6 6 0 1 0 7.4 8H10v2H4V4h2v2.4A8 8 0 0 1 13 4zm-1 4h2v4.6l3 1.8-1 1.7-4-2.4z"
+                r#"<path d="M4 12a8 8 0 1 0 2.3-5.6L4 8.5"/><path d="M4 4.5v4h4"/><path d="M12 8v4.5l3 1.8"/>"#
             }
             Icon::Folder => {
-                "M3 6a1 1 0 0 1 1-1h6l2 2h8a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"
+                r#"<path d="M3.5 6.5a1.5 1.5 0 0 1 1.5-1.5h4.5l2 2H19a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/>"#
             }
             Icon::Settings => {
-                "M12 8.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7zm-1.4-6h2.8l.5 2.6 1.6.7 2.2-1.5 2 2-1.5 2.2.7 1.6 2.6.5v2.8l-2.6.5-.7 1.6 1.5 2.2-2 2-2.2-1.5-1.6.7-.5 2.6h-2.8l-.5-2.6-1.6-.7-2.2 1.5-2-2 1.5-2.2-.7-1.6-2.6-.5v-2.8l2.6-.5.7-1.6-1.5-2.2 2-2 2.2 1.5 1.6-.7z"
+                r#"<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 0 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 0 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 0 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 0 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>"#
             }
             Icon::Sync => {
-                "M12 4a8 8 0 0 1 7.4 5H17v2h6V5h-2v2.3A10 10 0 0 0 2 12h2a8 8 0 0 1 8-8zm8 8a8 8 0 0 1-15.4 3H7v-2H1v6h2v-2.3A10 10 0 0 0 22 12z"
+                r#"<path d="M20 7.5A8 8 0 0 0 5.6 6L4 7.5"/><path d="M4 3.5v4h4"/><path d="M4 16.5A8 8 0 0 0 18.4 18l1.6-1.5"/><path d="M20 20.5v-4h-4"/>"#
             }
-            Icon::Grid => "M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z",
-            Icon::Rows => "M4 5h16v3H4zm0 5.5h16v3H4zM4 16h16v3H4z",
-            Icon::Close => {
-                "m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z"
+            Icon::Grid => {
+                r#"<rect x="4" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.2"/>"#
             }
-            Icon::Plus => "M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z",
-            Icon::Minus => "M5 11h14v2H5z",
+            Icon::Rows => {
+                r#"<rect x="4" y="4.5" width="16" height="3.5" rx="1"/><rect x="4" y="10.25" width="16" height="3.5" rx="1"/><rect x="4" y="16" width="16" height="3.5" rx="1"/>"#
+            }
+            Icon::Close => r#"<path d="M6 6 18 18M18 6 6 18"/>"#,
+            Icon::Plus => r#"<path d="M12 5v14M5 12h14"/>"#,
+            Icon::Minus => r#"<path d="M5 12h14"/>"#,
             Icon::External => {
-                "M14 4h6v6h-2V7.4l-7.3 7.3-1.4-1.4L16.6 6H14zM5 6h6v2H6v10h10v-5h2v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z"
+                r#"<path d="M14.5 4.5h5v5M19.5 4.5l-9 9"/><path d="M18.5 13.5v5a1.5 1.5 0 0 1-1.5 1.5H5.5A1.5 1.5 0 0 1 4 18.5V7a1.5 1.5 0 0 1 1.5-1.5h5"/>"#
             }
-            Icon::Play => "M8 5v14l11-7z",
+            Icon::Play => r#"<path d="M7.5 5.5 18.5 12l-11 6.5z"/>"#,
             Icon::Contrast => {
-                "M12 2a10 10 0 1 1 0 20a10 10 0 1 1 0-20zm0 2a8 8 0 1 0 0 16a8 8 0 1 0 0-16zm0 0a8 8 0 0 1 0 16z"
+                r#"<circle cx="12" cy="12" r="8"/><path d="M12 4v16"/><path d="M12 4a8 8 0 0 1 0 16" fill="currentColor" stroke="none"/>"#
             }
             Icon::Refresh => {
-                "M12 5a7 7 0 0 1 6.3 4H15v2h6V5h-2v2.1A9 9 0 1 0 21 12h-2a7 7 0 1 1-7-7z"
+                r#"<path d="M20 12a8 8 0 1 1-2.3-5.6L20 8.5"/><path d="M20 4.5v4h-4"/>"#
             }
             Icon::Download => {
-                "M11 4h2v8.2l3.3-3.3 1.4 1.4L12 16l-5.7-5.7 1.4-1.4 3.3 3.3zM5 18h14v2H5z"
+                r#"<path d="M12 4.5v11M7.5 11.5 12 16l4.5-4.5M5 19.5h14"/>"#
             }
             Icon::Calendar => {
-                "M7 3h2v2h6V3h2v2h2a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2zM6 10v8h12v-8zm2 2h3v3H8z"
+                r#"<rect x="4" y="5.5" width="16" height="14.5" rx="1.5"/><path d="M8 3.5v4M16 3.5v4M4 10h16"/>"#
             }
-            Icon::Clock => {
-                "M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zm0 2a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm-1 2h2v4.6l3.2 3.2-1.4 1.4L11 12.4z"
-            }
+            Icon::Clock => r#"<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/>"#,
             Icon::Layers => {
-                "M12 3 2 8l10 5 10-5zm-7.5 8.6L2 13l10 5 10-5-2.5-1.4L12 15.3zm0 4L2 17l10 5 10-5-2.5-1.4L12 19.3z"
+                r#"<path d="m12 4 8.5 4.5L12 13 3.5 8.5z"/><path d="m3.5 12.5 8.5 4.5 8.5-4.5"/><path d="m3.5 16.5 8.5 4.5 8.5-4.5"/>"#
             }
-            Icon::Compare => "M7 4 3 8l4 4V9h11V7H7zm10 8v3H6v2h11v3l4-4z",
+            Icon::Compare => {
+                r#"<path d="M7.5 4.5 4 8l3.5 3.5M4 8h16"/><path d="M16.5 12.5 20 16l-3.5 3.5M20 16H4"/>"#
+            }
             Icon::Person => {
-                "M12 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 8c4 0 7 2 7 4.5V20H5v-1.5C5 16 8 14 12 14zm0 2c-2.6 0-4.4 1-4.9 2h9.8c-.5-1-2.3-2-4.9-2z"
+                r#"<circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5a7 7 0 0 1 14 0"/>"#
             }
-            Icon::ChevronRight => "M9.4 6 8 7.4l4.6 4.6L8 16.6 9.4 18l6-6z",
-            Icon::ChevronLeft => "M14.6 6 16 7.4 11.4 12l4.6 4.6-1.4 1.4-6-6z",
-            Icon::ChevronDown => "M6 9.4 7.4 8l4.6 4.6L16.6 8 18 9.4l-6 6z",
-            Icon::Check => "m9.5 16.2-4.2-4.2-1.4 1.4 5.6 5.6 11-11-1.4-1.4z",
+            Icon::ChevronRight => r#"<path d="m9.5 6 6 6-6 6"/>"#,
+            Icon::ChevronLeft => r#"<path d="m14.5 6-6 6 6 6"/>"#,
+            Icon::ChevronDown => r#"<path d="m6 9.5 6 6 6-6"/>"#,
+            Icon::ChevronUp => r#"<path d="m6 14.5 6-6 6 6"/>"#,
+            Icon::Check => r#"<path d="m5 12.5 4.5 4.5L19 7.5"/>"#,
             Icon::Book => {
-                "M6 3h11a2 2 0 0 1 2 2v14a1 1 0 0 1-1 1H7a1 1 0 0 0 0 2h12v-1h-2v1H7a3 3 0 0 1-3-3V5a2 2 0 0 1 2-2zm0 2v11.2A3 3 0 0 1 7 16h10V5zm3 2h6v2H9z"
+                r#"<path d="M5.5 4.5A2 2 0 0 1 7.5 3h11v16h-11a2 2 0 0 0-2 2z"/><path d="M5.5 19v-1.5a2 2 0 0 1 2-2h11"/>"#
             }
-            Icon::Shelf => "M4 4h3v14H4zm5 0h3v14H9zm5.2.6 2.9-.8 3.6 13.5-2.9.8zM3 19h18v2H3z",
+            Icon::Shelf => {
+                r#"<rect x="4.5" y="4.5" width="3.5" height="12.5" rx="0.8"/><rect x="10" y="4.5" width="3.5" height="12.5" rx="0.8"/><path d="m15.5 5 3.2-.8 2.3 12-3.2.8zM3.5 20h17"/>"#
+            }
         }
     }
 }
@@ -109,28 +118,54 @@ impl Icon {
 static HANDLES: LazyLock<HashMap<Icon, svg::Handle>> = LazyLock::new(|| {
     use Icon::*;
     [
-        Home, List, Search, History, Folder, Settings, Sync, Grid, Rows, Close, Plus, Minus,
-        External, Play, Contrast, Refresh, Download, Calendar, Clock, Layers, Compare, Person,
-        ChevronRight, ChevronLeft, ChevronDown, Check, Book, Shelf,
+        Home,
+        List,
+        Search,
+        History,
+        Folder,
+        Settings,
+        Sync,
+        Grid,
+        Rows,
+        Close,
+        Plus,
+        Minus,
+        External,
+        Play,
+        Contrast,
+        Refresh,
+        Download,
+        Calendar,
+        Clock,
+        Layers,
+        Compare,
+        Person,
+        ChevronRight,
+        ChevronLeft,
+        ChevronDown,
+        ChevronUp,
+        Check,
+        Book,
+        Shelf,
     ]
     .into_iter()
     .map(|icon| {
         let svg = format!(
-            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="{}"/></svg>"#,
-            icon.path()
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">{}</svg>"#,
+            icon.svg_body()
         );
         (icon, svg::Handle::from_memory(svg.into_bytes()))
     })
     .collect()
 });
 
-/// An icon in the current text colour (muted unless styled otherwise).
+/// An icon in the muted/soft ink colour.
 pub fn icon<'a>(icon: Icon, size: f32) -> Svg<'a, Theme> {
     svg(HANDLES[&icon].clone())
         .width(Length::Fixed(size))
         .height(Length::Fixed(size))
         .style(|theme: &Theme, _| svg::Style {
-            color: Some(theme::tokens(theme).text_soft),
+            color: Some(theme::tokens(theme).muted),
         })
 }
 

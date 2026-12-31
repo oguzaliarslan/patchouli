@@ -465,7 +465,7 @@ impl State {
             form = form.push(widgets::btn("Clear", Some(wrap(Msg::ClearSimilar))));
         }
 
-        let mut similar_section = column![widgets::h2("Find similar anime"), form].spacing(10);
+        let mut similar_section = column![widgets::h2("Find similar anime"), form].spacing(12);
         if let Some(error) = &self.similar_error {
             similar_section = similar_section.push(widgets::error_notice(&error.message));
         } else if self.similar_not_found {
@@ -482,7 +482,7 @@ impl State {
                 widgets::spacer(),
                 widgets::link("Clear", wrap(Msg::ClearSimilar)),
             ]
-            .spacing(6)
+            .spacing(8)
             .align_y(Alignment::Center);
             similar_section = similar_section.push(head);
 
@@ -497,7 +497,7 @@ impl State {
                         } else {
                             widgets::FONT
                         }))
-                        .padding([3, 9])
+                        .padding([4, 8])
                         .style(match_chip(active))
                         .on_press_maybe(
                             (!active && !self.searching).then_some(wrap(Msg::SelectSeed(anime.id))),
@@ -506,7 +506,7 @@ impl State {
                     })
                     .collect();
                 similar_section =
-                    similar_section.push(iced::widget::Row::with_children(chips).spacing(6).wrap());
+                    similar_section.push(iced::widget::Row::with_children(chips).spacing(8).wrap());
             }
 
             let items = self.visible_similar(data);
@@ -570,7 +570,7 @@ impl State {
                                 .style(theme::link)
                                 .on_press(Message::OpenAnime(group.because_id, DialogTab::Details)),
                         ]
-                        .spacing(6)
+                        .spacing(8)
                         .align_y(Alignment::Center);
                         let cards = items
                             .into_iter()
@@ -656,7 +656,7 @@ fn error_retry<'a>(message: &str) -> Element<'a, Message> {
         widgets::error_notice(message),
         widgets::btn("Try again", Some(wrap(Msg::Retry))),
     ]
-    .spacing(10)
+    .spacing(12)
     .align_y(Alignment::Center)
     .into()
 }
@@ -670,10 +670,10 @@ fn similar_card<'a>(anime: &'a Anime, data: &'a Data) -> Element<'a, Message> {
         container(
             column![
                 widgets::poster(&data.posters, &anime.image_url, &title, 140.0),
-                text(title.clone()).font(widgets::BOLD).size(13),
+                text(title.clone()).font(widgets::BOLD).size(14),
                 widgets::small(detail),
             ]
-            .spacing(6),
+            .spacing(8),
         )
         .width(140)
         .height(card_info_height(2))
@@ -691,7 +691,7 @@ fn similar_card<'a>(anime: &'a Anime, data: &'a Data) -> Element<'a, Message> {
             "Plan to watch",
             Some(wrap(Msg::PlanToWatch(anime.id, title))),
         )
-        .padding([3, 8])
+        .padding([4, 8])
         .into()
     };
 
@@ -699,7 +699,7 @@ fn similar_card<'a>(anime: &'a Anime, data: &'a Data) -> Element<'a, Message> {
         mouse_area(open).on_right_press(wrap(Msg::Menu(anime.id))),
         action,
     ]
-    .spacing(6)
+    .spacing(8)
     .into()
 }
 
@@ -717,10 +717,10 @@ fn suggestion_card<'a>(
         container(
             column![
                 widgets::poster(&data.posters, &anime.image_url, &title, 140.0),
-                text(title.clone()).font(widgets::BOLD).size(13),
+                text(title.clone()).font(widgets::BOLD).size(14),
                 widgets::small(detail),
             ]
-            .spacing(6),
+            .spacing(8),
         )
         .width(140)
         .height(card_info_height(detail_lines))
@@ -735,10 +735,10 @@ fn suggestion_card<'a>(
             "Plan to watch",
             Some(wrap(Msg::PlanToWatch(anime.id, title)))
         )
-        .padding([3, 8]),
+        .padding([4, 8]),
         widgets::tip_over(
             button(icons::icon(Icon::Close, 14.0))
-                .padding(5)
+                .padding(4)
                 .style(theme::ghost)
                 .on_press(wrap(Msg::Dismiss(anime.id))),
             "Don't suggest this",
@@ -750,6 +750,6 @@ fn suggestion_card<'a>(
         mouse_area(open).on_right_press(wrap(Msg::Menu(anime.id))),
         actions
     ]
-    .spacing(6)
+    .spacing(8)
     .into()
 }

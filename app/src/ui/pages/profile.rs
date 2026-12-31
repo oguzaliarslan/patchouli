@@ -233,7 +233,7 @@ fn error_retry<'a>(message: &str) -> Element<'a, Message> {
         widgets::error_notice(message),
         widgets::btn("Try again", Some(wrap(Msg::Retry))),
     ]
-    .spacing(10)
+    .spacing(12)
     .align_y(Alignment::Center)
     .into()
 }
@@ -403,11 +403,11 @@ impl State {
                 widgets::h1(username.clone().unwrap_or_else(|| "Profile".into())),
                 widgets::muted(subtitle)
             ]
-            .spacing(2),
+            .spacing(4),
             widgets::spacer(),
             actions,
         ]
-        .spacing(14)
+        .spacing(16)
         .align_y(Alignment::Center);
 
         let tabs = widgets::tabs(
@@ -419,7 +419,7 @@ impl State {
             |t| wrap(Msg::Tab(t)),
         );
 
-        let mut page = column![header, tabs].spacing(20);
+        let mut page = column![header, tabs].spacing(24);
         match self.tab {
             Tab::Overview => {
                 match &self.stats {
@@ -461,7 +461,7 @@ impl State {
                                         "They download again when shown",
                                     ),
                                 ]
-                                .spacing(10)
+                                .spacing(12)
                                 .align_y(Alignment::Center),
                                 row![
                                     container(widgets::small("Torrents")).width(90),
@@ -470,9 +470,9 @@ impl State {
                                         &local.torrents_folder
                                     ),
                                 ]
-                                .spacing(10),
+                                .spacing(12),
                             ]
-                            .spacing(6),
+                            .spacing(8),
                         ));
                     }
                     Some(Err(e)) => {
@@ -509,7 +509,7 @@ impl State {
                 }
             ),
         ]
-        .spacing(10);
+        .spacing(12);
 
         let scores: Element<'a, Message> = if scored == 0 {
             widgets::small("No scored anime yet.").into()
@@ -566,23 +566,23 @@ impl State {
         let by_status = column(LIST_STATUSES.iter().map(|&s| {
             let key = format!("{s:?}");
             share(
-                text(format::status_label(s)).size(12.5).into(),
+                text(format::status_label(s)).size(12).into(),
                 *stats.status_counts.get(&key).unwrap_or(&0) as i64,
                 stats.anime_count as i64,
             )
         }))
-        .spacing(6);
+        .spacing(8);
         let mut types: Vec<(&String, &usize)> = stats.type_counts.iter().collect();
         types.sort_by(|a, b| b.1.cmp(a.1));
         let by_type = column(types.into_iter().map(|(kind, &count)| {
             let label = type_label(kind);
             share(
-                text(label).size(12.5).into(),
+                text(label).size(12).into(),
                 count as i64,
                 stats.anime_count as i64,
             )
         }))
-        .spacing(6);
+        .spacing(8);
 
         let mut grid = vec![
             widgets::section("Scores", scores),
@@ -595,12 +595,12 @@ impl State {
                 "Top genres",
                 column(stats.top_genres.iter().map(|(genre, count)| {
                     share(
-                        text(genre.clone()).size(12.5).into(),
+                        text(genre.clone()).size(12).into(),
                         *count as i64,
                         stats.anime_count as i64,
                     )
                 }))
-                .spacing(6),
+                .spacing(8),
             ));
         }
         column![
@@ -614,7 +614,7 @@ impl State {
                 14.0
             )
         ]
-        .spacing(14)
+        .spacing(16)
         .into()
     }
 
@@ -632,7 +632,7 @@ impl State {
                 widgets::select(years, Some(YearChoice(year)), |y| wrap(Msg::Year(y))).width(100),
             );
         }
-        let mut section = column![head, heatmap(year, &recap.days)].spacing(14);
+        let mut section = column![head, heatmap(year, &recap.days)].spacing(16);
         if recap.episodes == 0 {
             section = section.push(widgets::small(format!(
                 "Nothing in your watch history for {year}."
@@ -661,7 +661,7 @@ impl State {
                 "Longest streak".into()
             ),
         ]
-        .spacing(10);
+        .spacing(12);
         if let Some((date, day)) = recap.busiest {
             tiles = tiles.push(tile(
                 minutes_text(day.minutes),
@@ -679,7 +679,7 @@ impl State {
         let top = recap.anime.first().map_or(1, |(_, n)| *n);
         let most = column(recap.anime.iter().take(5).map(|&(id, episodes)| {
             share(
-                button(text(title(id)).size(12.5))
+                button(text(title(id)).size(12))
                     .padding(0)
                     .style(theme::link)
                     .on_press(Message::OpenAnime(id, DialogTab::Details))
@@ -688,7 +688,7 @@ impl State {
                 top,
             )
         }))
-        .spacing(6);
+        .spacing(8);
         let mut grid = vec![widgets::section("Most watched", most)];
         if let Some((_, first)) = recap.genres.first() {
             let first = *first;
@@ -699,9 +699,9 @@ impl State {
                         .genres
                         .iter()
                         .take(5)
-                        .map(|(g, n)| share(text(g.clone()).size(12.5).into(), *n, first)),
+                        .map(|(g, n)| share(text(g.clone()).size(12).into(), *n, first)),
                 )
-                .spacing(6),
+                .spacing(8),
             ));
         }
         section
@@ -736,7 +736,7 @@ fn type_label(key: &str) -> String {
 
 fn tile<'a>(value: String, caption: String) -> Element<'a, Message> {
     container(widgets::stat(value, &caption))
-        .padding([12, 14])
+        .padding([12, 16])
         .width(Length::Fill)
         .style(theme::panel)
         .into()
@@ -756,7 +756,7 @@ fn share<'a>(label: Element<'a, Message>, value: i64, total: i64) -> Element<'a,
             .width(40)
             .align_x(Alignment::End),
     ]
-    .spacing(10)
+    .spacing(12)
     .align_y(Alignment::Center)
     .into()
 }
@@ -773,7 +773,7 @@ fn bar_chart<'a>(bars: Vec<(String, i64, String)>) -> Element<'a, Message> {
             } else {
                 String::new()
             })
-            .size(10.5)
+            .size(11)
             .style(theme::muted),
             Space::new().height(Length::FillPortion(1000 - filled)),
             container(Space::new())
@@ -791,10 +791,10 @@ fn bar_chart<'a>(bars: Vec<(String, i64, String)>) -> Element<'a, Message> {
                     border: iced::border::rounded(2),
                     ..Default::default()
                 }),
-            text(label).size(10.5).style(theme::muted),
+            text(label).size(11).style(theme::muted),
         ]
         .align_x(Alignment::Center)
-        .spacing(2)
+        .spacing(4)
         .height(height)
         .width(Length::Fill);
         widgets::tip_over(bar, &tip)
@@ -857,7 +857,7 @@ fn heatmap<'a>(year: i32, days: &HashMap<NaiveDate, Day>) -> Element<'a, Message
             .map(|d| d.format("%b").to_string())
             .unwrap_or_default();
         months = months.push(
-            container(text(label).size(10).style(theme::muted))
+            container(text(label).size(11).style(theme::muted))
                 .width(CELL + GAP)
                 .clip(false),
         );

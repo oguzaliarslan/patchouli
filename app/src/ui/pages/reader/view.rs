@@ -95,7 +95,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
                 .push(Space::new().height(Length::Fill))
                 .push(bottom_bar(s));
         }
-        layers = layers.push(container(hud).padding(10));
+        layers = layers.push(container(hud).padding(12));
     }
     layers.into()
 }
@@ -196,7 +196,7 @@ fn page(s: &Session, index: usize, width: f32, height: f32) -> Element<'_, Messa
             text(error.clone()).size(12).style(theme::muted),
             widgets::btn("Retry", Some(wrap(Msg::Retry))),
         ]
-        .spacing(6)
+        .spacing(8)
         .align_x(Alignment::Center)
         .into(),
         None => widgets::muted(format!("Page {}", index + 1)).into(),
@@ -223,17 +223,17 @@ fn top_bar<'a>(state: &'a State, s: &'a Session) -> Element<'a, Message> {
             text(s.series.title.clone()).font(widgets::BOLD),
             widgets::small(chapter),
         ]
-        .spacing(1),
+        .spacing(4),
         widgets::spacer(),
         widgets::segmented(&MODES, s.mode, |m| wrap(Msg::Mode(m))),
         widgets::segmented(&FITS, s.fit, |f| wrap(Msg::Fit(f))),
     ]
-    .spacing(10)
+    .spacing(12)
     .align_y(Alignment::Center);
     if s.mode.is_double() {
         bar = bar.push(
-            button(text("Cover alone").size(12.5))
-                .padding([3, 10])
+            button(text("Cover alone").size(12))
+                .padding([4, 12])
                 .style(theme::segment(s.offset_cover))
                 .on_press(wrap(Msg::ToggleCover)),
         );
@@ -257,7 +257,7 @@ fn top_bar<'a>(state: &'a State, s: &'a Session) -> Element<'a, Message> {
         Some(wrap(Msg::ToggleHud)),
     ));
     container(bar)
-        .padding([6, 10])
+        .padding([8, 12])
         .width(Length::Fill)
         .style(hud)
         .into()
@@ -288,7 +288,7 @@ fn bottom_bar(s: &Session) -> Element<'_, Message> {
             .step(1.0_f32)
             .on_release(wrap(Msg::SeekDone))
             .width(Length::Fill),
-        text(label).size(13).width(Length::Shrink),
+        text(label).size(14).width(Length::Shrink),
         button(
             row![
                 text("Next chapter"),
@@ -298,17 +298,17 @@ fn bottom_bar(s: &Session) -> Element<'_, Message> {
                     icons::icon_disabled(Icon::ChevronRight, 15.0)
                 }
             ]
-            .spacing(6)
+            .spacing(8)
             .align_y(Alignment::Center)
         )
-        .padding([5, 12])
+        .padding([4, 12])
         .style(theme::secondary)
         .on_press_maybe(next),
     ]
     .spacing(12)
     .align_y(Alignment::Center);
     container(bar)
-        .padding([6, 10])
+        .padding([8, 12])
         .width(Length::Fill)
         .style(hud)
         .into()

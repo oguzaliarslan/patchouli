@@ -260,7 +260,7 @@ impl State {
                     Message::Navigate(super::Page::Settings)
                 ),
             ]
-            .spacing(6)
+            .spacing(8)
             .into()
         } else {
             match self.current_results(data) {
@@ -294,10 +294,10 @@ pub fn result_card<'a>(anime: &'a Anime, data: &'a Data) -> Element<'a, Message>
     }
     let mut content = column![
         widgets::poster(&data.posters, &anime.image_url, &title, 150.0),
-        text(title).font(widgets::BOLD).size(13),
+        text(title).font(widgets::BOLD).size(14),
         widgets::small(detail),
     ]
-    .spacing(5)
+    .spacing(4)
     .width(150);
     if let Some(item) = data.item(anime.id) {
         content = content.push(widgets::badge_styled(

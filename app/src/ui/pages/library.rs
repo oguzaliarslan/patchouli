@@ -113,13 +113,13 @@ impl State {
                 },
                 text(label)
             ]
-            .spacing(6)
+            .spacing(8)
             .align_y(Alignment::Center),
         )
-        .padding([5, 14])
+        .padding([4, 16])
         .style(theme::primary)
         .on_press_maybe(can_scan.then_some(wrap(Msg::Scan)));
-        let mut page = column![widgets::header("Library", vec![scan.into()])].spacing(14);
+        let mut page = column![widgets::header("Library", vec![scan.into()])].spacing(16);
 
         if folders.is_empty() {
             page = page.push(
@@ -130,7 +130,7 @@ impl State {
                         Message::Navigate(super::Page::Settings)
                     ),
                 ]
-                .spacing(6),
+                .spacing(8),
             );
             return widgets::page(page);
         }
@@ -207,10 +207,10 @@ impl State {
                             random: false,
                         }),
                     )
-                    .padding([3, 10]),
+                    .padding([4, 12]),
                 );
             }
-            list = list.push(container(line).padding([6, 4]).width(Length::Fill));
+            list = list.push(container(line).padding([8, 4]).width(Length::Fill));
             list = list.push(widgets::divider());
         }
         page = page.push(list);
@@ -231,7 +231,7 @@ impl State {
                             .iter()
                             .map(|path| text(path.clone()).size(12).style(theme::muted).into()),
                     )
-                    .spacing(2),
+                    .spacing(4),
                 );
             }
         }

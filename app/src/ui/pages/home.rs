@@ -154,7 +154,7 @@ impl State {
                         Message::Page(super::Msg::Taiga(super::taiga::Msg::Dismiss))
                     ),
                 ]
-                .spacing(6)
+                .spacing(theme::space::SM)
                 .align_y(Alignment::Center),
             ));
         } else if data.account().and_then(|a| a.username.as_ref()).is_none() {
@@ -166,7 +166,7 @@ impl State {
                         Message::Navigate(super::Page::Settings)
                     ),
                 ]
-                .spacing(6)
+                .spacing(theme::space::SM)
                 .align_y(Alignment::Center),
             ));
         }
@@ -181,15 +181,18 @@ impl State {
                 widgets::h2("Continue watching"),
                 widgets::muted(watching.len().to_string()),
             ]
-            .spacing(8)
+            .spacing(theme::space::SM)
             .align_y(Alignment::Center);
             let cards = watching
                 .into_iter()
                 .map(|item| continue_card(item, data))
                 .collect();
-            page = page
-                .push(heading)
-                .push(widgets::grid(cards, data.width - 56.0, 320.0, 12.0));
+            page = page.push(heading).push(widgets::grid(
+                cards,
+                data.width - 48.0,
+                320.0,
+                theme::space::MD,
+            ));
         }
 
         widgets::page(page)
@@ -223,18 +226,18 @@ fn continue_card<'a>(item: &'a crate::sync::ListItem, data: &'a Data) -> Element
         format::episodes_text(item.entry.watched_episodes, total),
         format::relative_time(item.entry.last_updated)
     ))]
-    .spacing(6)
+    .spacing(theme::space::SM)
     .align_y(Alignment::Center);
     if item.entry.rewatching {
         meta = meta.push(widgets::badge("Rewatching"));
     }
-    let mut foot = column![].spacing(4);
+    let mut foot = column![].spacing(theme::space::XS);
     if data.settings.list_highlight_new_episodes
         && let Some(next) = available.next
     {
         foot = foot.push(
             text(format!("Episode {next} is on disk"))
-                .size(12)
+                .size(theme::type_scale::CAPTION)
                 .style(theme::success),
         );
     }
@@ -243,32 +246,43 @@ fn continue_card<'a>(item: &'a crate::sync::ListItem, data: &'a Data) -> Element
     } else {
         0.0
     };
+    let plus_glyph = if can_increment {
+        icons::icon(Icon::Plus, theme::icon_size::SM)
+    } else {
+        icons::icon_disabled(Icon::Plus, theme::icon_size::SM)
+    };
     foot = foot.push(
         row![
             widgets::progress(format::progress_ratio(item), available_ratio, 4.0),
             widgets::tip_over(
-                button(text("+").size(14).font(widgets::BOLD))
-                    .padding([0, 8])
+                button(container(plus_glyph).center(24))
+                    .padding(0)
                     .style(theme::secondary)
                     .on_press_maybe(can_increment.then_some(wrap(Msg::Increment(id)))),
                 &format!("Mark episode {} watched", item.entry.watched_episodes + 1),
             ),
         ]
-        .spacing(8)
+        .spacing(theme::space::SM)
         .align_y(Alignment::Center),
     );
     let content = row![
         widgets::poster(&data.posters, url, &title, 64.0),
         column![
-            column![text(title.clone()).font(widgets::BOLD).size(14), meta].spacing(2),
+            column![
+                text(title.clone())
+                    .font(widgets::BOLD)
+                    .size(theme::type_scale::SUBHEAD),
+                meta
+            ]
+            .spacing(theme::space::XS),
             Space::new().height(Length::Fill),
             foot,
         ]
         .height(96)
         .width(Length::Fill),
     ]
-    .spacing(12);
-    let card = button(container(content).padding(10))
+    .spacing(theme::space::MD);
+    let card = button(container(content).padding(theme::space::MD))
         .padding(0)
         .width(Length::Fill)
         .style(card_style)
@@ -278,21 +292,20 @@ fn continue_card<'a>(item: &'a crate::sync::ListItem, data: &'a Data) -> Element
 
 fn card_style(theme: &iced::Theme, status: button::Status) -> button::Style {
     let t = theme::tokens(theme);
+    let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
     button::Style {
-        background: Some(
-            match status {
-                button::Status::Hovered | button::Status::Pressed => t.surface_2,
-                _ => t.surface,
-            }
-            .into(),
-        ),
+        background: Some(if hovered { t.surface_2 } else { t.surface }.into()),
         text_color: t.text,
         border: iced::Border {
-            color: t.border,
+            color: if hovered { t.border_strong } else { t.border },
             width: 1.0,
-            radius: theme::RADIUS.into(),
+            radius: theme::radius::MD.into(),
         },
-        shadow: iced::Shadow::default(),
+        shadow: iced::Shadow {
+            color: t.shadow_card,
+            offset: iced::Vector::new(0.0, 2.0),
+            blur_radius: 8.0,
+        },
         snap: true,
     }
 }
@@ -329,16 +342,18 @@ fn now_playing<'a>(data: &'a Data, busy: bool) -> Element<'a, Message> {
         };
         return widgets::panel(
             row![
-                container(icons::icon(Icon::Play, 20.0))
+                container(icons::icon(Icon::Play, theme::icon_size::LG))
                     .center(40)
-                    .style(theme::sunken),
+                    .style(theme::icon_well),
                 column![
-                    text("Nothing is playing").font(widgets::BOLD),
+                    text("Nothing is playing")
+                        .size(theme::type_scale::SUBHEAD)
+                        .font(widgets::BOLD),
                     widgets::muted(note)
                 ]
-                .spacing(2),
+                .spacing(theme::space::XS),
             ]
-            .spacing(14)
+            .spacing(theme::space::LG)
             .align_y(Alignment::Center),
         )
         .width(Length::Fill)
@@ -352,16 +367,22 @@ fn now_playing<'a>(data: &'a Data, busy: bool) -> Element<'a, Message> {
             } else {
                 playing.title.clone()
             })
+            .size(theme::type_scale::SUBHEAD)
             .font(widgets::BOLD)
         ];
         if let Some(episode) = &episode {
             heading = heading.push(widgets::muted(format!(" · Episode {episode}")));
         }
-        return widgets::panel(
+        return container(
             row![
-                container(text("?").size(18).font(widgets::HEAVY))
-                    .center(40)
-                    .style(theme::sunken),
+                container(
+                    text("?")
+                        .size(theme::type_scale::TITLE)
+                        .font(widgets::HEAVY)
+                        .style(theme::warn)
+                )
+                .center(40)
+                .style(theme::icon_well_warn),
                 column![
                     heading,
                     row![
@@ -374,15 +395,17 @@ fn now_playing<'a>(data: &'a Data, busy: bool) -> Element<'a, Message> {
                             Message::Navigate(super::Page::Settings)
                         ),
                     ]
-                    .spacing(6)
+                    .spacing(theme::space::SM)
                     .align_y(Alignment::Center)
                 ]
-                .spacing(2),
+                .spacing(theme::space::XS),
             ]
-            .spacing(14)
+            .spacing(theme::space::LG)
             .align_y(Alignment::Center),
         )
+        .padding(theme::space::LG)
         .width(Length::Fill)
+        .style(theme::panel_warn)
         .into();
     };
     let item = data.item(anime_id);
@@ -392,27 +415,33 @@ fn now_playing<'a>(data: &'a Data, busy: bool) -> Element<'a, Message> {
         .map(|a| a.image_url.as_str())
         .unwrap_or("");
     let mut main = column![
-        button(text(title.clone()).size(16).font(widgets::BOLD))
-            .padding(0)
-            .style(theme::link)
-            .on_press(Message::OpenAnime(anime_id, DialogTab::Details)),
+        button(
+            text(title.clone())
+                .size(theme::type_scale::TITLE)
+                .font(widgets::BOLD)
+        )
+        .padding(0)
+        .style(theme::link)
+        .on_press(Message::OpenAnime(anime_id, DialogTab::Details)),
         widgets::small(format!(
             "{} · {}",
             episode.map_or_else(|| "No episode number".into(), |e| format!("Episode {e}")),
             playing.player
         )),
     ]
-    .spacing(4)
+    .spacing(theme::space::XS)
     .width(Length::Fill);
     if let Some(update) = tracking.map(|t| &t.update) {
         main = main.push(update_status(update, busy));
     }
-    widgets::panel(
-        row![widgets::poster(&data.posters, url, &title, 56.0), main]
-            .spacing(14)
+    container(
+        row![widgets::poster(&data.posters, url, &title, 64.0), main]
+            .spacing(theme::space::LG)
             .align_y(Alignment::Center),
     )
+    .padding(theme::space::LG)
     .width(Length::Fill)
+    .style(theme::panel_accent)
     .into()
 }
 
@@ -447,21 +476,24 @@ fn update_status<'a>(update: &UpdateState, busy: bool) -> Element<'a, Message> {
                     remaining(update.remaining_secs)
                 )
             };
-            row![text(note).size(13), link("Don't update", false)]
-                .spacing(8)
-                .align_y(Alignment::Center)
-                .into()
+            row![
+                text(note).size(theme::type_scale::CAPTION),
+                link("Don't update", false)
+            ]
+            .spacing(theme::space::SM)
+            .align_y(Alignment::Center)
+            .into()
         }
         Phase::WaitingForClose => row![
             text(format!(
                 "Episode {} will be recorded when you close the player.",
                 update.episode
             ))
-            .size(13),
+            .size(theme::type_scale::CAPTION),
             link("Update now", true),
             link("Don't update", false),
         ]
-        .spacing(8)
+        .spacing(theme::space::SM)
         .align_y(Alignment::Center)
         .into(),
         Phase::Confirming => widgets::notice(
@@ -476,14 +508,14 @@ fn update_status<'a>(update: &UpdateState, busy: bool) -> Element<'a, Message> {
                 widgets::primary("Update", answer(true)),
                 widgets::btn("Not now", answer(false)),
             ]
-            .spacing(8)
+            .spacing(theme::space::SM)
             .align_y(Alignment::Center),
         ),
         Phase::Committed => text(format!(
             "Your list was updated to episode {}.",
             update.episode
         ))
-        .size(13)
+        .size(theme::type_scale::CAPTION)
         .style(theme::success)
         .into(),
         Phase::Cancelled => widgets::small("Not updating for this episode.").into(),

@@ -167,14 +167,14 @@ impl State {
                 .into(),
             ],
         );
-        let mut page = column![header].spacing(18);
+        let mut page = column![header].spacing(16);
         if let Some(error) = &self.error {
             page = page.push(
                 row![
                     widgets::error_notice(&error.message),
                     widgets::btn("Try again", Some(wrap(Msg::Retry))),
                 ]
-                .spacing(10)
+                .spacing(12)
                 .align_y(Alignment::Center),
             );
         }
@@ -233,7 +233,7 @@ impl State {
             widgets::spacer(),
             widgets::tip_over(
                 button(icons::icon(Icon::Close, 14.0))
-                    .padding(5)
+                    .padding(4)
                     .style(theme::ghost)
                     .on_press_maybe((!self.busy).then_some(wrap(Msg::Remove(item.id)))),
                 &format!("Remove episode {} of {title} from history", item.episode),

@@ -1268,13 +1268,13 @@ impl State {
         let current = section(data);
         let nav = column(SECTIONS.iter().map(|&(s, label)| {
             button(text(label))
-                .padding([7, 10])
+                .padding([8, 12])
                 .width(Length::Fill)
                 .style(theme::nav_item(s == current))
                 .on_press(wrap(Msg::Section(s)))
                 .into()
         }))
-        .spacing(2)
+        .spacing(4)
         .width(190);
         let s = &data.settings;
         let body: Element<'a, Message> = match current {
@@ -1293,7 +1293,7 @@ impl State {
                     |s, v| s.streaming_detection_enabled = v
                 ),
             ]
-            .spacing(14)
+            .spacing(16)
             .into(),
             Section::Sharing => self.sharing_view(s),
             Section::Torrents => self.torrents_view(s, data),
@@ -1313,12 +1313,12 @@ impl State {
                     .width(Length::Fill)
                     .style(theme::scrollbar)
                 ]
-                .spacing(28)
+                .spacing(24)
                 .height(Length::Fill),
             ]
             .height(Length::Fill),
         )
-        .padding([20, 28])
+        .padding(24)
         .height(Length::Fill)
         .into()
     }
@@ -1339,10 +1339,10 @@ impl State {
             .on_submit(wrap(Msg::Commit(key)))
             .secure(secure)
             .width(Length::Fill);
-        let mut line = row![input].spacing(6).align_y(Alignment::Center);
+        let mut line = row![input].spacing(8).align_y(Alignment::Center);
         if draft.is_some_and(|d| *d != saved) {
             line =
-                line.push(widgets::primary("Save", Some(wrap(Msg::Commit(key)))).padding([5, 10]));
+                line.push(widgets::primary("Save", Some(wrap(Msg::Commit(key)))).padding([4, 12]));
         }
         line.into()
     }
@@ -1454,7 +1454,7 @@ impl State {
                 "Stops or resumes checking players."
             ),
         ]
-        .spacing(14)
+        .spacing(16)
         .into()
     }
 
@@ -1483,8 +1483,8 @@ impl State {
             value.to_owned()
         };
         let control = row![
-            container(text(shown).font(widgets::MONO).size(13))
-                .padding([6, 10])
+            container(text(shown).font(widgets::MONO).size(14))
+                .padding([8, 12])
                 .width(220)
                 .style(move |theme: &iced::Theme| {
                     let mut style = theme::panel(theme);
@@ -1507,7 +1507,7 @@ impl State {
                 (!value.is_empty()).then(|| wrap(Msg::Recorded(hotkey, String::new())))
             ),
         ]
-        .spacing(6)
+        .spacing(8)
         .align_y(Alignment::Center);
         let hint_text = error.unwrap_or_else(|| hint.to_owned());
         widgets::field(
@@ -1535,7 +1535,7 @@ impl State {
                 (!busy).then(|| wrap(Msg::InstallUpdate)),
             ));
         }
-        let mut content = column![buttons].spacing(6);
+        let mut content = column![buttons].spacing(8);
         if self.installing {
             content = content.push(text(match data.update_progress {
                 Some((done, Some(total))) if total > 0 => {
@@ -1562,13 +1562,13 @@ impl State {
     }
 
     fn accounts<'a>(&'a self, s: &'a Settings, data: &'a Data) -> Element<'a, Message> {
-        let mut list = column![].spacing(10);
+        let mut list = column![].spacing(12);
         for a in &data.accounts {
             let inactive = (a.current && !a.connected) || (a.mirror && !a.mirror_connected);
             let waiting = self.login_busy == Some(a.service);
             let busy = self.login_busy.is_some();
             let mut title = row![text(a.name).font(widgets::BOLD)]
-                .spacing(6)
+                .spacing(8)
                 .align_y(Alignment::Center);
             if a.current {
                 title = title.push(widgets::badge_styled("main list", theme::badge_accent));
@@ -1595,7 +1595,7 @@ impl State {
             } else {
                 "Not logged in".into()
             };
-            let mut actions = row![].spacing(6);
+            let mut actions = row![].spacing(8);
             let service = a.service;
             if !a.current && a.configured && !a.mirror {
                 let label = if waiting {
@@ -1647,11 +1647,11 @@ impl State {
                 widgets::panel(
                     row![
                         column![title, widgets::small(detail)]
-                            .spacing(3)
+                            .spacing(4)
                             .width(Length::Fill),
                         actions
                     ]
-                    .spacing(10)
+                    .spacing(12)
                     .align_y(Alignment::Center),
                 )
                 .width(Length::Fill),
@@ -1671,7 +1671,7 @@ impl State {
                 "Logging in opens the service in your browser. Your list comes from the main service. You can copy every change to the other service too; using it as your main list instead replaces your list after asking."
             ),
         ]
-        .spacing(14);
+        .spacing(16);
         if let Some(status) = self.mirror.as_ref().filter(|m| m.enabled) {
             page = page.push(self.mirror_panel(status));
         }
@@ -1740,7 +1740,7 @@ impl State {
     }
 
     fn library<'a>(&'a self, s: &'a Settings) -> Element<'a, Message> {
-        let mut folders = column![].spacing(6);
+        let mut folders = column![].spacing(8);
         if s.library_folders.is_empty() {
             folders = folders.push(widgets::empty("No folders yet."));
         }
@@ -1749,11 +1749,11 @@ impl State {
                 row![
                     text(folder.clone())
                         .font(widgets::MONO)
-                        .size(12.5)
+                        .size(12)
                         .width(Length::Fill),
                     widgets::btn("Remove", Some(wrap(Msg::RemoveFolder(folder.clone())))),
                 ]
-                .spacing(10)
+                .spacing(12)
                 .align_y(Alignment::Center),
             );
         }
@@ -1799,7 +1799,7 @@ impl State {
                 |s, v| s.list_new_episodes_first = v
             ),
         ]
-        .spacing(14)
+        .spacing(16)
         .into()
     }
 
@@ -1826,7 +1826,7 @@ impl State {
                 None
             ),
         ]
-        .spacing(14);
+        .spacing(16);
         if s.update_trigger == UpdateTrigger::AfterDelay {
             page = page.push(widgets::field(
                 "Wait",
@@ -1947,7 +1947,7 @@ impl State {
             ),
         ]
         .spacing(8);
-        let mut content = column![form].spacing(10);
+        let mut content = column![form].spacing(12);
         match &self.test {
             None => {}
             Some(Err(e)) => content = content.push(widgets::error_notice(&e.message)),
@@ -2033,7 +2033,7 @@ impl State {
                                 r.episodes.0
                             ));
                         }
-                        candidates = candidates.push(text(line).size(12.5));
+                        candidates = candidates.push(text(line).size(12));
                     }
                     content = content.push(candidates);
                 }
@@ -2070,7 +2070,7 @@ impl State {
             .width(300),
             list,
         ]
-        .spacing(14)
+        .spacing(16)
         .into()
     }
 
@@ -2098,7 +2098,7 @@ impl State {
                 |s, v| s.discord_enabled = v
             ),
         ]
-        .spacing(14);
+        .spacing(16);
         if let Some(status) = self
             .sharing
             .as_ref()
@@ -2149,7 +2149,7 @@ impl State {
                         .on_action(|a| wrap(Msg::Headers(a))),
                     row![widgets::primary("Save", Some(wrap(Msg::SaveHeaders)))],
                 ]
-                .spacing(6)
+                .spacing(8)
                 .into(),
                 None => button(
                     container(text(if s.webhook_headers.is_empty() {
@@ -2198,7 +2198,7 @@ impl State {
                 |s, v| s.torrent_auto_check = v
             ),
         ]
-        .spacing(14);
+        .spacing(16);
         if s.torrent_auto_check {
             page = page
                 .push(widgets::field(
@@ -2260,7 +2260,7 @@ impl State {
                     self.lazy(Text::TorrentAppPath, s, "", false),
                     widgets::btn("Browse…", Some(wrap(Msg::Pick(Pick::TorrentApp))))
                 ]
-                .spacing(6),
+                .spacing(8),
                 Some("aria2, Deluge, PicoTorrent, qBittorrent, Transmission and µTorrent can be told where to save."),
             ));
         }
@@ -2287,7 +2287,7 @@ impl State {
                             self.lazy(Text::TorrentFolder, s, "", false),
                             widgets::btn("Browse…", Some(wrap(Msg::Pick(Pick::TorrentFolder))))
                         ]
-                        .spacing(6),
+                        .spacing(8),
                         None,
                     ))
                     .push(toggle(
@@ -2306,7 +2306,7 @@ impl State {
                     self.lazy(Text::TorrentFileFolder, s, "", false),
                     widgets::btn("Browse…", Some(wrap(Msg::Pick(Pick::TorrentFileFolder))))
                 ]
-                .spacing(6),
+                .spacing(8),
                 Some("Empty: the app's data folder."),
             ))
             .push(toggle(
@@ -2333,7 +2333,7 @@ impl State {
                         |v| set(move |s| s.torrent_sort_descending = v)
                     ),
                 ]
-                .spacing(6),
+                .spacing(8),
                 None,
             ))
             .push(widgets::h3("Filters"))
@@ -2350,7 +2350,7 @@ impl State {
             let is_editing = fid != 0 && self.editing == Some(fid);
             let head = row![
                 checkbox(filter.enabled)
-                    .size(16)
+                    .size(18)
                     .style(theme::check)
                     .on_toggle(move |v| wrap(Msg::FilterEnabled(index, v))),
                 button(text(filter.name.clone()).font(widgets::BOLD))
@@ -2364,15 +2364,15 @@ impl State {
                 widgets::small(action_label(filter.action)),
                 widgets::spacer(),
                 widgets::btn("↑", (index > 0).then(|| wrap(Msg::MoveFilter(index, -1))))
-                    .padding([3, 8]),
+                    .padding([4, 8]),
                 widgets::btn(
                     "↓",
                     (index + 1 < count).then(|| wrap(Msg::MoveFilter(index, 1)))
                 )
-                .padding([3, 8]),
-                widgets::btn("Remove", Some(wrap(Msg::RemoveFilter(index)))).padding([3, 8]),
+                .padding([4, 8]),
+                widgets::btn("Remove", Some(wrap(Msg::RemoveFilter(index)))).padding([4, 8]),
             ]
-            .spacing(6)
+            .spacing(8)
             .align_y(Alignment::Center);
             let body: Element<'a, Message> = if is_editing {
                 self.filter_editor(index, fid, filter, s, data)
@@ -2433,7 +2433,7 @@ impl State {
         s: &'a Settings,
         data: &'a Data,
     ) -> Element<'a, Message> {
-        let mut conditions = column![].spacing(6);
+        let mut conditions = column![].spacing(8);
         for (j, c) in filter.conditions.iter().enumerate() {
             let cid = self
                 .filter_ids
@@ -2482,9 +2482,9 @@ impl State {
                     container(element).width(Length::FillPortion(3)),
                     container(operator).width(Length::FillPortion(3)),
                     container(value).width(Length::FillPortion(3)),
-                    widgets::btn("−", Some(wrap(Msg::RemoveCondition(i, j)))).padding([3, 9]),
+                    widgets::btn("−", Some(wrap(Msg::RemoveCondition(i, j)))).padding([4, 8]),
                 ]
-                .spacing(6)
+                .spacing(8)
                 .align_y(Alignment::Center),
             );
         }
@@ -2497,7 +2497,7 @@ impl State {
             data.item(id)
                 .map_or_else(|| format!("#{id}"), |item| data.title(item))
         };
-        let mut anime = row![].spacing(6).align_y(Alignment::Center);
+        let mut anime = row![].spacing(8).align_y(Alignment::Center);
         for &id in &filter.anime_ids {
             anime = anime.push(
                 container(
@@ -2510,7 +2510,7 @@ impl State {
                     ]
                     .spacing(4),
                 )
-                .padding([2, 8])
+                .padding([4, 8])
                 .style(theme::badge),
             );
         }
@@ -2528,7 +2528,7 @@ impl State {
             .placeholder("Add anime…")
             .width(280),
         ]
-        .spacing(6);
+        .spacing(8);
 
         column![
             widgets::field(
@@ -2581,12 +2581,12 @@ impl State {
                 Some("Limit the filter to these anime; empty means all.")
             ),
         ]
-        .spacing(10)
+        .spacing(12)
         .into()
     }
 
     fn advanced<'a>(&'a self, s: &'a Settings) -> Element<'a, Message> {
-        let mut backups = column![].spacing(6);
+        let mut backups = column![].spacing(8);
         if self.backups.is_empty() {
             backups = backups.push(widgets::empty("No backups yet."));
         }
@@ -2598,7 +2598,7 @@ impl State {
                     widgets::spacer(),
                     widgets::btn("Restore…", Some(wrap(Msg::Restore(b.name.clone())))),
                 ]
-                .spacing(10)
+                .spacing(12)
                 .align_y(Alignment::Center),
             );
         }
@@ -2664,7 +2664,7 @@ impl State {
                 "Replaces the local list, history and unsent changes with Taiga's, and copies its settings. Taiga's files aren't changed; logins aren't imported."
             ),
         ]
-        .spacing(14);
+        .spacing(16);
         let found = self.taiga.as_ref().map_or(&[][..], |t| t.found.as_slice());
         for f in found {
             let path = f.path.display().to_string();
@@ -2677,7 +2677,7 @@ impl State {
                 row![
                     text(path.clone())
                         .font(widgets::MONO)
-                        .size(12.5)
+                        .size(12)
                         .width(Length::Fill),
                     widgets::btn(
                         "Import…",
