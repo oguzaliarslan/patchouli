@@ -22,29 +22,33 @@ Your login is stored in Windows Credential Manager under `app.tracker.desktop`, 
 
 ## Using AniList and MyAnimeList together
 
-The two services number their anime differently, so your list in Patchouli belongs to one of them at a time. That's your main list. Switching the main list to the other service asks before replacing what's there.
+The two services number their anime and manga differently, so your list in Patchouli belongs to one of them at a time. That's your main list. Switching the main list to the other service asks before replacing what's there.
 
-You can still keep both accounts up to date. Under Settings › Accounts, turn on **Copy changes here** for the other service, and every change you make from then on is sent there too. **Copy whole list now** sends everything once, which is handy right after you turn copying on. Anime are matched by the MyAnimeList IDs that AniList keeps, and the few without a match are listed so you can fix them by hand.
+You can still keep both accounts up to date. Under Settings › Accounts, turn on **Copy changes here** for the other service, and every change you make from then on is sent there too. **Copy whole list now** sends everything once, which is handy right after you turn copying on. Anime and manga are matched by the MyAnimeList IDs that AniList keeps, and the few without a match are listed so you can fix them by hand.
 
-Changes made on the other service's website don't come back. **Compare lists** shows every anime where the two lists disagree and lets you pick which side wins.
+Changes made on the other service's website don't come back. **Compare lists** (anime only) shows every one where the two lists disagree and lets you pick which side wins.
 
 ## Importing from Taiga
 
-If Patchouli finds Taiga's data and your list is empty, Home offers to import it. Otherwise use Settings › Advanced › Import from Taiga. It looks in `%APPDATA%\erengy\taiga\data` (Taiga 2) and `%APPDATA%\Taiga\data` (Taiga 1.x), or you can point it at a portable Taiga folder.
+If Patchouli finds Taiga's data and your list is empty, Home offers to import it. Otherwise use Settings › Backup & import. It looks in `%APPDATA%\erengy\taiga\data` (Taiga 2) and `%APPDATA%\Taiga\data` (Taiga 1.x), or you can point it at a portable Taiga folder.
 
 It brings over your list, history, changes Taiga hadn't sent yet, per-anime folders and titles, and your settings. Taiga's own files aren't touched. Logins can't be imported, so log in again afterwards.
 
 ## Players
 
-Patchouli recognises episodes in the players Taiga supports, including mpv, VLC, MPC-HC, MPC-BE and PotPlayer, and in browsers. By default an episode counts as watched after it has been playing for two minutes. You can change the delay, or have it update when you close the player, under Settings › Recognition.
+Patchouli recognises episodes in the players Taiga supports, including mpv, VLC, MPC-HC, MPC-BE and PotPlayer, and in browsers. By default an episode counts as watched after it has been playing for two minutes. You can change the delay under Settings › Media players.
 
 mpv, MPC-HC, MPC-BE and VLC can also tell Patchouli how far into the episode you are. With that on, an episode counts once you reach 85% of it, however long that took. Each player needs its interface turned on:
 
 - mpv or mpv.net: add `input-ipc-server=mpvsocket` to `mpv.conf`.
 - MPC-HC or MPC-BE: Options › Player › Web Interface › Listen on port. Leave it on 13579.
-- VLC: Tools › Preferences, show all settings, then Interface › Main interfaces and tick Web. Set a password under Main interfaces › Lua and enter the same one in Patchouli. The port is 8080 unless you changed it.
+- VLC: Tools › Preferences, show all settings, then Interface › Main interfaces and tick Web. Set a password under Main interfaces › Lua and enter the same one in Patchouli. Leave the port on 8080.
 
 If Patchouli can't reach the player, it falls back to the timer.
+
+## Manga
+
+Anime and manga share the List page; switch between them at the top. Manga Library is the reader: find a series on MangaDex, MangaKatana or Atsumaru, add it, and read it there. A series is linked to the manga on your list when the match is certain, and finishing a chapter then updates your progress.
 
 ## Torrents
 
@@ -60,4 +64,4 @@ On Linux, players are detected through MPRIS (mpv needs the `mpv-mpris` script).
 
 Everything is in `%APPDATA%\app.tracker.desktop`: the database (`media.sqlite`), `settings.json`, `accounts.json`, cached posters and logs. For a portable install, put an empty file named `portable` next to `patchouli.exe` and the data goes in a `data` folder beside it instead.
 
-Once a day Patchouli copies the database, settings, accounts file and torrent archive into `backups\` and keeps the last 7. You can restore one from Settings › Advanced › Backups. It backs up your current data first, then restarts with the backup.
+Once a day Patchouli copies the database, settings, accounts file and torrent archive into `backups\` and keeps the last 7. You can restore one from Settings › Backup & import. It backs up your current data first, then restarts with the backup.

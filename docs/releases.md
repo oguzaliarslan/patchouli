@@ -35,7 +35,7 @@ To sign the packages, set `PATCHOULI_SIGNING_THUMBPRINT` to the thumbprint of an
 
 ## Updates
 
-Installed copies look for a new version when they start, if "Check for updates automatically" is on, and you can check by hand under Settings › Application. For the updater to accept a release, the download URL must be `https://` and the installer signature must cryptographically bind the release version in its minisign trusted comment (`file:patchouli_<version>_x64-setup.exe` or `version:<version>`):
+Installed copies look for a new version when they start, and you can check by hand under Settings › General. For the updater to accept a release, the download URL must be `https://` and the installer signature must cryptographically bind the release version in its minisign trusted comment (`file:patchouli_<version>_x64-setup.exe` or `version:<version>`):
 
 1. Set `CARGO_PACKAGER_SIGN_PRIVATE_KEY` to the updater's private key (or its path), and `CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD` to its password. The legacy `TAURI_SIGNING_PRIVATE_KEY` names are still accepted as a fallback. The public half is in `app/src/update.rs`.
 2. Run the script with `-SignedUpdates`. `cargo-packager` signs each installer with `timestamp:<unix>\tfile:<filename>` in the minisign trusted comment, and the release script verifies that binding before writing `latest.json`. If signing manually with `minisign`, pass `-t "file:patchouli_<version>_x64-setup.exe"` (or include `version:<version>`).
