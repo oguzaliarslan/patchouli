@@ -48,7 +48,7 @@ pub enum Column {
 
 const COLUMNS: [(Column, &str, f32); 8] = [
     (Column::Title, "Title", 0.0),
-    (Column::Progress, "Progress", 200.0),
+    (Column::Progress, "Progress", PROGRESS_WIDTH),
     (Column::Score, "Score", 64.0),
     (Column::Type, "Type", 64.0),
     (Column::Season, "Season", 100.0),
@@ -56,6 +56,56 @@ const COLUMNS: [(Column, &str, f32); 8] = [
     (Column::Completed, "Completed", 100.0),
     (Column::Updated, "Updated", 90.0),
 ];
+
+/// The narrowest the title may get before other columns make way for it.
+const TITLE_MIN_WIDTH: f32 = 220.0;
+const PROGRESS_WIDTH: f32 = 200.0;
+
+/// Columns to give up when the table is narrow, first to go first.
+const DROP_ORDER: [Column; 6] = [
+    Column::Completed,
+    Column::Started,
+    Column::Updated,
+    Column::Season,
+    Column::Type,
+    Column::Score,
+];
+
+/// The columns that fit in `width` with a readable title.
+fn columns_for(width: f32) -> Vec<(Column, &'static str, f32)> {
+    let mut columns = COLUMNS.to_vec();
+    for dropped in DROP_ORDER {
+        let fixed: f32 = columns.iter().map(|c| c.2).sum();
+        if width - fixed >= TITLE_MIN_WIDTH {
+            break;
+        }
+        columns.retain(|c| c.0 != dropped);
+    }
+    columns
+}
+
+/// Width of the page's content, inside its padding.
+fn content_width(data: &Data) -> f32 {
+    data.width - 2.0 * theme::space::XL
+}
+
+/// Whether the inspector fits next to a readable table.
+fn inspector_fits(data: &Data) -> bool {
+    content_width(data) - INSPECTOR_WIDTH - theme::space::LG >= TITLE_MIN_WIDTH + PROGRESS_WIDTH
+}
+
+/// Whether the inspector is shown: turned on, and there's room for it.
+fn inspector_shown(data: &Data) -> bool {
+    inspector(data) && inspector_fits(data)
+}
+
+fn table_width(data: &Data) -> f32 {
+    if inspector_shown(data) {
+        content_width(data) - INSPECTOR_WIDTH - theme::space::LG
+    } else {
+        content_width(data)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sort {
@@ -553,7 +603,7 @@ impl State {
                     }
                 }
             }
-            View::Table if inspector(data) => {
+            View::Table if inspector_shown(data) => {
                 if let Some(a) = self.inspected(&rows).and_then(|i| i.anime.as_ref()) {
                     out.push(a.image_url.clone());
                 }
@@ -945,7 +995,7 @@ impl State {
             )
             .into(),
         ];
-        if view == View::Table {
+        if view == View::Table && inspector_fits(data) {
             actions.push(
                 button(text("Inspector"))
                     .padding([4, 12])
@@ -1047,7 +1097,7 @@ impl State {
             widgets::empty("No anime match these filters.")
         } else if view == View::Table {
             let table = self.table(&rows, &selected, data);
-            if inspector(data) {
+            if inspector_shown(data) {
                 row![table, self.inspector_panel(&rows, data)]
                     .spacing(theme::space::LG)
                     .height(Length::Fill)
@@ -1083,7 +1133,8 @@ impl State {
     ) -> Element<'a, Message> {
         let primary = sort(data);
         let second = secondary(data);
-        let header = row(COLUMNS.iter().map(|&(column, label, width)| {
+        let columns = columns_for(table_width(data));
+        let header = row(columns.iter().map(|&(column, label, width)| {
             let mut content = row![
                 text(label.to_uppercase())
                     .size(theme::type_scale::MICRO)
@@ -1133,7 +1184,12 @@ impl State {
         );
         let mut body = column![Space::new().height(first as f32 * ROW_HEIGHT)];
         for item in &rows[first..last] {
-            body = body.push(self.table_row(item, selected.contains(&item.entry.anime_id), data));
+            body = body.push(self.table_row(
+                item,
+                &columns,
+                selected.contains(&item.entry.anime_id),
+                data,
+            ));
         }
         body = body.push(Space::new().height((rows.len() - last) as f32 * ROW_HEIGHT));
 
@@ -1156,6 +1212,7 @@ impl State {
     fn table_row<'a>(
         &self,
         item: &'a ListItem,
+        columns: &[(Column, &'static str, f32)],
         selected: bool,
         data: &'a Data,
     ) -> Element<'a, Message> {
@@ -1254,30 +1311,33 @@ impl State {
                 ..Default::default()
             },
         );
-        let line = row![
-            accent_bar,
-            cell(title_cell.into(), 0.0),
-            cell(progress.into(), 200.0),
-            cell(
-                small(format::format_score(item.entry.score, format_score)),
-                64.0
-            ),
-            cell(
-                small(format::type_label(anime.map_or(AnimeType::Unknown, |a| a.r#type)).into()),
-                64.0
-            ),
-            cell(
-                small(anime.map_or_else(|| "—".into(), |a| format::format_season(&a.date_started))),
-                100.0
-            ),
-            cell(small(format::format_date(&item.entry.date_started)), 100.0),
-            cell(
-                small(format::format_date(&item.entry.date_completed)),
-                100.0
-            ),
-            cell(small(format::relative_time(item.entry.last_updated)), 90.0),
-        ]
-        .align_y(Alignment::Center);
+        let mut title_cell = Some(title_cell);
+        let mut progress = Some(progress);
+        let line = columns
+            .iter()
+            .fold(row![accent_bar], |line, &(column, _, width)| {
+                let content: Element<'a, Message> = match column {
+                    Column::Title => title_cell
+                        .take()
+                        .map_or_else(|| small("".into()), Into::into),
+                    Column::Progress => {
+                        progress.take().map_or_else(|| small("".into()), Into::into)
+                    }
+                    Column::Score => small(format::format_score(item.entry.score, format_score)),
+                    Column::Type => small(
+                        format::type_label(anime.map_or(AnimeType::Unknown, |a| a.r#type)).into(),
+                    ),
+                    Column::Season => small(
+                        anime
+                            .map_or_else(|| "—".into(), |a| format::format_season(&a.date_started)),
+                    ),
+                    Column::Started => small(format::format_date(&item.entry.date_started)),
+                    Column::Completed => small(format::format_date(&item.entry.date_completed)),
+                    Column::Updated => small(format::relative_time(item.entry.last_updated)),
+                };
+                line.push(cell(content, width))
+            })
+            .align_y(Alignment::Center);
         let styled = container(line)
             .width(Length::Fill)
             .style(move |theme: &iced::Theme| {
@@ -1394,11 +1454,7 @@ impl State {
                     .on_input(|v| wrap(Msg::DraftEpisodes(v)))
                     .align_x(Alignment::Center)
                     .width(Length::Fill),
-                mini(
-                    Icon::Plus,
-                    1,
-                    total <= 0 || draft.watched_episodes < total
-                ),
+                mini(Icon::Plus, 1, total <= 0 || draft.watched_episodes < total),
             ]
             .spacing(theme::space::XS)
             .align_y(Alignment::Center),
@@ -1600,4 +1656,23 @@ fn card<'a>(item: &'a ListItem, selected: bool, data: &'a Data) -> Element<'a, M
         .on_middle_press(wrap(Msg::MiddleClick(id)))
         .on_right_press(wrap(Msg::RightClick(id)))
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_title_always_keeps_its_width() {
+        // From the narrowest table (800 px window) to a wide one.
+        for width in (420..=2400).step_by(10) {
+            let width = width as f32;
+            let columns = columns_for(width);
+            let fixed: f32 = columns.iter().map(|c| c.2).sum();
+            assert_eq!(columns[0].0, Column::Title);
+            assert_eq!(columns[1].0, Column::Progress);
+            assert!(width - fixed >= TITLE_MIN_WIDTH, "{width}: {columns:?}");
+        }
+        assert_eq!(columns_for(2000.0).len(), COLUMNS.len());
+    }
 }
