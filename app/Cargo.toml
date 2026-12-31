@@ -23,7 +23,7 @@ semver = "1"
 notify = "8"
 log.workspace = true
 tempfile = "3"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 chrono.workspace = true
 reqwest.workspace = true
 serde.workspace = true
