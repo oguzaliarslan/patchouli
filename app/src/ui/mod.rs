@@ -1458,29 +1458,11 @@ impl App {
 
     fn sidebar(&self) -> Element<'_, Message> {
         let data = &self.data;
-        let dark = data.dark;
-        let theme_toggle = widgets::icon_button(
-            Icon::Contrast,
-            if dark {
-                "Switch to light theme"
-            } else {
-                "Switch to dark theme"
-            },
-            Some(set(move |s| {
-                s.app_color_scheme = if dark {
-                    ColorScheme::Light
-                } else {
-                    ColorScheme::Dark
-                };
-            })),
-        );
         let brand = row![
             icons::leaf(24.0),
             text(host::PRODUCT)
                 .size(theme::type_scale::SUBHEAD)
                 .font(widgets::HEAVY),
-            widgets::spacer(),
-            theme_toggle,
         ]
         .spacing(theme::space::SM)
         .align_y(Alignment::Center);
@@ -1496,17 +1478,21 @@ impl App {
             })
             .unwrap_or(0);
         let count = |page: Page| match page {
-            Page::List => Some(data.list.len()),
+            Page::List => Some(
+                data.list
+                    .iter()
+                    .filter(|i| !(data.settings.app_hide_nsfw && format::is_nsfw(i.anime.as_ref())))
+                    .count(),
+            ),
             Page::Torrents => Some(selected),
             _ => None,
         };
-        let mut nav = column![brand, Space::new().height(theme::space::SM)].spacing(theme::space::XS);
+        let mut nav =
+            column![brand, Space::new().height(theme::space::SM)].spacing(theme::space::XS);
         for (group, items) in pages::NAV {
-            nav = nav.push(
-                container(widgets::label(group)).padding(
-                    Padding::from([theme::space::XS, theme::space::MD]).top(theme::space::LG),
-                ),
-            );
+            nav = nav.push(container(widgets::label(group)).padding(
+                Padding::from([theme::space::XS, theme::space::MD]).top(theme::space::LG),
+            ));
             for &(page, label, icon) in *items {
                 nav = nav.push(nav_button(
                     page,
@@ -1692,14 +1678,10 @@ impl App {
             );
         if can_accept {
             status = status.push(
-                button(
-                    text("Update now")
-                        .size(theme::type_scale::MICRO)
-                        .font(BOLD),
-                )
-                .padding([4, 8])
-                .style(theme::mini_accent)
-                .on_press(Message::AcceptUpdate),
+                button(text("Update now").size(theme::type_scale::MICRO).font(BOLD))
+                    .padding([4, 8])
+                    .style(theme::mini_accent)
+                    .on_press(Message::AcceptUpdate),
             );
         }
         status.into()

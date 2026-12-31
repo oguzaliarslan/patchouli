@@ -25,7 +25,6 @@ pub enum Icon {
     Minus,
     External,
     Play,
-    Contrast,
     Refresh,
     Download,
     Calendar,
@@ -78,15 +77,10 @@ impl Icon {
                 r#"<path d="M14.5 4.5h5v5M19.5 4.5l-9 9"/><path d="M18.5 13.5v5a1.5 1.5 0 0 1-1.5 1.5H5.5A1.5 1.5 0 0 1 4 18.5V7a1.5 1.5 0 0 1 1.5-1.5h5"/>"#
             }
             Icon::Play => r#"<path d="M7.5 5.5 18.5 12l-11 6.5z"/>"#,
-            Icon::Contrast => {
-                r#"<circle cx="12" cy="12" r="8"/><path d="M12 4v16"/><path d="M12 4a8 8 0 0 1 0 16" fill="currentColor" stroke="none"/>"#
-            }
             Icon::Refresh => {
                 r#"<path d="M20 12a8 8 0 1 1-2.3-5.6L20 8.5"/><path d="M20 4.5v4h-4"/>"#
             }
-            Icon::Download => {
-                r#"<path d="M12 4.5v11M7.5 11.5 12 16l4.5-4.5M5 19.5h14"/>"#
-            }
+            Icon::Download => r#"<path d="M12 4.5v11M7.5 11.5 12 16l4.5-4.5M5 19.5h14"/>"#,
             Icon::Calendar => {
                 r#"<rect x="4" y="5.5" width="16" height="14.5" rx="1.5"/><path d="M8 3.5v4M16 3.5v4M4 10h16"/>"#
             }
@@ -132,7 +126,6 @@ static HANDLES: LazyLock<HashMap<Icon, svg::Handle>> = LazyLock::new(|| {
         Minus,
         External,
         Play,
-        Contrast,
         Refresh,
         Download,
         Calendar,
