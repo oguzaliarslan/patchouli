@@ -1,5 +1,4 @@
-//! Service-independent manga reader library storage:
-//! `manga_sources`, `library_series`, and `library_chapters`.
+//! The manga reader's library: `library_series` and `library_chapters`.
 //!
 //! These tables survive [`crate::clear_service_data`] when the user switches
 //! tracking services (AniList <-> MyAnimeList); only `library_series.tracker_*`
@@ -11,15 +10,6 @@ use rusqlite::{Connection, OptionalExtension, Row, named_params, params};
 
 use crate::Result;
 use crate::value::{boolean, int, int32, text};
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct MangaSourceRow {
-    pub id: String,
-    pub kind: String,
-    pub name: String,
-    pub config_json: String,
-    pub enabled: bool,
-}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LibrarySeries {
@@ -88,61 +78,6 @@ fn optional_f32(row: &Row, column: &str) -> rusqlite::Result<Option<f32>> {
 }
 
 // -------------------------------------------------------------------------
-// manga_sources
-
-pub fn upsert_source(conn: &Connection, source: &MangaSourceRow) -> Result<()> {
-    conn.execute(
-        "INSERT OR REPLACE INTO manga_sources(id, kind, name, config_json, enabled) \
-         VALUES(:id, :kind, :name, :config_json, :enabled)",
-        named_params! {
-            ":id": source.id,
-            ":kind": source.kind,
-            ":name": source.name,
-            ":config_json": source.config_json,
-            ":enabled": source.enabled,
-        },
-    )?;
-    Ok(())
-}
-
-pub fn get_source(conn: &Connection, id: &str) -> Result<Option<MangaSourceRow>> {
-    Ok(conn
-        .query_row(
-            "SELECT * FROM manga_sources WHERE id = ?1",
-            [id],
-            source_from_row,
-        )
-        .optional()?)
-}
-
-pub fn list_sources(conn: &Connection) -> Result<Vec<MangaSourceRow>> {
-    let mut stmt = conn.prepare("SELECT * FROM manga_sources ORDER BY name ASC, id ASC")?;
-    let rows = stmt.query_map([], source_from_row)?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
-}
-
-pub fn list_enabled_sources(conn: &Connection) -> Result<Vec<MangaSourceRow>> {
-    let mut stmt =
-        conn.prepare("SELECT * FROM manga_sources WHERE enabled != 0 ORDER BY name ASC, id ASC")?;
-    let rows = stmt.query_map([], source_from_row)?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
-}
-
-pub fn delete_source(conn: &Connection, id: &str) -> Result<bool> {
-    Ok(conn.execute("DELETE FROM manga_sources WHERE id = ?1", [id])? > 0)
-}
-
-fn source_from_row(row: &Row) -> rusqlite::Result<MangaSourceRow> {
-    Ok(MangaSourceRow {
-        id: text(row, "id")?,
-        kind: text(row, "kind")?,
-        name: text(row, "name")?,
-        config_json: text(row, "config_json")?,
-        enabled: boolean(row, "enabled")?,
-    })
-}
-
-// -------------------------------------------------------------------------
 // library_series
 
 /// Inserts a series or updates its catalog metadata on `(source_id, external_id)`
@@ -188,40 +123,10 @@ pub fn get_series(conn: &Connection, id: i64) -> Result<Option<LibrarySeries>> {
         .optional()?)
 }
 
-pub fn get_series_by_external(
-    conn: &Connection,
-    source_id: &str,
-    external_id: &str,
-) -> Result<Option<LibrarySeries>> {
-    Ok(conn
-        .query_row(
-            "SELECT * FROM library_series WHERE source_id = ?1 AND external_id = ?2",
-            params![source_id, external_id],
-            series_from_row,
-        )
-        .optional()?)
-}
-
 pub fn list_series(conn: &Connection) -> Result<Vec<LibrarySeries>> {
     let mut stmt =
         conn.prepare("SELECT * FROM library_series ORDER BY title COLLATE NOCASE ASC, id ASC")?;
     let rows = stmt.query_map([], series_from_row)?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
-}
-
-pub fn list_series_by_source(conn: &Connection, source_id: &str) -> Result<Vec<LibrarySeries>> {
-    let mut stmt = conn.prepare(
-        "SELECT * FROM library_series WHERE source_id = ?1 ORDER BY title COLLATE NOCASE ASC, id ASC",
-    )?;
-    let rows = stmt.query_map([source_id], series_from_row)?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
-}
-
-pub fn list_recent_series(conn: &Connection, limit: usize) -> Result<Vec<LibrarySeries>> {
-    let mut stmt = conn.prepare(
-        "SELECT * FROM library_series WHERE last_read_at > 0 ORDER BY last_read_at DESC LIMIT ?1",
-    )?;
-    let rows = stmt.query_map([limit as i64], series_from_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -238,29 +143,17 @@ pub fn update_series_reader_prefs(
     )? > 0)
 }
 
-pub fn link_series_tracker(
+/// Links a series to its manga on `service`, or with `None` records that it
+/// shouldn't be linked. A series with no service hasn't been matched yet.
+pub fn set_series_tracker(
     conn: &Connection,
     series_id: i64,
     service: ServiceId,
-    manga_id: i32,
+    manga_id: Option<i32>,
 ) -> Result<bool> {
     Ok(conn.execute(
         "UPDATE library_series SET tracker_service = ?1, tracker_manga_id = ?2 WHERE id = ?3",
         params![service_to_int(service), manga_id, series_id],
-    )? > 0)
-}
-
-pub fn unlink_series_tracker(conn: &Connection, series_id: i64) -> Result<bool> {
-    Ok(conn.execute(
-        "UPDATE library_series SET tracker_service = NULL, tracker_manga_id = NULL WHERE id = ?1",
-        [series_id],
-    )? > 0)
-}
-
-pub fn touch_series_last_read(conn: &Connection, series_id: i64, timestamp: i64) -> Result<bool> {
-    Ok(conn.execute(
-        "UPDATE library_series SET last_read_at = ?1 WHERE id = ?2",
-        params![timestamp, series_id],
     )? > 0)
 }
 
@@ -430,37 +323,12 @@ mod tests {
     use crate::open_in_memory;
 
     #[test]
-    fn sources_crud() {
-        let conn = open_in_memory().unwrap();
-        let src = MangaSourceRow {
-            id: "local-1".into(),
-            kind: "local".into(),
-            name: "My Manga".into(),
-            config_json: r#"{"root":"D:/Manga"}"#.into(),
-            enabled: true,
-        };
-        upsert_source(&conn, &src).unwrap();
-        assert_eq!(get_source(&conn, "local-1").unwrap(), Some(src.clone()));
-        assert_eq!(list_enabled_sources(&conn).unwrap(), vec![src.clone()]);
-
-        let disabled = MangaSourceRow {
-            enabled: false,
-            ..src
-        };
-        upsert_source(&conn, &disabled).unwrap();
-        assert!(list_enabled_sources(&conn).unwrap().is_empty());
-        assert_eq!(list_sources(&conn).unwrap().len(), 1);
-        assert!(delete_source(&conn, "local-1").unwrap());
-        assert!(list_sources(&conn).unwrap().is_empty());
-    }
-
-    #[test]
     fn series_upsert_preserves_id_prefs_and_tracker_link() {
         let conn = open_in_memory().unwrap();
         let first_id = upsert_series(
             &conn,
             &LibrarySeries {
-                source_id: "local-1".into(),
+                source_id: "mangadex".into(),
                 external_id: "berserk".into(),
                 title: "Berserk".into(),
                 cover_url: "cover1.jpg".into(),
@@ -470,14 +338,13 @@ mod tests {
         .unwrap();
 
         update_series_reader_prefs(&conn, first_id, "DoubleRtl", "Height", true).unwrap();
-        link_series_tracker(&conn, first_id, ServiceId::AniList, 30002).unwrap();
-        touch_series_last_read(&conn, first_id, 1_700_000_123).unwrap();
+        set_series_tracker(&conn, first_id, ServiceId::AniList, Some(30002)).unwrap();
 
         // Rescan updates title without wiping id, prefs, cover (when empty), or tracker link.
         let second_id = upsert_series(
             &conn,
             &LibrarySeries {
-                source_id: "local-1".into(),
+                source_id: "mangadex".into(),
                 external_id: "berserk".into(),
                 title: "Berserk (Deluxe)".into(),
                 cover_url: String::new(),
@@ -495,16 +362,10 @@ mod tests {
         assert!(loaded.offset_cover);
         assert_eq!(loaded.tracker_service, Some(ServiceId::AniList));
         assert_eq!(loaded.tracker_manga_id, Some(30002));
-        assert_eq!(loaded.last_read_at, 1_700_000_123);
-        assert_eq!(
-            get_series_by_external(&conn, "local-1", "berserk").unwrap(),
-            Some(loaded)
-        );
-        assert_eq!(list_recent_series(&conn, 10).unwrap().len(), 1);
 
-        unlink_series_tracker(&conn, first_id).unwrap();
+        set_series_tracker(&conn, first_id, ServiceId::AniList, None).unwrap();
         let unlinked = get_series(&conn, first_id).unwrap().unwrap();
-        assert_eq!(unlinked.tracker_service, None);
+        assert_eq!(unlinked.tracker_service, Some(ServiceId::AniList));
         assert_eq!(unlinked.tracker_manga_id, None);
     }
 
@@ -514,7 +375,7 @@ mod tests {
         let sid = upsert_series(
             &conn,
             &LibrarySeries {
-                source_id: "local-1".into(),
+                source_id: "mangadex".into(),
                 external_id: "s1".into(),
                 title: "Series".into(),
                 ..LibrarySeries::default()

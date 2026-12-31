@@ -98,7 +98,7 @@ fn configure(conn: &mut Connection) -> Result<()> {
 ///
 /// IDs differ between services, so this is needed before data from another
 /// service can be loaded. `meta` and service-independent reader library tables
-/// (`manga_sources`, `library_series`, `library_chapters`) are kept.
+/// (`library_series`, `library_chapters`) are kept.
 pub fn clear_service_data(conn: &Connection) -> Result<()> {
     in_transaction(conn, |conn| {
         for table in [
@@ -192,7 +192,6 @@ mod tests {
                 "manga_id_map",
                 "manga_list",
                 "manga_queue",
-                "manga_sources",
                 "meta",
                 "mirror_queue",
                 "queue",
@@ -246,22 +245,11 @@ mod tests {
         )
         .unwrap();
 
-        // Populate service-independent reader library tables + link to tracker.
-        manga_reader::upsert_source(
-            &conn,
-            &manga_reader::MangaSourceRow {
-                id: "local-1".into(),
-                kind: "local".into(),
-                name: "Local".into(),
-                config_json: "{}".into(),
-                enabled: true,
-            },
-        )
-        .unwrap();
+        // Populate service-independent reader library + link to tracker.
         let series_id = manga_reader::upsert_series(
             &conn,
             &manga_reader::LibrarySeries {
-                source_id: "local-1".into(),
+                source_id: "mangadex".into(),
                 external_id: "berserk".into(),
                 title: "Berserk".into(),
                 tracker_service: Some(patchouli_core::ServiceId::AniList),
@@ -316,7 +304,6 @@ mod tests {
         );
 
         // Reader library preserved, with tracker link NULLed out.
-        assert_eq!(manga_reader::list_sources(&conn).unwrap().len(), 1);
         let series = manga_reader::get_series(&conn, series_id).unwrap().unwrap();
         assert_eq!(series.title, "Berserk");
         assert_eq!(series.reading_mode, "DoubleRtl");

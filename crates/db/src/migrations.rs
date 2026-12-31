@@ -16,6 +16,7 @@ const MIGRATIONS: &[Migration] = &[
     mirroring,
     related_anime,
     manga_tables,
+    built_in_manga_sources,
 ];
 
 /// Schema version after all migrations have run.
@@ -242,9 +243,50 @@ fn manga_tables(tx: &Transaction) -> rusqlite::Result<()> {
     )
 }
 
+/// 6: Manga sources are built in instead of configured, so a series names its
+/// site. Series from sources that no longer exist are removed.
+fn built_in_manga_sources(tx: &Transaction) -> rusqlite::Result<()> {
+    tx.execute_batch(
+        "UPDATE OR IGNORE library_series
+           SET source_id = (SELECT kind FROM manga_sources WHERE id = source_id)
+           WHERE source_id IN (SELECT id FROM manga_sources);
+         DELETE FROM library_series
+           WHERE source_id NOT IN ('mangadex', 'atsumaru', 'mangakatana');
+         DELETE FROM library_chapters
+           WHERE series_id NOT IN (SELECT id FROM library_series);
+         DROP TABLE manga_sources;",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn series_name_their_site_instead_of_a_configured_source() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let tx = conn.transaction().unwrap();
+        manga_tables(&tx).unwrap();
+        tx.execute_batch(
+            "INSERT INTO manga_sources(id, kind, name) VALUES
+               ('atsumaru-1', 'atsumaru', 'A'), ('mangafire-2', 'mangafire', 'F');
+             INSERT INTO library_series(id, source_id, external_id, title) VALUES
+               (1, 'atsumaru-1', 'x', 'Kept'), (2, 'mangafire-2', 'y', 'Gone');
+             INSERT INTO library_chapters(series_id, external_id) VALUES (1, 'c'), (2, 'c');",
+        )
+        .unwrap();
+        built_in_manga_sources(&tx).unwrap();
+        let series: (String, String) = tx
+            .query_row("SELECT source_id, title FROM library_series", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(series, ("atsumaru".into(), "Kept".into()));
+        let chapters: i64 = tx
+            .query_row("SELECT COUNT(*) FROM library_chapters", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(chapters, 1);
+    }
 
     #[test]
     fn runs_once_and_sets_version() {

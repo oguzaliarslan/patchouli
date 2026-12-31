@@ -65,7 +65,7 @@ pub struct AppState {
     discover: discover::Discover,
     compare: compare::Compare,
     updates: update::Updates,
-    pub manga: manga::MangaManager,
+    pub manga: manga::Reader,
     /// Held while a login is in progress.
     login: tokio::sync::Mutex<()>,
 }
@@ -230,7 +230,7 @@ fn init_state(
         discover: discover::Discover::default(),
         compare: compare::Compare::default(),
         updates: update::Updates::default(),
-        manga: manga::MangaManager::new(),
+        manga: manga::Reader::new()?,
         login: tokio::sync::Mutex::new(()),
     })
 }

@@ -1,358 +1,213 @@
-//! Core data models and pure spread-layout logic for Patchouli's native manga engine.
+//! What the sources return, how they are searched, and how pages are shown.
 
+use std::collections::BTreeMap;
 use std::fmt;
-use std::path::PathBuf;
 use std::str::FromStr;
 
-use serde::{Deserialize, Serialize};
-
-/// Supported manga content source kinds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// The manga websites the app reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SourceKind {
-    Local,
-    Suwayomi,
-    Opds,
-    Komga,
     MangaDex,
-    MangaKatana,
     Atsumaru,
-    MangaFire,
+    MangaKatana,
 }
 
 impl SourceKind {
+    pub const ALL: [Self; 3] = [Self::MangaDex, Self::Atsumaru, Self::MangaKatana];
+
+    /// How the source is stored in the database.
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Local => "local",
-            Self::Suwayomi => "suwayomi",
-            Self::Opds => "opds",
-            Self::Komga => "komga",
             Self::MangaDex => "mangadex",
-            Self::MangaKatana => "mangakatana",
             Self::Atsumaru => "atsumaru",
-            Self::MangaFire => "mangafire",
+            Self::MangaKatana => "mangakatana",
         }
     }
 
-    pub fn display_name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
-            Self::Local => "Local Folder",
-            Self::Suwayomi => "Suwayomi / Tachidesk",
-            Self::Opds => "OPDS Catalog",
-            Self::Komga => "Komga",
             Self::MangaDex => "MangaDex",
-            Self::MangaKatana => "MangaKatana",
             Self::Atsumaru => "Atsumaru",
-            Self::MangaFire => "MangaFire",
+            Self::MangaKatana => "MangaKatana",
         }
     }
 }
 
 impl fmt::Display for SourceKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+        f.write_str(self.name())
     }
 }
 
 impl FromStr for SourceKind {
     type Err = String;
 
-    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "local" => Ok(Self::Local),
-            "suwayomi" | "tachidesk" => Ok(Self::Suwayomi),
-            "opds" => Ok(Self::Opds),
-            "komga" => Ok(Self::Komga),
-            "mangadex" => Ok(Self::MangaDex),
-            "mangakatana" => Ok(Self::MangaKatana),
-            "atsumaru" => Ok(Self::Atsumaru),
-            "mangafire" => Ok(Self::MangaFire),
-            other => Err(format!("unknown manga source kind: {other}")),
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|k| k.as_str() == s)
+            .ok_or_else(|| format!("unknown manga source: {s}"))
+    }
+}
+
+// --- Searching ---------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sort {
+    Trending,
+    Popular,
+    Updated,
+    Newest,
+    Rating,
+    Chapters,
+    Title,
+}
+
+impl fmt::Display for Sort {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Trending => "Trending",
+            Self::Popular => "Most popular",
+            Self::Updated => "Latest update",
+            Self::Newest => "Newest",
+            Self::Rating => "Top rated",
+            Self::Chapters => "Most chapters",
+            Self::Title => "Title",
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Ongoing,
+    Completed,
+    Hiatus,
+    Cancelled,
+}
+
+impl Status {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Ongoing => "Ongoing",
+            Self::Completed => "Completed",
+            Self::Hiatus => "Hiatus",
+            Self::Cancelled => "Cancelled",
         }
     }
 }
 
-/// Authentication configuration for remote manga sources.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum AuthConfig {
-    #[default]
-    None,
-    Basic {
-        username: String,
-        password: String,
-    },
-    Bearer {
-        token: String,
-    },
-    ApiKey {
-        #[serde(default = "default_api_key_header")]
-        header: String,
-        key: String,
-    },
+/// Where a comic is from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    Manga,
+    Manhwa,
+    Manhua,
 }
 
-fn default_api_key_header() -> String {
-    "X-API-Key".to_string()
+impl Origin {
+    pub const ALL: [Self; 3] = [Self::Manga, Self::Manhwa, Self::Manhua];
 }
 
-fn default_true() -> bool {
-    true
-}
-
-/// Serializable configuration describing a local or remote manga source.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SourceConfig {
-    pub id: String,
-    pub kind: SourceKind,
-    pub name: String,
-    #[serde(default)]
-    pub base_url: Option<String>,
-    #[serde(default)]
-    pub root_path: Option<PathBuf>,
-    #[serde(default)]
-    pub auth: AuthConfig,
-    /// Optional preferred translation language (e.g. `"en"` for MangaDex).
-    #[serde(default)]
-    pub language: Option<String>,
-    /// Optional default Suwayomi extension source ID for `MangaSource::search`.
-    #[serde(default)]
-    pub extension_source_id: Option<String>,
-    /// Request compressed data-saver images when supported (e.g. MangaDex).
-    #[serde(default)]
-    pub data_saver: bool,
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-}
-
-impl SourceConfig {
-    pub fn local(
-        id: impl Into<String>,
-        name: impl Into<String>,
-        root_path: impl Into<PathBuf>,
-    ) -> Self {
-        Self {
-            id: id.into(),
-            kind: SourceKind::Local,
-            name: name.into(),
-            base_url: None,
-            root_path: Some(root_path.into()),
-            auth: AuthConfig::None,
-            language: None,
-            extension_source_id: None,
-            data_saver: false,
-            enabled: true,
-        }
-    }
-
-    pub fn suwayomi(
-        id: impl Into<String>,
-        name: impl Into<String>,
-        base_url: impl Into<String>,
-        auth: AuthConfig,
-    ) -> Self {
-        Self {
-            id: id.into(),
-            kind: SourceKind::Suwayomi,
-            name: name.into(),
-            base_url: Some(base_url.into()),
-            root_path: None,
-            auth,
-            language: None,
-            extension_source_id: None,
-            data_saver: false,
-            enabled: true,
-        }
-    }
-
-    pub fn opds(
-        id: impl Into<String>,
-        name: impl Into<String>,
-        base_url: impl Into<String>,
-        auth: AuthConfig,
-    ) -> Self {
-        Self {
-            id: id.into(),
-            kind: SourceKind::Opds,
-            name: name.into(),
-            base_url: Some(base_url.into()),
-            root_path: None,
-            auth,
-            language: None,
-            extension_source_id: None,
-            data_saver: false,
-            enabled: true,
-        }
-    }
-
-    pub fn komga(
-        id: impl Into<String>,
-        name: impl Into<String>,
-        base_url: impl Into<String>,
-        auth: AuthConfig,
-    ) -> Self {
-        Self {
-            id: id.into(),
-            kind: SourceKind::Komga,
-            name: name.into(),
-            base_url: Some(base_url.into()),
-            root_path: None,
-            auth,
-            language: None,
-            extension_source_id: None,
-            data_saver: false,
-            enabled: true,
-        }
-    }
-
-    /// A website source with no settings of its own (MangaKatana, Atsumaru).
-    pub fn web(id: impl Into<String>, name: impl Into<String>, kind: SourceKind) -> Self {
-        Self {
-            id: id.into(),
-            kind,
-            name: name.into(),
-            base_url: None,
-            root_path: None,
-            auth: AuthConfig::None,
-            language: None,
-            extension_source_id: None,
-            data_saver: false,
-            enabled: true,
-        }
-    }
-
-    pub fn mangadex(
-        id: impl Into<String>,
-        name: impl Into<String>,
-        language: impl Into<String>,
-        data_saver: bool,
-    ) -> Self {
-        Self {
-            id: id.into(),
-            kind: SourceKind::MangaDex,
-            name: name.into(),
-            base_url: Some("https://api.mangadex.org".to_string()),
-            root_path: None,
-            auth: AuthConfig::None,
-            language: Some(language.into()),
-            extension_source_id: None,
-            data_saver,
-            enabled: true,
+impl Origin {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Manga => "Manga (Japan)",
+            Self::Manhwa => "Manhwa (Korea)",
+            Self::Manhua => "Manhua (China)",
         }
     }
 }
 
-/// Capabilities advertised by a [`crate::source::MangaSource`] implementation.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SourceCapabilities {
-    pub can_search: bool,
-    pub can_browse_library: bool,
-    pub can_sync_progress: bool,
-    pub can_list_extensions: bool,
-    pub supports_page_streaming: bool,
+/// A genre as `(name, the site's ID)`.
+pub type Genre = (&'static str, &'static str);
+
+/// The filters a site has.
+#[derive(Debug, Clone, Copy)]
+pub struct FilterOptions {
+    /// The first one is the default.
+    pub sorts: &'static [Sort],
+    pub statuses: &'static [Status],
+    pub genres: &'static [Genre],
 }
 
-/// Metadata parsed from an archive's or folder's `ComicInfo.xml` file.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ComicInfo {
-    pub title: Option<String>,
-    pub series: Option<String>,
-    pub number: Option<String>,
-    pub volume: Option<i32>,
-    pub summary: Option<String>,
-    pub writer: Option<String>,
-    pub penciller: Option<String>,
-    pub genres: Vec<String>,
-    pub web: Option<String>,
-    pub anilist_id: Option<i32>,
-    pub mal_id: Option<i32>,
-    pub manga_direction: Option<String>,
-    pub page_count: Option<u32>,
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Filters {
+    pub sort: Option<Sort>,
+    pub status: Option<Status>,
+    pub origin: Option<Origin>,
+    /// By the site's ID: `true` must have the genre, `false` must not.
+    pub genres: BTreeMap<&'static str, bool>,
 }
 
-/// Lightweight summary of a manga series for grid/list views.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SeriesSummary {
-    pub id: String,
-    pub source_id: String,
-    pub title: String,
-    pub cover_url: Option<String>,
-    pub cover_path: Option<PathBuf>,
-    pub unread_count: Option<u32>,
-    pub in_library: bool,
-}
-
-/// Detailed metadata for a manga series.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SeriesDetail {
-    pub summary: SeriesSummary,
-    pub alt_titles: Vec<String>,
-    pub description: Option<String>,
-    pub authors: Vec<String>,
-    pub artists: Vec<String>,
-    pub genres: Vec<String>,
-    pub status: Option<String>,
-    pub web_url: Option<String>,
-    pub anilist_id: Option<i32>,
-    pub mal_id: Option<i32>,
-    pub comic_info: Option<ComicInfo>,
-}
-
-/// Metadata and reading progress for a single chapter or book.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ChapterInfo {
-    pub id: String,
-    pub series_id: String,
-    pub title: String,
-    pub chapter_number: Option<f32>,
-    pub volume_number: Option<i32>,
-    pub scanlator: Option<String>,
-    /// Unix timestamp in seconds, if known.
-    pub uploaded_at: Option<i64>,
-    pub read: bool,
-    pub last_page_read: u32,
-    pub page_count: Option<u32>,
-}
-
-/// Pixel dimensions of a page image.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct PageDim {
-    pub width: u32,
-    pub height: u32,
-}
-
-impl PageDim {
-    pub const fn new(width: u32, height: u32) -> Self {
-        Self { width, height }
-    }
-
-    /// Returns `true` when the page is wider than it is tall (a landscape double-spread).
-    pub const fn is_landscape(self) -> bool {
-        self.width > self.height
+impl Filters {
+    /// The IDs of the genres to include (`true`) or exclude (`false`).
+    pub fn genre_ids(&self, include: bool) -> Vec<&'static str> {
+        self.genres
+            .iter()
+            .filter(|(_, wanted)| **wanted == include)
+            .map(|(id, _)| *id)
+            .collect()
     }
 }
 
-/// Descriptor for a single page inside a chapter (before fetching bytes).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PageDescriptor {
-    pub index: usize,
-    pub name: String,
-    pub url: Option<String>,
-    pub mime_type: Option<String>,
-    pub dimensions: Option<PageDim>,
+#[derive(Debug, Clone, Default)]
+pub struct Query {
+    /// A title to look for. Matches come best first, so `filters.sort` is
+    /// only used without one.
+    pub text: String,
+    pub filters: Filters,
+    /// Include adult series.
+    pub adult: bool,
+    /// Counted from 0.
+    pub page: u32,
 }
 
-/// Raw encoded image bytes for a single page.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Results {
+    pub series: Vec<Series>,
+    /// Whether there is another page.
+    pub more: bool,
+}
+
+// --- Series, chapters and pages ----------------------------------------------------
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PageData {
-    pub index: usize,
-    pub bytes: Vec<u8>,
-    pub mime_type: Option<String>,
+pub struct Series {
+    pub source: SourceKind,
+    pub id: String,
+    pub title: String,
+    /// Empty when there is none.
+    pub cover_url: String,
 }
 
-/// Reader page layout mode.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// A series' IDs on the list services, where the site knows them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TrackerIds {
+    pub anilist: Option<i32>,
+    pub mal: Option<i32>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Chapter {
+    pub id: String,
+    pub title: String,
+    pub number: Option<f32>,
+    pub volume: Option<i32>,
+    pub scanlator: String,
+    /// 0 when unknown.
+    pub page_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Page {
+    pub url: String,
+    /// Width and height, where the site tells.
+    pub size: Option<(u32, u32)>,
+}
+
+// --- Reader preferences --------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ReadingMode {
     #[default]
     Single,
@@ -380,29 +235,23 @@ impl ReadingMode {
     }
 }
 
-impl fmt::Display for ReadingMode {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
 impl FromStr for ReadingMode {
     type Err = String;
 
-    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "single" => Ok(Self::Single),
-            "double_rtl" | "doublertl" | "rtl" => Ok(Self::DoubleRtl),
-            "double_ltr" | "doubleltr" | "ltr" => Ok(Self::DoubleLtr),
-            "long_strip" | "longstrip" | "webtoon" => Ok(Self::LongStrip),
-            other => Err(format!("unknown reading mode: {other}")),
-        }
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        [
+            Self::Single,
+            Self::DoubleRtl,
+            Self::DoubleLtr,
+            Self::LongStrip,
+        ]
+        .into_iter()
+        .find(|m| m.as_str() == s)
+        .ok_or_else(|| format!("unknown reading mode: {s}"))
     }
 }
 
-/// Viewport image scaling mode.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum FitMode {
     Width,
     Height,
@@ -422,135 +271,42 @@ impl FitMode {
     }
 }
 
-impl fmt::Display for FitMode {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
 impl FromStr for FitMode {
     type Err = String;
 
-    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "width" | "fit_width" => Ok(Self::Width),
-            "height" | "fit_height" => Ok(Self::Height),
-            "both" | "screen" | "fit_screen" | "contain" => Ok(Self::Both),
-            "original" | "1:1" => Ok(Self::Original),
-            other => Err(format!("unknown fit mode: {other}")),
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        [Self::Width, Self::Height, Self::Both, Self::Original]
+            .into_iter()
+            .find(|m| m.as_str() == s)
+            .ok_or_else(|| format!("unknown fit mode: {s}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stored_names_parse_back() {
+        for kind in SourceKind::ALL {
+            assert_eq!(kind.as_str().parse(), Ok(kind));
         }
-    }
-}
-
-/// A visual page spread containing one or two page indices placed in visual left/right slots.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct Spread {
-    pub left: Option<usize>,
-    pub right: Option<usize>,
-}
-
-impl Spread {
-    /// Returns `true` if the given page index is displayed in this spread.
-    pub const fn contains(self, page: usize) -> bool {
-        matches!(self.left, Some(p) if p == page) || matches!(self.right, Some(p) if p == page)
-    }
-}
-
-/// Computes visual spreads for a chapter from page dimensions, reading mode, and cover offset.
-///
-/// Rules:
-/// - `Single` and `LongStrip`: every page `i` yields `Spread { left: Some(i), right: None }`.
-/// - `DoubleLtr`: pairs `(i, i + 1)` as `Spread { left: Some(i), right: Some(i + 1) }`.
-///   Solo pages (cover offset, landscape wide pages where `w > h`, unpaired page before a wide
-///   page, or trailing odd page) yield `Spread { left: Some(i), right: None }`.
-/// - `DoubleRtl`: pairs `(i, i + 1)` in manga right-to-left order as
-///   `Spread { left: Some(i + 1), right: Some(i) }`.
-///   Landscape wide pages (`w > h`) occupy a full spread solo as `Spread { left: Some(i), right: None }`.
-///   Non-wide solo pages (cover offset, page before a wide page, or trailing odd page) are placed
-///   in the right-hand slot `Spread { left: None, right: Some(i) }`.
-pub fn compute_spreads(
-    dims: &[PageDim],
-    mode: ReadingMode,
-    offset_first_page: bool,
-) -> Vec<Spread> {
-    if dims.is_empty() {
-        return Vec::new();
-    }
-
-    match mode {
-        ReadingMode::Single | ReadingMode::LongStrip => (0..dims.len())
-            .map(|i| Spread {
-                left: Some(i),
-                right: None,
-            })
-            .collect(),
-        ReadingMode::DoubleLtr | ReadingMode::DoubleRtl => {
-            let rtl = mode == ReadingMode::DoubleRtl;
-            let mut spreads = Vec::with_capacity(dims.len().div_ceil(2) + 1);
-            let mut i = 0;
-
-            if offset_first_page {
-                if dims[0].is_landscape() || !rtl {
-                    spreads.push(Spread {
-                        left: Some(0),
-                        right: None,
-                    });
-                } else {
-                    spreads.push(Spread {
-                        left: None,
-                        right: Some(0),
-                    });
-                }
-                i = 1;
-            }
-
-            while i < dims.len() {
-                // Landscape wide page always stands alone.
-                if dims[i].is_landscape() {
-                    spreads.push(Spread {
-                        left: Some(i),
-                        right: None,
-                    });
-                    i += 1;
-                    continue;
-                }
-
-                // Pair with next page if available and not itself a landscape wide page.
-                if i + 1 < dims.len() && !dims[i + 1].is_landscape() {
-                    if rtl {
-                        spreads.push(Spread {
-                            left: Some(i + 1),
-                            right: Some(i),
-                        });
-                    } else {
-                        spreads.push(Spread {
-                            left: Some(i),
-                            right: Some(i + 1),
-                        });
-                    }
-                    i += 2;
-                } else {
-                    if rtl {
-                        spreads.push(Spread {
-                            left: None,
-                            right: Some(i),
-                        });
-                    } else {
-                        spreads.push(Spread {
-                            left: Some(i),
-                            right: None,
-                        });
-                    }
-                    i += 1;
-                }
-            }
-
-            spreads
+        for mode in ["single", "double_rtl", "double_ltr", "long_strip"] {
+            assert_eq!(mode.parse::<ReadingMode>().unwrap().as_str(), mode);
         }
+        for fit in ["width", "height", "both", "original"] {
+            assert_eq!(fit.parse::<FitMode>().unwrap().as_str(), fit);
+        }
+        assert!("mangafire".parse::<SourceKind>().is_err());
     }
-}
 
-/// Finds the spread index containing `page`, if any.
-pub fn spread_index_for_page(spreads: &[Spread], page: usize) -> Option<usize> {
-    spreads.iter().position(|s| s.contains(page))
+    #[test]
+    fn splits_included_and_excluded_genres() {
+        let filters = Filters {
+            genres: [("a", true), ("b", false), ("c", true)].into(),
+            ..Filters::default()
+        };
+        assert_eq!(filters.genre_ids(true), ["a", "c"]);
+        assert_eq!(filters.genre_ids(false), ["b"]);
+    }
 }

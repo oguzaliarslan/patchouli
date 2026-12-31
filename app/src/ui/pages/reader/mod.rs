@@ -18,7 +18,7 @@ use iced::{Task, keyboard};
 use super::Changed;
 use crate::error::CommandError;
 use crate::host::AppHandle;
-use crate::manga::{FitMode, LibraryChapter, LibrarySeries, PageDescriptor, ReadingMode};
+use crate::manga::{FitMode, LibraryChapter, LibrarySeries, Page, ReadingMode};
 use crate::ui::{Data, Message, blocking, future, notify};
 use layout::Dim;
 
@@ -53,7 +53,7 @@ pub struct Slice {
 
 #[derive(Debug, Clone)]
 pub enum Msg {
-    Opened(u64, Result<Vec<PageDescriptor>, CommandError>),
+    Opened(u64, Result<Vec<Page>, CommandError>),
     Loaded(u64, usize, Result<Vec<Slice>, CommandError>),
     Marked(i64, i32, Result<bool, CommandError>),
     Retry,
@@ -102,7 +102,7 @@ struct Session {
     /// Tags backend replies so ones for an earlier chapter are dropped.
     generation: u64,
     status: Status,
-    pages: Vec<PageDescriptor>,
+    pages: Vec<Page>,
     /// Natural page sizes, known from descriptors or once decoded.
     dims: Vec<Option<Dim>>,
     images: HashMap<usize, Vec<Slice>>,
@@ -306,9 +306,9 @@ impl State {
                         s.dims = pages
                             .iter()
                             .map(|p| {
-                                p.dimensions
-                                    .filter(|d| d.width > 0 && d.height > 0)
-                                    .map(|d| (d.width as f32, d.height as f32))
+                                p.size
+                                    .filter(|&(w, h)| w > 0 && h > 0)
+                                    .map(|(w, h)| (w as f32, h as f32))
                             })
                             .collect();
                         s.pages = pages;
@@ -537,7 +537,7 @@ impl State {
             s.status = Status::Failed("That chapter isn't in the library.".into());
             return Task::none();
         };
-        let source = s.series.source_id.clone();
+        let series = s.series.clone();
         let external = chapter.external_id.clone();
         s.chapter = index;
         s.generation = generation;
@@ -545,7 +545,7 @@ impl State {
         s.reset_pages();
         future(
             app,
-            move |app| async move { crate::manga::chapter_open(app.state(), source, external).await },
+            move |app| async move { crate::manga::chapter_open(app.state(), series, external).await },
             move |r| wrap(Msg::Opened(generation, r)),
         )
     }
@@ -662,15 +662,13 @@ impl State {
                 break;
             };
             s.in_flight.insert(index);
-            let source = s.series.source_id.clone();
-            let current = s.current;
+            let series = s.series.clone();
             let generation = s.generation;
             tasks.push(future(
                 app,
                 move |app| async move {
                     let slices =
-                        crate::manga::chapter_load_page(app.state(), source, key, page, current)
-                            .await?;
+                        crate::manga::chapter_load_page(app.state(), series, key, page).await?;
                     Ok(slices
                         .into_iter()
                         .map(|d| Slice {
@@ -718,18 +716,13 @@ impl State {
         let (chapter_id, read_page, page_count) = s.pending_marks.remove(0);
         let series_id = s.series.id;
         s.marking = true;
-        future(
+        let handle = app.clone();
+        blocking(
             app,
-            move |app| async move {
+            move |state| {
                 crate::manga::chapter_mark_progress(
-                    &app,
-                    app.state(),
-                    series_id,
-                    chapter_id,
-                    read_page,
-                    page_count,
+                    &handle, state, series_id, chapter_id, read_page, page_count,
                 )
-                .await
             },
             move |r| wrap(Msg::Marked(chapter_id, read_page, r)),
         )

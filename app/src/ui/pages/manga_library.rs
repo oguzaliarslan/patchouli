@@ -1,76 +1,49 @@
-//! Manga Library: manga sources (local, Suwayomi, OPDS, Komga, MangaDex), series and chapters.
+//! Manga library: finding series on the manga sites, and the ones being read.
 
-use std::collections::HashMap;
-use std::fmt;
-
-use iced::widget::{button, column, container, image, row, stack, text};
+use iced::widget::{Row, button, column, container, row, text};
 use iced::{Alignment, Element, Length, Task};
 use patchouli_core::Manga;
-use patchouli_manga::model::AuthConfig;
 
 use super::Changed;
+use super::search::Choice;
 use crate::error::CommandError;
 use crate::host::AppHandle;
 use crate::manga::{
-    LibraryChapter, LibrarySeries, MangaSourceRow, SeriesSummary, SourceConfig, SourceKind,
-    SuwayomiExtensionSource,
+    FilterOptions, Filters, LibraryChapter, LibrarySeries, Origin, Query, Results, Series, Sort,
+    SourceKind, Status,
 };
 use crate::ui::icons::{self, Icon};
 use crate::ui::{Data, Message, blocking, confirm, format, future, theme, widgets};
 
 const CARD_WIDTH: f32 = 140.0;
 
-/// The configured sources and every persisted series.
-type Loaded = (Vec<MangaSourceRow>, Vec<LibrarySeries>);
+type Opened = (LibrarySeries, Vec<LibraryChapter>);
 
 // --- Messages ----------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 pub enum Msg {
-    Loaded(Result<Loaded, CommandError>),
-    Filter(SourceFilter),
+    Loaded(Result<Vec<LibrarySeries>, CommandError>),
     Home,
     BrowseBack,
 
-    // Adding a source.
-    ShowAdd,
-    CancelAdd,
-    AddKind(Kind),
-    AddAuth(AuthMode),
-    AddField(Field, String),
-    AddDataSaver(bool),
-    PickFolder,
-    PickedFolder(Option<String>),
-    SubmitAdd,
-    Added(Result<MangaSourceRow, CommandError>),
-
-    // Removing a source.
-    RemoveSource(String, String),
-    RemoveSourceConfirmed(String),
-
     // Browsing a source.
-    Browse(String),
-    BrowseQuery(String),
-    BrowseSubmit,
-    Browsed(u64, Result<Vec<SeriesSummary>, CommandError>),
-    ExtSources(String, Result<Vec<SuwayomiExtensionSource>, CommandError>),
-    ExtSelect(ExtChoice),
+    Browse(SourceKind),
+    Text(String),
+    Sort(Sort),
+    Status(Choice<Status>),
+    Origin(Choice<Origin>),
+    ShowGenres,
+    Genre(&'static str),
+    ResetFilters,
+    Search,
+    More,
+    Found(u64, Result<Results, CommandError>),
 
     // A series.
-    OpenSeries {
-        source_id: String,
-        external_id: String,
-        title: String,
-        cover: String,
-    },
-    SeriesOpened(
-        u64,
-        Result<(LibrarySeries, Vec<LibraryChapter>), CommandError>,
-    ),
-    SeriesRefreshed(
-        i64,
-        Result<(LibrarySeries, Vec<LibraryChapter>), CommandError>,
-    ),
+    OpenSeries(Series),
+    SeriesOpened(u64, Result<Opened, CommandError>),
+    SeriesRefreshed(i64, Result<Opened, CommandError>),
     Read(usize),
     RemoveSeries(i64, String),
     RemoveSeriesConfirmed(i64),
@@ -79,217 +52,28 @@ pub enum Msg {
     LinkSearch,
     LinkResults(u64, Result<Vec<Manga>, CommandError>),
     Link(Option<i32>),
-    Linked(Option<i32>, Result<(), CommandError>),
+    Linked(Result<(), CommandError>),
 }
 
 fn wrap(msg: Msg) -> Message {
     Message::Page(super::Msg::MangaLibrary(msg))
 }
 
-// --- Choices -----------------------------------------------------------------------
-
-/// A source kind, shown by its display name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Kind(SourceKind);
-
-impl fmt::Display for Kind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.0.display_name())
-    }
-}
-
-const KINDS: [Kind; 8] = [
-    Kind(SourceKind::Local),
-    Kind(SourceKind::Suwayomi),
-    Kind(SourceKind::Komga),
-    Kind(SourceKind::Opds),
-    Kind(SourceKind::MangaDex),
-    Kind(SourceKind::MangaKatana),
-    Kind(SourceKind::Atsumaru),
-    Kind(SourceKind::MangaFire),
-];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum AuthMode {
-    #[default]
-    None,
-    Basic,
-    Bearer,
-    ApiKey,
-}
-
-impl fmt::Display for AuthMode {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            AuthMode::None => "No sign-in",
-            AuthMode::Basic => "Username and password",
-            AuthMode::Bearer => "Bearer token",
-            AuthMode::ApiKey => "API key",
-        })
-    }
-}
-
-const AUTH_MODES: [AuthMode; 4] = [
-    AuthMode::None,
-    AuthMode::Basic,
-    AuthMode::Bearer,
-    AuthMode::ApiKey,
-];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Field {
-    Name,
-    Url,
-    Path,
-    Username,
-    Password,
-    Token,
-    ApiKey,
-    Language,
-}
-
-/// Which source's series the library grid shows.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SourceFilter {
-    id: Option<String>,
-    label: String,
-}
-
-impl fmt::Display for SourceFilter {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.label)
-    }
-}
-
-/// A Suwayomi extension source; an empty `id` is the server's own library.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExtChoice {
-    id: String,
-    label: String,
-}
-
-impl fmt::Display for ExtChoice {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.label)
-    }
-}
-
 // --- State -------------------------------------------------------------------------
 
-/// The new-source form.
-#[derive(Debug, Clone)]
-struct AddForm {
-    kind: Kind,
-    name: String,
-    url: String,
-    path: String,
-    auth: AuthMode,
-    username: String,
-    password: String,
-    token: String,
-    api_key: String,
-    language: String,
-    data_saver: bool,
-    saving: bool,
-    error: Option<String>,
-}
-
-impl Default for AddForm {
-    fn default() -> Self {
-        Self {
-            kind: Kind(SourceKind::Local),
-            name: String::new(),
-            url: String::new(),
-            path: String::new(),
-            auth: AuthMode::None,
-            username: String::new(),
-            password: String::new(),
-            token: String::new(),
-            api_key: String::new(),
-            language: "en".into(),
-            data_saver: false,
-            saving: false,
-            error: None,
-        }
-    }
-}
-
-impl AddForm {
-    fn auth_config(&self) -> AuthConfig {
-        match self.auth {
-            AuthMode::None => AuthConfig::None,
-            AuthMode::Basic => AuthConfig::Basic {
-                username: self.username.trim().to_owned(),
-                password: self.password.clone(),
-            },
-            AuthMode::Bearer => AuthConfig::Bearer {
-                token: self.token.trim().to_owned(),
-            },
-            AuthMode::ApiKey => AuthConfig::ApiKey {
-                header: "X-API-Key".into(),
-                key: self.api_key.trim().to_owned(),
-            },
-        }
-    }
-
-    /// The source to save, or what is missing.
-    fn config(&self) -> Result<SourceConfig, String> {
-        let name = self.name.trim();
-        let url = self.url.trim();
-        let needs_url = || {
-            if url.is_empty() {
-                Err("Enter the server's address.".to_owned())
-            } else {
-                Ok(url.to_owned())
-            }
-        };
-        Ok(match self.kind.0 {
-            SourceKind::Local => {
-                let path = self.path.trim();
-                if path.is_empty() {
-                    return Err("Choose a folder.".into());
-                }
-                SourceConfig::local("", name, path)
-            }
-            SourceKind::Suwayomi => {
-                SourceConfig::suwayomi("", name, needs_url()?, self.auth_config())
-            }
-            SourceKind::Opds => SourceConfig::opds("", name, needs_url()?, self.auth_config()),
-            SourceKind::Komga => SourceConfig::komga("", name, needs_url()?, self.auth_config()),
-            SourceKind::MangaDex => {
-                let language = self.language.trim();
-                SourceConfig::mangadex(
-                    "",
-                    name,
-                    if language.is_empty() { "en" } else { language },
-                    self.data_saver,
-                )
-            }
-            kind @ (SourceKind::MangaKatana | SourceKind::Atsumaru) => {
-                SourceConfig::web("", name, kind)
-            }
-            SourceKind::MangaFire => {
-                let language = self.language.trim();
-                let mut config = SourceConfig::web("", name, SourceKind::MangaFire);
-                config.language =
-                    Some(if language.is_empty() { "en" } else { language }.to_owned());
-                config
-            }
-        })
-    }
-}
-
-/// Browsing or searching one source.
+/// Searching one source.
 struct Browse {
-    source: MangaSourceRow,
-    kind: Option<SourceKind>,
-    config: Option<SourceConfig>,
-    query: String,
-    results: Option<Result<Vec<SeriesSummary>, CommandError>>,
+    source: SourceKind,
+    options: FilterOptions,
+    text: String,
+    filters: Filters,
+    show_genres: bool,
+    /// The next page to load, and whether there is one.
+    page: u32,
+    more: bool,
+    found: Vec<Series>,
     loading: bool,
-    /// Suwayomi extension sources, with the server library first.
-    ext: Option<Result<Vec<ExtChoice>, CommandError>>,
-    ext_selected: Option<ExtChoice>,
+    error: Option<CommandError>,
 }
 
 /// One series and its chapters.
@@ -312,10 +96,7 @@ enum Screen {
 
 #[derive(Default)]
 pub struct State {
-    loaded: Option<Result<Loaded, CommandError>>,
-    loading: bool,
-    filter: Option<String>,
-    add: Option<AddForm>,
+    library: Option<Result<Vec<LibrarySeries>, CommandError>>,
     screen: Screen,
     browse: Option<Browse>,
     /// The series being opened, while it loads, or the error opening it.
@@ -333,45 +114,20 @@ impl State {
         self.seq
     }
 
-    fn sources(&self) -> &[MangaSourceRow] {
-        match &self.loaded {
-            Some(Ok((sources, _))) => sources,
+    fn library(&self) -> &[LibrarySeries] {
+        match &self.library {
+            Some(Ok(series)) => series,
             _ => &[],
         }
     }
 
-    fn source_name(&self, id: &str) -> String {
-        self.sources()
-            .iter()
-            .find(|s| s.id == id)
-            .map_or_else(|| id.to_owned(), |s| s.name.clone())
+    fn reload(&self, app: &AppHandle) -> Task<Message> {
+        blocking(app, crate::manga::library_series_list, |r| {
+            wrap(Msg::Loaded(r))
+        })
     }
 
-    fn visible_series(&self) -> Vec<&LibrarySeries> {
-        match &self.loaded {
-            Some(Ok((_, series))) => series
-                .iter()
-                .filter(|s| self.filter.as_ref().is_none_or(|f| &s.source_id == f))
-                .collect(),
-            _ => Vec::new(),
-        }
-    }
-
-    fn reload(&mut self, app: &AppHandle) -> Task<Message> {
-        self.loading = true;
-        blocking(
-            app,
-            |s| {
-                Ok((
-                    crate::manga::sources_list(s)?,
-                    crate::manga::library_series_list(s)?,
-                ))
-            },
-            |r| wrap(Msg::Loaded(r)),
-        )
-    }
-
-    /// Re-reads the open series' progress from the database, without asking its source.
+    /// Re-reads the open series from the database, without asking its source.
     fn refresh_series(&self, app: &AppHandle) -> Task<Message> {
         let Some(view) = &self.series else {
             return Task::none();
@@ -379,13 +135,7 @@ impl State {
         let id = view.series.id;
         blocking(
             app,
-            move |s| {
-                let db = s.db.lock()?;
-                let series = patchouli_db::manga_reader::get_series(&db, id)?
-                    .ok_or_else(|| CommandError::new("This series is no longer in the library."))?;
-                let chapters = patchouli_db::manga_reader::list_chapters(&db, id)?;
-                Ok((series, chapters))
-            },
+            move |s| crate::manga::library_get(s, id),
             move |r| wrap(Msg::SeriesRefreshed(id, r)),
         )
     }
@@ -402,58 +152,42 @@ impl State {
     }
 
     pub fn posters(&self, _data: &Data, out: &mut Vec<String>) {
-        let mut push = |url: &str| {
-            if is_http(url) {
-                out.push(url.to_owned());
-            }
-        };
         match self.screen {
-            Screen::Library => {
-                for s in self.visible_series() {
-                    push(&s.cover_url);
-                }
-            }
+            Screen::Library => out.extend(self.library().iter().map(|s| s.cover_url.clone())),
             Screen::Browse => {
-                if let Some(Browse {
-                    results: Some(Ok(results)),
-                    ..
-                }) = &self.browse
-                {
-                    for r in results {
-                        if let Some(url) = &r.cover_url {
-                            push(url);
-                        }
-                    }
+                if let Some(b) = &self.browse {
+                    out.extend(b.found.iter().map(|s| s.cover_url.clone()));
                 }
             }
             Screen::Series => {
                 if let Some(view) = &self.series {
-                    push(&view.series.cover_url);
+                    out.push(view.series.cover_url.clone());
                     if let Some(Ok(results)) = &view.link_results {
-                        for m in results {
-                            push(&m.image_url);
-                        }
+                        out.extend(results.iter().map(|m| m.image_url.clone()));
                     }
                 }
             }
         }
+        out.retain(|url| !url.is_empty());
+    }
+
+    /// Changes the filters and searches again.
+    fn filter(
+        &mut self,
+        app: &AppHandle,
+        data: &Data,
+        change: impl FnOnce(&mut Filters),
+    ) -> Task<Message> {
+        if let Some(b) = &mut self.browse {
+            change(&mut b.filters);
+        }
+        self.search(app, data, 0)
     }
 
     pub fn update(&mut self, msg: Msg, app: &AppHandle, data: &Data) -> Task<Message> {
         match msg {
             Msg::Loaded(result) => {
-                self.loading = false;
-                if let Ok((sources, _)) = &result
-                    && let Some(id) = &self.filter
-                    && !sources.iter().any(|s| &s.id == id)
-                {
-                    self.filter = None;
-                }
-                self.loaded = Some(result);
-                Task::none()
-            }
-            Msg::Filter(filter) => {
-                self.filter = filter.id;
+                self.library = Some(result);
                 Task::none()
             }
             Msg::Home => {
@@ -461,267 +195,85 @@ impl State {
                 Task::none()
             }
             Msg::BrowseBack => {
-                self.screen = if self.browse.is_some() {
-                    Screen::Browse
-                } else {
-                    Screen::Library
-                };
+                self.screen = Screen::Browse;
                 Task::none()
             }
 
-            Msg::ShowAdd => {
-                self.add = Some(AddForm::default());
-                self.screen = Screen::Library;
-                Task::none()
-            }
-            Msg::CancelAdd => {
-                self.add = None;
-                Task::none()
-            }
-            Msg::AddKind(kind) => {
-                if let Some(form) = &mut self.add {
-                    form.kind = kind;
-                    form.error = None;
-                }
-                Task::none()
-            }
-            Msg::AddAuth(mode) => {
-                if let Some(form) = &mut self.add {
-                    form.auth = mode;
-                }
-                Task::none()
-            }
-            Msg::AddField(field, value) => {
-                if let Some(form) = &mut self.add {
-                    let slot = match field {
-                        Field::Name => &mut form.name,
-                        Field::Url => &mut form.url,
-                        Field::Path => &mut form.path,
-                        Field::Username => &mut form.username,
-                        Field::Password => &mut form.password,
-                        Field::Token => &mut form.token,
-                        Field::ApiKey => &mut form.api_key,
-                        Field::Language => &mut form.language,
-                    };
-                    *slot = value;
-                    form.error = None;
-                }
-                Task::none()
-            }
-            Msg::AddDataSaver(on) => {
-                if let Some(form) = &mut self.add {
-                    form.data_saver = on;
-                }
-                Task::none()
-            }
-            Msg::PickFolder => Task::perform(
-                async {
-                    rfd::AsyncFileDialog::new()
-                        .set_title("Select manga folder")
-                        .pick_folder()
-                        .await
-                        .map(|f| f.path().display().to_string())
-                },
-                |path| wrap(Msg::PickedFolder(path)),
-            ),
-            Msg::PickedFolder(path) => {
-                if let (Some(form), Some(path)) = (&mut self.add, path) {
-                    form.path = path;
-                    form.error = None;
-                }
-                Task::none()
-            }
-            Msg::SubmitAdd => {
-                let Some(form) = &mut self.add else {
-                    return Task::none();
-                };
-                if form.saving {
+            Msg::Browse(source) => {
+                self.screen = Screen::Browse;
+                if self.browse.as_ref().is_some_and(|b| b.source == source) {
                     return Task::none();
                 }
-                let config = match form.config() {
-                    Ok(config) => config,
-                    Err(e) => {
-                        form.error = Some(e);
-                        return Task::none();
-                    }
-                };
-                form.saving = true;
-                form.error = None;
-                let name = form.name.trim().to_owned();
-                let handle = app.clone();
-                blocking(
-                    app,
-                    move |s| crate::manga::source_add(&handle, s, name, config),
-                    |r| wrap(Msg::Added(r)),
-                )
-            }
-            Msg::Added(Ok(row)) => {
-                self.add = None;
-                // Known right away, so browsing it needn't wait for the reload.
-                if let Some(Ok((sources, _))) = &mut self.loaded
-                    && !sources.iter().any(|s| s.id == row.id)
-                {
-                    sources.push(row.clone());
-                }
-                let name = row.name.clone();
-                Task::batch([
-                    self.reload(app),
-                    crate::ui::notify(format!("Added {name}")),
-                    Task::done(wrap(Msg::Browse(row.id))),
-                ])
-            }
-            Msg::Added(Err(e)) => {
-                if let Some(form) = &mut self.add {
-                    form.saving = false;
-                    form.error = Some(e.message);
-                }
-                Task::none()
-            }
-
-            Msg::RemoveSource(id, name) => confirm(
-                "Remove source",
-                &format!(
-                    "Remove {name}? Its series and reading progress are removed from the library. \
-                     Files and servers are not touched."
-                ),
-                "Remove",
-                move || wrap(Msg::RemoveSourceConfirmed(id)),
-            ),
-            Msg::RemoveSourceConfirmed(id) => {
-                if self.browse.as_ref().is_some_and(|b| b.source.id == id) {
-                    self.browse = None;
-                    if self.screen == Screen::Browse {
-                        self.screen = Screen::Library;
-                    }
-                }
-                if self
-                    .series
-                    .as_ref()
-                    .is_some_and(|v| v.series.source_id == id)
-                {
-                    self.series = None;
-                    if self.screen == Screen::Series {
-                        self.screen = Screen::Library;
-                    }
-                }
-                let handle = app.clone();
-                blocking(
-                    app,
-                    move |s| crate::manga::source_remove(&handle, s, id),
-                    Message::Done,
-                )
-            }
-
-            Msg::Browse(source_id) => {
-                let Some(source) = self.sources().iter().find(|s| s.id == source_id).cloned()
-                else {
-                    return Task::none();
-                };
-                let kind = source.kind.parse::<SourceKind>().ok();
-                let config = serde_json::from_str::<SourceConfig>(&source.config_json).ok();
+                // The text is worth looking for on another site; the filters
+                // differ from site to site.
+                let text = self.browse.take().map(|b| b.text).unwrap_or_default();
                 self.browse = Some(Browse {
                     source,
-                    kind,
-                    config: config.clone(),
-                    query: String::new(),
-                    results: None,
+                    options: app.state().manga.source(source).filters(),
+                    text,
+                    filters: Filters::default(),
+                    show_genres: false,
+                    page: 0,
+                    more: false,
+                    found: Vec::new(),
                     loading: false,
-                    ext: None,
-                    ext_selected: None,
+                    error: None,
                 });
-                self.screen = Screen::Browse;
-                let mut tasks = vec![self.run_browse(app)];
-                if kind == Some(SourceKind::Suwayomi)
-                    && let Some(config) = config
-                {
-                    let id = source_id.clone();
-                    tasks.push(future(
-                        app,
-                        move |_| crate::manga::suwayomi_list_sources(config),
-                        move |r| wrap(Msg::ExtSources(id.clone(), r)),
-                    ));
-                }
-                Task::batch(tasks)
+                self.search(app, data, 0)
             }
-            Msg::BrowseQuery(query) => {
+            Msg::Text(text) => {
                 if let Some(b) = &mut self.browse {
-                    b.query = query;
+                    b.text = text;
                 }
                 Task::none()
             }
-            Msg::BrowseSubmit => self.run_browse(app),
-            Msg::Browsed(seq, result) => {
+            Msg::Sort(sort) => self.filter(app, data, |f| f.sort = Some(sort)),
+            Msg::Status(status) => self.filter(app, data, |f| f.status = status.0),
+            Msg::Origin(origin) => self.filter(app, data, |f| f.origin = origin.0),
+            Msg::Genre(id) => self.filter(app, data, |f| cycle_genre(f, id)),
+            Msg::ResetFilters => self.filter(app, data, |f| *f = Filters::default()),
+            Msg::ShowGenres => {
+                if let Some(b) = &mut self.browse {
+                    b.show_genres = !b.show_genres;
+                }
+                Task::none()
+            }
+            Msg::Search => self.search(app, data, 0),
+            Msg::More => {
+                let page = self.browse.as_ref().map_or(0, |b| b.page);
+                self.search(app, data, page)
+            }
+            Msg::Found(seq, result) => {
                 if seq == self.seq
                     && let Some(b) = &mut self.browse
                 {
                     b.loading = false;
-                    b.results = Some(result);
+                    match result {
+                        Ok(results) => {
+                            b.page += 1;
+                            b.more = results.more;
+                            // A series can move to the next page in the meantime.
+                            for series in results.series {
+                                if !b.found.iter().any(|s| s.id == series.id) {
+                                    b.found.push(series);
+                                }
+                            }
+                        }
+                        Err(e) => b.error = Some(e),
+                    }
                 }
                 Task::none()
-            }
-            Msg::ExtSources(source_id, result) => {
-                if let Some(b) = &mut self.browse
-                    && b.source.id == source_id
-                    && b.ext.is_none()
-                {
-                    b.ext = Some(result.map(|list| {
-                        let mut choices = vec![ExtChoice {
-                            id: String::new(),
-                            label: "Server library".into(),
-                        }];
-                        choices.extend(list.into_iter().map(|e| ExtChoice {
-                            label: if e.lang.is_empty() {
-                                e.display_name
-                            } else {
-                                format!("{} ({})", e.display_name, e.lang)
-                            },
-                            id: e.id,
-                        }));
-                        choices
-                    }));
-                }
-                Task::none()
-            }
-            Msg::ExtSelect(choice) => {
-                if let Some(b) = &mut self.browse {
-                    b.ext_selected = (!choice.id.is_empty()).then_some(choice);
-                }
-                // A server library listing doesn't need a query; an extension does.
-                let has_query = self
-                    .browse
-                    .as_ref()
-                    .is_some_and(|b| !b.query.trim().is_empty() || b.ext_selected.is_none());
-                if has_query {
-                    self.run_browse(app)
-                } else {
-                    Task::none()
-                }
             }
 
-            Msg::OpenSeries {
-                source_id,
-                external_id,
-                title,
-                cover,
-            } => {
+            Msg::OpenSeries(found) => {
                 self.series_from_browse = self.screen == Screen::Browse;
                 self.screen = Screen::Series;
                 self.series = None;
-                self.opening = Some((title.clone(), None));
+                self.opening = Some((found.title.clone(), None));
                 let seq = self.next_seq();
                 future(
                     app,
-                    move |app| async move {
-                        crate::manga::series_open(
-                            &app,
-                            app.state(),
-                            source_id,
-                            external_id,
-                            title,
-                            cover,
-                        )
-                        .await
-                    },
+                    move |app| async move { crate::manga::series_open(&app, app.state(), found).await },
                     move |r| wrap(Msg::SeriesOpened(seq, r)),
                 )
             }
@@ -754,16 +306,9 @@ impl State {
                     return Task::none();
                 };
                 match result {
-                    Ok((series, fresh)) => {
+                    Ok((series, chapters)) => {
                         view.series = series;
-                        let fresh: HashMap<i64, LibraryChapter> =
-                            fresh.into_iter().map(|c| (c.id, c)).collect();
-                        // Keep the reading order; only progress changes.
-                        for chapter in &mut view.chapters {
-                            if let Some(f) = fresh.get(&chapter.id) {
-                                *chapter = f.clone();
-                            }
-                        }
+                        view.chapters = chapters;
                     }
                     Err(_) => {
                         // Removed elsewhere.
@@ -809,7 +354,7 @@ impl State {
             Msg::SeriesRemoved(result) => match result {
                 Ok(()) => {
                     self.series = None;
-                    self.screen = if self.series_from_browse && self.browse.is_some() {
+                    self.screen = if self.series_from_browse {
                         Screen::Browse
                     } else {
                         Screen::Library
@@ -861,15 +406,13 @@ impl State {
                 blocking(
                     app,
                     move |s| crate::manga::series_link_tracker(&handle, s, series_id, manga_id),
-                    move |r| wrap(Msg::Linked(manga_id, r)),
+                    |r| wrap(Msg::Linked(r)),
                 )
             }
-            Msg::Linked(manga_id, result) => {
+            Msg::Linked(result) => {
                 if let Some(view) = &mut self.series {
                     view.linking = false;
                     if result.is_ok() {
-                        view.series.tracker_manga_id = manga_id;
-                        view.series.tracker_service = manga_id.map(|_| data.settings.sync_service);
                         view.link_results = None;
                     }
                 }
@@ -878,281 +421,144 @@ impl State {
         }
     }
 
-    /// Lists or searches the browsed source.
-    fn run_browse(&mut self, app: &AppHandle) -> Task<Message> {
+    /// Searches the browsed source; page 0 starts over.
+    fn search(&mut self, app: &AppHandle, data: &Data, page: u32) -> Task<Message> {
         let seq = self.next_seq();
         let Some(b) = &mut self.browse else {
             return Task::none();
         };
-        b.loading = true;
-        let query = b.query.trim().to_owned();
-        if let (Some(ext), Some(config)) = (&b.ext_selected, &b.config) {
-            let config = config.clone();
-            let ext_id = ext.id.clone();
-            return future(
-                app,
-                move |_| crate::manga::suwayomi_search_source(config, ext_id, query),
-                move |r| wrap(Msg::Browsed(seq, r)),
-            );
+        if page == 0 {
+            b.found.clear();
+            b.more = false;
         }
-        let source_id = b.source.id.clone();
-        let query = (!query.is_empty()).then_some(query);
+        b.page = page;
+        b.loading = true;
+        b.error = None;
+        let source = b.source;
+        let query = Query {
+            text: b.text.trim().to_owned(),
+            filters: b.filters.clone(),
+            adult: !data.settings.app_hide_nsfw,
+            page,
+        };
         future(
             app,
-            move |app| async move { crate::manga::source_browse(app.state(), source_id, query).await },
-            move |r| wrap(Msg::Browsed(seq, r)),
+            move |app| async move { Ok(app.state().manga.source(source).search(&query).await?) },
+            move |r| wrap(Msg::Found(seq, r)),
         )
     }
 
     // --- Views -------------------------------------------------------------------------
 
     pub fn view<'a>(&'a self, data: &'a Data) -> Element<'a, Message> {
-        match self.screen {
-            Screen::Library => self.view_library(data),
-            Screen::Browse => match &self.browse {
-                Some(b) => self.view_browse(b, data),
-                None => self.view_library(data),
-            },
-            Screen::Series => self.view_series(data),
+        match (self.screen, &self.browse) {
+            (Screen::Series, _) => self.view_series(data),
+            (Screen::Browse, Some(b)) => self.view_browse(b, data),
+            _ => self.view_library(data),
         }
     }
 
     fn view_library<'a>(&'a self, data: &'a Data) -> Element<'a, Message> {
-        let add = widgets::btn_icon(
-            Icon::Plus,
-            "Add source",
-            (self.add.is_none()).then(|| wrap(Msg::ShowAdd)),
-        );
-        let mut page = column![widgets::header("Manga Library", vec![add.into()])].spacing(16);
-
-        if let Some(form) = &self.add {
-            page = page.push(add_form(form));
-        }
-
-        let (sources, series) = match &self.loaded {
-            None => return widgets::page(page.push(widgets::empty("Loading…"))),
-            Some(Err(e)) => return widgets::page(page.push(widgets::error_notice(&e.message))),
-            Some(Ok(loaded)) => loaded,
-        };
-
-        if sources.is_empty() {
-            if self.add.is_none() {
-                page = page.push(
-                    column![
-                        widgets::empty("Add a source to get started."),
-                        widgets::muted(
-                            "A source is a folder of manga on this computer, or a Suwayomi, \
-                             Komga, OPDS or MangaDex server."
-                        )
-                        .size(14),
-                        widgets::primary("Add source", Some(wrap(Msg::ShowAdd))),
-                    ]
-                    .spacing(12),
-                );
+        let sites = SourceKind::ALL
+            .into_iter()
+            .map(|kind| {
+                widgets::btn_icon(Icon::Search, kind.name(), Some(wrap(Msg::Browse(kind)))).into()
+            })
+            .collect();
+        let page = column![widgets::header("Manga Library", sites)].spacing(16);
+        widgets::page(match &self.library {
+            None => page.push(widgets::empty("Loading…")),
+            Some(Err(e)) => page.push(widgets::error_notice(&e.message)),
+            Some(Ok(series)) if series.is_empty() => page.push(widgets::empty(
+                "Nothing here yet. Pick a site above and open a series to add it.",
+            )),
+            Some(Ok(series)) => {
+                let cards = series
+                    .iter()
+                    .filter_map(|s| {
+                        let source: SourceKind = s.source_id.parse().ok()?;
+                        Some(series_card(
+                            data,
+                            source.name(),
+                            Series {
+                                source,
+                                id: s.external_id.clone(),
+                                title: s.title.clone(),
+                                cover_url: s.cover_url.clone(),
+                            },
+                        ))
+                    })
+                    .collect();
+                page.push(widgets::grid(cards, data.width - 56.0, 150.0, 14.0))
             }
-            return widgets::page(page);
-        }
-
-        // Sources.
-        let mut list = column![].spacing(0);
-        for source in sources {
-            let count = series.iter().filter(|s| s.source_id == source.id).count();
-            let kind = source
-                .kind
-                .parse::<SourceKind>()
-                .map_or_else(|_| source.kind.clone(), |k| k.display_name().to_owned());
-            let line = row![
-                icons::icon(source_icon(&source.kind), 16.0),
-                text(source.name.clone()).font(widgets::BOLD),
-                widgets::badge(kind),
-                widgets::small(format::plural(count, "series", "series")),
-                widgets::spacer(),
-                widgets::btn_icon(
-                    Icon::Search,
-                    "Browse",
-                    Some(wrap(Msg::Browse(source.id.clone())))
-                )
-                .padding([4, 12]),
-                widgets::icon_button(
-                    Icon::Close,
-                    "Remove source",
-                    Some(wrap(Msg::RemoveSource(
-                        source.id.clone(),
-                        source.name.clone()
-                    ))),
-                ),
-            ]
-            .spacing(12)
-            .align_y(Alignment::Center);
-            list = list.push(container(line).padding([8, 4]).width(Length::Fill));
-            list = list.push(widgets::divider());
-        }
-        page = page.push(widgets::section("Sources", list));
-
-        // Series.
-        let mut filters = vec![SourceFilter {
-            id: None,
-            label: "All sources".into(),
-        }];
-        filters.extend(sources.iter().map(|s| SourceFilter {
-            id: Some(s.id.clone()),
-            label: s.name.clone(),
-        }));
-        let selected = filters
-            .iter()
-            .find(|f| f.id == self.filter)
-            .cloned()
-            .or_else(|| filters.first().cloned());
-        let visible = self.visible_series();
-        let head = row![
-            widgets::h2("Series"),
-            widgets::small(visible.len().to_string()),
-            widgets::spacer(),
-            widgets::select(filters, selected, |f| wrap(Msg::Filter(f))),
-        ]
-        .spacing(12)
-        .align_y(Alignment::Center);
-        page = page.push(head);
-
-        if visible.is_empty() {
-            page = page.push(widgets::empty(if series.is_empty() {
-                "No series yet. Browse a source and open a series to add it."
-            } else {
-                "No series from this source yet."
-            }));
-        } else {
-            let cards = visible
-                .into_iter()
-                .map(|s| {
-                    series_card(
-                        data,
-                        &s.cover_url,
-                        &s.title,
-                        self.source_name(&s.source_id),
-                        wrap(Msg::OpenSeries {
-                            source_id: s.source_id.clone(),
-                            external_id: s.external_id.clone(),
-                            title: s.title.clone(),
-                            cover: s.cover_url.clone(),
-                        }),
-                    )
-                })
-                .collect();
-            page = page.push(widgets::grid(cards, data.width - 56.0, 150.0, 14.0));
-        }
-        widgets::page(page)
+        })
     }
 
     fn view_browse<'a>(&'a self, b: &'a Browse, data: &'a Data) -> Element<'a, Message> {
         let back = widgets::btn_icon(Icon::ChevronLeft, "Library", Some(wrap(Msg::Home)));
-        let mut page = column![widgets::header(&b.source.name, vec![back.into()])].spacing(16);
-
-        let placeholder = match &b.ext_selected {
-            Some(ext) => format!("Search {}", ext.label),
-            None => format!("Search {}", b.source.name),
-        };
-        let mut bar = row![
-            widgets::input(&placeholder, &b.query)
-                .on_input(|q| wrap(Msg::BrowseQuery(q)))
-                .on_submit(wrap(Msg::BrowseSubmit))
+        let sites = SourceKind::ALL.map(|kind| (kind, kind.name()));
+        let search = row![
+            widgets::segmented(&sites, b.source, |kind| wrap(Msg::Browse(kind))),
+            widgets::input("Search by title", &b.text)
+                .on_input(|q| wrap(Msg::Text(q)))
+                .on_submit(wrap(Msg::Search))
                 .width(Length::Fill),
+            widgets::primary("Search", (!b.loading).then(|| wrap(Msg::Search))),
         ]
         .spacing(8)
         .align_y(Alignment::Center);
-        if b.kind == Some(SourceKind::Suwayomi) {
-            match &b.ext {
-                None => bar = bar.push(widgets::small("Loading extensions…")),
-                Some(Ok(choices)) => {
-                    let selected = b.ext_selected.clone().or_else(|| choices.first().cloned());
-                    bar = bar.push(
-                        widgets::select(choices.as_slice(), selected, |c| wrap(Msg::ExtSelect(c)))
-                            .width(260),
-                    );
-                }
-                Some(Err(_)) => bar = bar.push(widgets::small("Extensions unavailable")),
-            }
-        }
-        bar = bar.push(widgets::primary(
-            "Search",
-            (!b.loading).then(|| wrap(Msg::BrowseSubmit)),
-        ));
-        page = page.push(bar);
-        if let Some(Err(e)) = &b.ext {
-            page = page.push(widgets::small(format!(
-                "Couldn't list this server's extensions: {}",
-                e.message
-            )));
+
+        let mut page = column![
+            widgets::header("Find manga", vec![back.into()]),
+            search,
+            view_filters(b)
+        ]
+        .spacing(16);
+        if b.show_genres {
+            page = page.push(view_genres(b));
         }
 
-        match &b.results {
-            _ if b.loading => page = page.push(widgets::empty("Loading…")),
-            None => {}
-            Some(Err(e)) => {
-                page = page.push(
-                    row![
-                        widgets::error_notice(&e.message),
-                        widgets::btn("Try again", Some(wrap(Msg::BrowseSubmit))),
-                    ]
-                    .spacing(12)
-                    .align_y(Alignment::Center),
-                );
-            }
-            Some(Ok(results)) if results.is_empty() => {
-                page = page.push(widgets::empty(if b.query.trim().is_empty() {
-                    "Nothing here yet. Try a search."
-                } else {
-                    "No series found."
-                }));
-            }
-            Some(Ok(results)) => {
-                let cards = results
-                    .iter()
-                    .map(|r| {
-                        let cover = summary_cover(r);
-                        let detail = match r.unread_count {
-                            Some(n) if n > 0 => format!("{n} unread"),
-                            _ if r.in_library => "In library".into(),
-                            _ => String::new(),
-                        };
-                        series_card(
-                            data,
-                            &cover,
-                            &r.title,
-                            detail,
-                            wrap(Msg::OpenSeries {
-                                source_id: r.source_id.clone(),
-                                external_id: r.id.clone(),
-                                title: r.title.clone(),
-                                cover: cover.clone(),
-                            }),
-                        )
-                    })
-                    .collect();
-                page = page.push(widgets::grid(cards, data.width - 56.0, 150.0, 14.0));
-            }
+        if !b.found.is_empty() {
+            let cards = b
+                .found
+                .iter()
+                .map(|s| {
+                    let saved = self
+                        .library()
+                        .iter()
+                        .any(|l| l.source_id == s.source.as_str() && l.external_id == s.id);
+                    series_card(data, if saved { "In library" } else { "" }, s.clone())
+                })
+                .collect();
+            page = page.push(widgets::grid(cards, data.width - 56.0, 150.0, 14.0));
+        }
+        if b.loading {
+            page = page.push(widgets::empty("Loading…"));
+        } else if let Some(e) = &b.error {
+            page = page.push(
+                row![
+                    widgets::error_notice(&e.message),
+                    widgets::btn("Try again", Some(wrap(Msg::More))),
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center),
+            );
+        } else if b.more {
+            page = page.push(
+                container(widgets::btn("Load more", Some(wrap(Msg::More)))).center_x(Length::Fill),
+            );
+        } else if b.found.is_empty() {
+            page = page.push(widgets::empty("No series match."));
         }
         widgets::page(page)
     }
 
     fn view_series<'a>(&'a self, data: &'a Data) -> Element<'a, Message> {
-        let back_label = if self.series_from_browse && self.browse.is_some() {
-            "Back"
+        let back = if self.series_from_browse {
+            widgets::btn_icon(Icon::ChevronLeft, "Back", Some(wrap(Msg::BrowseBack)))
         } else {
-            "Library"
+            widgets::btn_icon(Icon::ChevronLeft, "Library", Some(wrap(Msg::Home)))
         };
-        let back_to = if self.series_from_browse && self.browse.is_some() {
-            Screen::Browse
-        } else {
-            Screen::Library
-        };
-        let back = widgets::btn_icon(
-            Icon::ChevronLeft,
-            back_label,
-            Some(match back_to {
-                Screen::Browse => wrap(Msg::BrowseBack),
-                _ => wrap(Msg::Home),
-            }),
-        );
 
         let Some(view) = &self.series else {
             let (title, error) = match &self.opening {
@@ -1209,7 +615,7 @@ impl State {
         };
         let info = column![
             widgets::h1(series.title.clone()),
-            widgets::muted(self.source_name(&series.source_id)),
+            widgets::muted(source_name(series)),
             widgets::small(format!(
                 "{} · {} read",
                 format::plural(chapters.len(), "chapter", "chapters"),
@@ -1222,7 +628,11 @@ impl State {
         .spacing(12)
         .width(Length::Fill);
 
-        let top = row![cover(data, &series.cover_url, &series.title, 180.0), info].spacing(24);
+        let top = row![
+            widgets::poster(&data.posters, &series.cover_url, &series.title, 180.0),
+            info
+        ]
+        .spacing(24);
         let mut page = column![
             row![widgets::spacer(), back].align_y(Alignment::Center),
             top
@@ -1286,22 +696,17 @@ impl State {
     }
 
     fn view_link<'a>(&'a self, view: &'a SeriesView, data: &'a Data) -> Element<'a, Message> {
-        let service = match data.settings.sync_service {
-            patchouli_core::ServiceId::AniList => "AniList",
-            patchouli_core::ServiceId::MyAnimeList => "MyAnimeList",
-            patchouli_core::ServiceId::Kitsu => "Kitsu",
-        };
+        let service = data.settings.sync_service;
+        let linked = view
+            .series
+            .tracker_manga_id
+            .filter(|_| view.series.tracker_service == Some(service));
+        let service = service.name();
         let mut col = column![widgets::label("Tracker")].spacing(8);
-        if let Some(id) = view.series.tracker_manga_id {
-            let linked_to = match view.series.tracker_service {
-                Some(patchouli_core::ServiceId::AniList) => "AniList",
-                Some(patchouli_core::ServiceId::MyAnimeList) => "MyAnimeList",
-                Some(patchouli_core::ServiceId::Kitsu) => "Kitsu",
-                None => service,
-            };
+        if let Some(id) = linked {
             col = col.push(
                 row![
-                    text(format!("Linked to {linked_to} #{id}")),
+                    text(format!("Linked to {service} #{id}")),
                     widgets::link("Unlink", wrap(Msg::Link(None))),
                 ]
                 .spacing(12)
@@ -1387,206 +792,108 @@ impl State {
 
 // --- Pieces ------------------------------------------------------------------------
 
-fn add_form<'a>(form: &'a AddForm) -> Element<'a, Message> {
-    let field = |f: Field| move |v: String| wrap(Msg::AddField(f, v));
-    let kind = form.kind.0;
-    let mut col = column![
-        row![
-            widgets::h3("Add source"),
-            widgets::spacer(),
-            widgets::icon_button(Icon::Close, "Cancel", Some(wrap(Msg::CancelAdd))),
-        ]
-        .align_y(Alignment::Center),
-        widgets::field(
-            "Type",
-            widgets::select(&KINDS[..], Some(form.kind), |k| wrap(Msg::AddKind(k))),
-            None,
-        ),
-        widgets::field(
-            "Name",
-            widgets::input(kind.display_name(), &form.name).on_input(field(Field::Name)),
-            Some("Optional."),
-        ),
+/// Not chosen, then included, then left out, then not chosen again.
+fn cycle_genre(filters: &mut Filters, id: &'static str) {
+    match filters.genres.get(id) {
+        None => {
+            filters.genres.insert(id, true);
+        }
+        Some(true) => {
+            filters.genres.insert(id, false);
+        }
+        Some(false) => {
+            filters.genres.remove(id);
+        }
+    }
+}
+
+/// `any`, then every option.
+fn choices<T: Copy>(
+    any: &'static str,
+    options: &[T],
+    name: impl Fn(T) -> &'static str,
+) -> Vec<Choice<T>> {
+    std::iter::once(Choice(None, any))
+        .chain(options.iter().map(|&o| Choice(Some(o), name(o))))
+        .collect()
+}
+
+fn view_filters(b: &Browse) -> Element<'_, Message> {
+    let mut bar = Row::new().spacing(8).align_y(Alignment::Center);
+    // Title searches list the best matches first.
+    if b.text.trim().is_empty() {
+        let sort = b.filters.sort.or(b.options.sorts.first().copied());
+        bar = bar.push(widgets::select(b.options.sorts, sort, |s| {
+            wrap(Msg::Sort(s))
+        }));
+    }
+    let statuses = choices("Any status", b.options.statuses, Status::name);
+    let status = statuses.iter().copied().find(|c| c.0 == b.filters.status);
+    let origins = choices("Any origin", &Origin::ALL, Origin::name);
+    let origin = origins.iter().copied().find(|c| c.0 == b.filters.origin);
+    let genres = match b.filters.genres.len() {
+        0 => "Genres".to_owned(),
+        n => format!("Genres · {n}"),
+    };
+    bar = bar
+        .push(widgets::select(statuses, status, |s| wrap(Msg::Status(s))))
+        .push(widgets::select(origins, origin, |o| wrap(Msg::Origin(o))))
+        .push(widgets::btn_icon(
+            if b.show_genres {
+                Icon::ChevronUp
+            } else {
+                Icon::ChevronDown
+            },
+            &genres,
+            Some(wrap(Msg::ShowGenres)),
+        ));
+    if b.filters != Filters::default() {
+        bar = bar.push(widgets::ghost("Reset", Some(wrap(Msg::ResetFilters))));
+    }
+    bar.wrap().into()
+}
+
+fn view_genres(b: &Browse) -> Element<'_, Message> {
+    let chips = b.options.genres.iter().map(|&(name, id)| {
+        let wanted = b.filters.genres.get(id).copied();
+        let mut label = row![].spacing(4).align_y(Alignment::Center);
+        match wanted {
+            Some(true) => label = label.push(icons::colored(Icon::Check, 12.0, |t| t.success)),
+            Some(false) => label = label.push(icons::colored(Icon::Close, 12.0, |t| t.danger)),
+            None => {}
+        }
+        button(label.push(text(name).size(12)))
+            .padding([4, 12])
+            .style(if wanted.is_some() {
+                theme::secondary_active
+            } else {
+                theme::secondary
+            })
+            .on_press(wrap(Msg::Genre(id)))
+            .into()
+    });
+    column![
+        widgets::small("Click a genre to include it, and again to leave it out."),
+        Row::with_children(chips).spacing(8).wrap(),
     ]
-    .spacing(12);
-
-    match kind {
-        SourceKind::Local => {
-            col = col.push(widgets::field(
-                "Folder",
-                row![
-                    widgets::input("C:\\Manga", &form.path)
-                        .on_input(field(Field::Path))
-                        .width(Length::Fill),
-                    widgets::btn_icon(Icon::Folder, "Browse…", Some(wrap(Msg::PickFolder))),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
-                Some("One subfolder or archive per series; CBZ, CBR, ZIP, RAR, 7z, PDF and EPUB work."),
-            ));
-        }
-        SourceKind::MangaDex => {
-            col = col.push(widgets::field(
-                "Language",
-                widgets::input("en", &form.language)
-                    .on_input(field(Field::Language))
-                    .width(120),
-                Some("Chapters in this language are listed."),
-            ));
-            col = col.push(widgets::field(
-                "",
-                widgets::toggle(
-                    "Data saver",
-                    Some("Smaller, compressed pages."),
-                    form.data_saver,
-                    Some(Box::new(|on| wrap(Msg::AddDataSaver(on)))),
-                ),
-                None,
-            ));
-        }
-        SourceKind::MangaFire => {
-            col = col.push(widgets::field(
-                "Language",
-                widgets::input("en", &form.language)
-                    .on_input(field(Field::Language))
-                    .width(120),
-                Some("One of en, es, es-419, fr, ja, pt, pt-BR."),
-            ));
-        }
-        SourceKind::MangaKatana | SourceKind::Atsumaru => {
-            col = col.push(widgets::field(
-                "",
-                widgets::muted("Reads the website directly. Nothing to set up."),
-                None,
-            ));
-        }
-        SourceKind::Suwayomi | SourceKind::Opds | SourceKind::Komga => {
-            let example = match kind {
-                SourceKind::Suwayomi => "http://localhost:4567",
-                SourceKind::Komga => "http://localhost:25600",
-                _ => "https://example.com/opds",
-            };
-            col = col.push(widgets::field(
-                "Address",
-                widgets::input(example, &form.url).on_input(field(Field::Url)),
-                None,
-            ));
-            col = col.push(widgets::field(
-                "Sign-in",
-                widgets::select(&AUTH_MODES[..], Some(form.auth), |m| wrap(Msg::AddAuth(m))),
-                None,
-            ));
-            match form.auth {
-                AuthMode::None => {}
-                AuthMode::Basic => {
-                    col = col.push(widgets::field(
-                        "Username",
-                        widgets::input("", &form.username).on_input(field(Field::Username)),
-                        None,
-                    ));
-                    col = col.push(widgets::field(
-                        "Password",
-                        widgets::input("", &form.password)
-                            .secure(true)
-                            .on_input(field(Field::Password)),
-                        None,
-                    ));
-                }
-                AuthMode::Bearer => {
-                    col = col.push(widgets::field(
-                        "Token",
-                        widgets::input("", &form.token)
-                            .secure(true)
-                            .on_input(field(Field::Token)),
-                        None,
-                    ));
-                }
-                AuthMode::ApiKey => {
-                    col = col.push(widgets::field(
-                        "API key",
-                        widgets::input("", &form.api_key)
-                            .secure(true)
-                            .on_input(field(Field::ApiKey)),
-                        Some("Sent as the X-API-Key header (Komga)."),
-                    ));
-                }
-            }
-        }
-    }
-
-    if let Some(e) = &form.error {
-        col = col.push(widgets::error_notice(e));
-    }
-    col = col.push(
-        row![
-            widgets::spacer(),
-            widgets::ghost("Cancel", Some(wrap(Msg::CancelAdd))),
-            widgets::primary(
-                if form.saving {
-                    "Adding…"
-                } else {
-                    "Add source"
-                },
-                (!form.saving).then(|| wrap(Msg::SubmitAdd)),
-            ),
-        ]
-        .spacing(8),
-    );
-    widgets::panel(col).width(Length::Fill).into()
-}
-
-fn source_icon(kind: &str) -> Icon {
-    match kind.parse::<SourceKind>() {
-        Ok(SourceKind::Local) => Icon::Folder,
-        _ => Icon::Shelf,
-    }
-}
-
-fn is_http(url: &str) -> bool {
-    url.starts_with("https://") || url.starts_with("http://")
-}
-
-/// A summary's cover: its URL, or its local file.
-fn summary_cover(summary: &SeriesSummary) -> String {
-    summary
-        .cover_url
-        .clone()
-        .or_else(|| summary.cover_path.as_ref().map(|p| p.display().to_string()))
-        .unwrap_or_default()
-}
-
-/// A cover from the poster cache (http), a local file, or the title's initial.
-fn cover<'a>(data: &Data, src: &str, title: &str, width: f32) -> Element<'a, Message> {
-    if src.is_empty() || is_http(src) {
-        return widgets::poster(&data.posters, src, title, width);
-    }
-    let path = src.strip_prefix("file://").unwrap_or(src);
-    container(stack![
-        widgets::poster(&data.posters, "", title, width),
-        image(image::Handle::from_path(path))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .content_fit(iced::ContentFit::Cover)
-            .border_radius(8),
-    ])
-    .width(Length::Fixed(width))
-    .height(Length::Fixed(width * 1.5))
-    .clip(true)
+    .spacing(8)
     .into()
 }
 
-fn series_card<'a>(
-    data: &Data,
-    cover_src: &str,
-    title: &str,
-    detail: String,
-    on_press: Message,
-) -> Element<'a, Message> {
-    let open = button(
+fn source_name(series: &LibrarySeries) -> &str {
+    series
+        .source_id
+        .parse()
+        .map_or(series.source_id.as_str(), |kind: SourceKind| kind.name())
+}
+
+/// Opens the series when clicked.
+fn series_card<'a>(data: &Data, detail: &'static str, series: Series) -> Element<'a, Message> {
+    button(
         container(
             column![
-                cover(data, cover_src, title, CARD_WIDTH),
-                text(title.to_owned()).font(widgets::BOLD).size(14),
+                widgets::poster(&data.posters, &series.cover_url, &series.title, CARD_WIDTH),
+                text(series.title.clone()).font(widgets::BOLD).size(14),
                 widgets::small(detail),
             ]
             .spacing(8),
@@ -1597,8 +904,8 @@ fn series_card<'a>(
     )
     .padding(0)
     .style(theme::bare)
-    .on_press(on_press);
-    open.into()
+    .on_press(wrap(Msg::OpenSeries(series)))
+    .into()
 }
 
 /// `12`, or `12.5`.
@@ -1706,34 +1013,13 @@ mod tests {
     }
 
     #[test]
-    fn local_source_needs_a_folder() {
-        let form = AddForm::default();
-        assert!(form.config().is_err());
-        let form = AddForm {
-            path: "C:\\Manga".into(),
-            ..AddForm::default()
-        };
-        let config = form.config().unwrap();
-        assert_eq!(config.kind, SourceKind::Local);
-        assert!(config.id.is_empty());
-    }
-
-    #[test]
-    fn remote_source_carries_auth() {
-        let form = AddForm {
-            kind: Kind(SourceKind::Komga),
-            url: "http://localhost:25600".into(),
-            auth: AuthMode::ApiKey,
-            api_key: "abc".into(),
-            ..AddForm::default()
-        };
-        let config = form.config().unwrap();
-        assert_eq!(config.base_url.as_deref(), Some("http://localhost:25600"));
-        assert!(matches!(config.auth, AuthConfig::ApiKey { ref key, .. } if key == "abc"));
-        let missing = AddForm {
-            kind: Kind(SourceKind::Suwayomi),
-            ..AddForm::default()
-        };
-        assert!(missing.config().is_err());
+    fn genres_cycle_through_include_exclude_and_off() {
+        let mut filters = Filters::default();
+        cycle_genre(&mut filters, "action");
+        assert_eq!(filters.genre_ids(true), ["action"]);
+        cycle_genre(&mut filters, "action");
+        assert_eq!(filters.genre_ids(false), ["action"]);
+        cycle_genre(&mut filters, "action");
+        assert_eq!(filters, Filters::default());
     }
 }

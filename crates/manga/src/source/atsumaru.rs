@@ -8,367 +8,290 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use reqwest::Client;
 use serde::Deserialize;
-use serde_json::Value;
 
-use super::web;
-use super::{MangaSource, build_http_client, normalize_base_url};
+use super::{MangaSource, download, json};
 use crate::error::{MangaError, Result};
 use crate::model::{
-    ChapterInfo, PageData, PageDescriptor, PageDim, SeriesDetail, SeriesSummary,
-    SourceCapabilities, SourceConfig, SourceKind,
+    Chapter, FilterOptions, Genre, Origin, Page, Query, Results, Series, Sort, SourceKind, Status,
+    TrackerIds,
 };
 
-pub const ATSUMARU_BASE: &str = "https://atsu.moe";
+const SITE: &str = "https://atsu.moe";
+const CDN: &str = "https://cdn.atsu.moe";
+const PAGE_SIZE: u32 = 40;
 
-const BROWSE_LIMIT: u32 = 40;
-/// The site's data spells Manhwa "Manwha".
-const BROWSE_TYPES: &str = "Manga,Manwha,Manhua,OEL";
-
-pub struct AtsumaruSource {
-    config: SourceConfig,
-    base_url: String,
-    /// `https://cdn.atsu.moe`
-    cdn_origin: String,
+pub struct Atsumaru {
     client: Client,
 }
 
-impl AtsumaruSource {
-    pub fn new(config: SourceConfig) -> Result<Self> {
-        let base_url = normalize_base_url(config.base_url.as_deref().unwrap_or(ATSUMARU_BASE))?;
-        let host = url::Url::parse(&base_url)
-            .ok()
-            .and_then(|u| u.host_str().map(str::to_owned))
-            .ok_or_else(|| MangaError::InvalidConfig(format!("bad Atsumaru URL {base_url}")))?;
-        Ok(Self {
-            config,
-            base_url,
-            cdn_origin: format!("https://cdn.{host}"),
-            client: build_http_client()?,
-        })
+impl Atsumaru {
+    pub fn new(client: Client) -> Self {
+        Self { client }
     }
 
-    fn error(&self, message: impl Into<String>) -> MangaError {
-        MangaError::Source {
-            source_name: self.config.name.clone(),
-            message: message.into(),
-        }
-    }
-
-    /// A CDN path from the API: `posters/a.jpg` or `/static/pages/…`.
-    fn cdn_url(&self, path: &str) -> String {
-        if path.starts_with("http://") || path.starts_with("https://") {
-            path.to_owned()
-        } else if path.starts_with('/') {
-            format!("{}{path}", self.cdn_origin)
-        } else {
-            format!("{}/static/{path}", self.cdn_origin)
-        }
-    }
-
-    fn summary(&self, id: String, title: String, cover: Option<String>) -> SeriesSummary {
-        SeriesSummary {
-            id,
-            source_id: self.config.id.clone(),
-            title,
-            cover_url: cover.map(|c| self.cdn_url(&c)),
-            cover_path: None,
-            unread_count: None,
-            in_library: false,
-        }
-    }
-
-    async fn manga_page(&self, series_id: &str) -> Result<MangaPage> {
-        let url = format!("{}/api/manga/page", self.base_url);
-        let body: MangaPageResponse =
-            web::get_json(&self.client, &url, &[("id", series_id)]).await?;
+    async fn manga(&self, series_id: &str) -> Result<Manga> {
+        let url = format!("{SITE}/api/manga/page");
+        let body: MangaResponse = json(self.client.get(url).query(&[("id", series_id)])).await?;
         Ok(body.manga_page)
     }
 }
 
-/// Posters come as AVIF too, which the reader can't decode; the plain image is a JPEG.
-fn jpeg_poster(medium: &str) -> String {
-    medium
-        .replace("-medium.avif", ".jpg")
-        .replace("-large.avif", ".jpg")
-        .replace("-small.avif", ".jpg")
+/// The search index's filter expression.
+fn filter_by(query: &Query) -> String {
+    let filters = &query.filters;
+    let mut parts = vec!["medium:!=[`Novel`]".to_owned(), "hidden:!=true".into()];
+    if !query.adult {
+        parts.push("isAdult:=false".into());
+    }
+    if let Some(status) = filters.status {
+        parts.push(format!(
+            "status:=[`{}`]",
+            match status {
+                Status::Ongoing => "Ongoing",
+                Status::Completed => "Completed",
+                Status::Hiatus => "Hiatus",
+                Status::Cancelled => "Canceled",
+            }
+        ));
+    }
+    if let Some(origin) = filters.origin {
+        parts.push(format!(
+            "type:=[{}]",
+            match origin {
+                Origin::Manga => "`Manga`",
+                // The site's data spells it both ways.
+                Origin::Manhwa => "`Manhwa`,`Manwha`",
+                Origin::Manhua => "`Manhua`",
+            }
+        ));
+    }
+    parts.extend(
+        filters
+            .genre_ids(true)
+            .iter()
+            .map(|id| format!("genreIds:=`{id}`")),
+    );
+    parts.extend(
+        filters
+            .genre_ids(false)
+            .iter()
+            .map(|id| format!("genreIds:!=`{id}`")),
+    );
+    if query.text.trim().is_empty() && filters.sort == Some(Sort::Rating) {
+        parts.push("mbRating:>0".into());
+    }
+    parts.join(" && ")
+}
+
+/// A CDN path from the API: `posters/a.jpg` or `/static/pages/…`.
+fn cdn_url(path: &str) -> String {
+    if path.starts_with("http") {
+        path.to_owned()
+    } else if path.starts_with('/') {
+        format!("{CDN}{path}")
+    } else {
+        format!("{CDN}/static/{path}")
+    }
+}
+
+/// The search returns AVIF posters, which can't be decoded; the original is a JPEG.
+fn jpeg_poster(poster: &str) -> String {
+    poster.replace("-medium.avif", ".jpg")
 }
 
 #[async_trait]
-impl MangaSource for AtsumaruSource {
-    fn id(&self) -> &str {
-        &self.config.id
-    }
-
-    fn kind(&self) -> SourceKind {
-        SourceKind::Atsumaru
-    }
-
-    fn name(&self) -> &str {
-        &self.config.name
-    }
-
-    fn capabilities(&self) -> SourceCapabilities {
-        SourceCapabilities {
-            can_search: true,
-            can_browse_library: true,
-            can_sync_progress: false,
-            can_list_extensions: false,
-            supports_page_streaming: true,
+impl MangaSource for Atsumaru {
+    fn filters(&self) -> FilterOptions {
+        FilterOptions {
+            sorts: &[
+                Sort::Trending,
+                Sort::Popular,
+                Sort::Newest,
+                Sort::Rating,
+                Sort::Title,
+            ],
+            statuses: &[
+                Status::Ongoing,
+                Status::Completed,
+                Status::Hiatus,
+                Status::Cancelled,
+            ],
+            genres: GENRES,
         }
     }
 
-    /// Today's most popular titles.
-    async fn list_library(&self) -> Result<Vec<SeriesSummary>> {
-        let url = format!("{}/api/home2/popular", self.base_url);
-        let limit = BROWSE_LIMIT.to_string();
-        let body: BrowseResponse = web::get_json(
-            &self.client,
-            &url,
-            &[
-                ("offset", "0"),
-                ("limit", &limit),
-                ("types", BROWSE_TYPES),
-                ("mediums", "Comic"),
-                ("timeframe", "daily"),
-            ],
-        )
-        .await?;
-        Ok(body
-            .items
-            .into_iter()
-            .map(|m| {
-                let cover = m.image.or(m.poster_medium.as_deref().map(jpeg_poster));
-                self.summary(m.id, m.title, cover)
-            })
-            .collect())
-    }
-
-    async fn search(&self, query: &str, page: u32) -> Result<Vec<SeriesSummary>> {
-        let url = format!("{}/collections/manga/documents/search", self.base_url);
-        let page = (page + 1).to_string();
-        let per_page = BROWSE_LIMIT.to_string();
-        let body: SearchResponse = web::get_json(
-            &self.client,
-            &url,
-            &[
-                ("q", if query.is_empty() { "*" } else { query }),
-                ("query_by", "title,englishTitle,otherNames,authors,acronyms"),
-                ("query_by_weights", "4,3,2,2,1"),
-                ("num_typos", "4,3,2,1,0"),
-                ("prefix", "true,true,true,true,false"),
-                ("infix", "off,off,fallback,off,off"),
-                ("include_fields", "id,title,posterMedium"),
-                (
-                    "filter_by",
-                    "medium:!=[`Novel`] && isAdult:=false && hidden:!=true",
-                ),
-                ("page", &page),
-                ("per_page", &per_page),
-            ],
-        )
-        .await?;
-        Ok(body
-            .hits
-            .into_iter()
-            .map(|h| {
-                let cover = h.document.poster_medium.as_deref().map(jpeg_poster);
-                self.summary(h.document.id, h.document.title, cover)
-            })
-            .collect())
-    }
-
-    async fn series_detail(&self, series_id: &str) -> Result<SeriesDetail> {
-        let page = self.manga_page(series_id).await?;
-        let cover = page
-            .poster
-            .as_ref()
-            .and_then(|p| p.image.clone().or_else(|| p.large_image.clone()));
-        let (artists, authors): (Vec<_>, Vec<_>) = page
-            .authors
-            .iter()
-            .partition(|a| a.kind.as_deref() == Some("Artist"));
-        let mut genres: Vec<String> = page
-            .kind
-            .iter()
-            .map(|t| t.replace("Manwha", "Manhwa"))
-            .collect();
-        genres.extend(page.genres.iter().map(|g| g.name.clone()));
-        genres.dedup();
-        Ok(SeriesDetail {
-            summary: self.summary(page.id.clone(), page.title.clone(), cover),
-            alt_titles: page
-                .other_names
-                .iter()
-                .filter(|n| **n != page.title)
-                .cloned()
+    async fn search(&self, query: &Query) -> Result<Results> {
+        let text = query.text.trim();
+        let mut params = vec![
+            ("q", if text.is_empty() { "*" } else { text }.to_owned()),
+            (
+                "query_by",
+                "title,englishTitle,otherNames,authors,acronyms".into(),
+            ),
+            ("query_by_weights", "4,3,2,2,1".into()),
+            ("num_typos", "4,3,2,1,0".into()),
+            ("prefix", "true,true,true,true,false".into()),
+            ("include_fields", "id,title,posterMedium".into()),
+            ("filter_by", filter_by(query)),
+            ("page", (query.page + 1).to_string()),
+            ("per_page", PAGE_SIZE.to_string()),
+        ];
+        if text.is_empty() {
+            let sort = match query.filters.sort.unwrap_or(Sort::Trending) {
+                Sort::Popular => "views:desc",
+                Sort::Newest => "dateAdded:desc",
+                Sort::Rating => "mbRating:desc",
+                Sort::Title => "title:asc",
+                Sort::Trending | Sort::Updated | Sort::Chapters => "trending:desc",
+            };
+            params.push(("sort_by", sort.into()));
+        } else {
+            params.push(("infix", "off,off,fallback,off,off".into()));
+        }
+        let url = format!("{SITE}/collections/manga/documents/search");
+        let body: SearchResponse = json(self.client.get(url).query(&params)).await?;
+        Ok(Results {
+            more: (query.page + 1) * PAGE_SIZE < body.found,
+            series: body
+                .hits
+                .into_iter()
+                .map(|h| Series {
+                    source: SourceKind::Atsumaru,
+                    id: h.document.id,
+                    title: h.document.title,
+                    cover_url: h
+                        .document
+                        .poster_medium
+                        .map(|p| cdn_url(&jpeg_poster(&p)))
+                        .unwrap_or_default(),
+                })
                 .collect(),
-            description: page.synopsis.clone(),
-            authors: authors.into_iter().map(|a| a.name.clone()).collect(),
-            artists: artists.into_iter().map(|a| a.name.clone()).collect(),
-            genres,
-            status: page.status.as_deref().map(str::to_lowercase),
-            web_url: Some(format!("{}/manga/{}", self.base_url, page.id)),
-            anilist_id: page.anilist_id.as_deref().and_then(|v| v.parse().ok()),
-            mal_id: page.mal_id.as_deref().and_then(|v| v.parse().ok()),
-            comic_info: None,
         })
     }
 
-    async fn list_chapters(&self, series_id: &str) -> Result<Vec<ChapterInfo>> {
-        // The series page names the scanlation groups the chapters point to.
-        let page = self.manga_page(series_id).await?;
-        let groups: HashMap<String, String> = page
+    async fn tracker_ids(&self, series_id: &str) -> Result<TrackerIds> {
+        let manga = self.manga(series_id).await?;
+        let id = |v: Option<String>| v.and_then(|v| v.parse().ok());
+        Ok(TrackerIds {
+            anilist: id(manga.anilist_id),
+            mal: id(manga.mal_id),
+        })
+    }
+
+    async fn chapters(&self, series_id: &str) -> Result<Vec<Chapter>> {
+        // The series page names the groups the chapters point to.
+        let groups: HashMap<String, String> = self
+            .manga(series_id)
+            .await?
             .scanlators
             .into_iter()
             .map(|s| (s.id, s.name))
             .collect();
-        let url = format!("{}/api/manga/allChapters", self.base_url);
-        let body: AllChapters =
-            web::get_json(&self.client, &url, &[("mangaId", series_id)]).await?;
-        let mut chapters: Vec<ChapterInfo> = body
+        let url = format!("{SITE}/api/manga/allChapters");
+        let body: ChaptersResponse =
+            json(self.client.get(url).query(&[("mangaId", series_id)])).await?;
+        let mut chapters: Vec<Chapter> = body
             .chapters
             .into_iter()
-            .map(|c| ChapterInfo {
+            .map(|c| Chapter {
                 id: c.id,
-                series_id: series_id.to_owned(),
                 title: c.title,
-                chapter_number: Some(c.number),
-                volume_number: None,
-                scanlator: c.scanlation_manga_id.and_then(|g| groups.get(&g).cloned()),
-                uploaded_at: c.created_at.as_ref().and_then(timestamp),
-                read: false,
-                last_page_read: 0,
-                page_count: c.page_count,
+                number: Some(c.number),
+                volume: None,
+                scanlator: c
+                    .scanlation_manga_id
+                    .and_then(|g| groups.get(&g).cloned())
+                    .unwrap_or_default(),
+                page_count: c.page_count.unwrap_or(0),
             })
             .collect();
         chapters.sort_by(|a, b| {
-            a.chapter_number
-                .partial_cmp(&b.chapter_number)
-                .unwrap_or(std::cmp::Ordering::Equal)
+            let number = |c: &Chapter| c.number.unwrap_or_default();
+            number(a).total_cmp(&number(b))
         });
         Ok(chapters)
     }
 
-    async fn list_pages(&self, series_id: &str, chapter_id: &str) -> Result<Vec<PageDescriptor>> {
-        let url = format!("{}/api/read/chapter", self.base_url);
-        let body: ReadResponse = web::get_json(
-            &self.client,
-            &url,
-            &[("mangaId", series_id), ("chapterId", chapter_id)],
-        )
-        .await?;
+    async fn pages(&self, series_id: &str, chapter_id: &str) -> Result<Vec<Page>> {
+        let url = format!("{SITE}/api/read/chapter");
+        let params = [("mangaId", series_id), ("chapterId", chapter_id)];
+        let body: ReadResponse = json(self.client.get(url).query(&params)).await?;
         let pages = body.read_chapter.pages;
         // Past the site's reading limit it serves a single promo image instead.
         if pages.len() == 1 && pages[0].image.starts_with("/static/promo/") {
-            return Err(self.error("chapter limit reached, try again later"));
+            return Err(MangaError::Site {
+                site: "Atsumaru",
+                message: "chapter limit reached, try again later".into(),
+            });
         }
         Ok(pages
             .into_iter()
-            .enumerate()
-            .map(|(index, p)| PageDescriptor {
-                index,
-                name: p.image.rsplit('/').next().unwrap_or_default().to_owned(),
-                url: Some(self.cdn_url(&p.image)),
-                mime_type: None,
-                dimensions: match (p.width, p.height) {
-                    (Some(w), Some(h)) if w > 0 && h > 0 => Some(PageDim::new(w, h)),
-                    _ => None,
-                },
+            .map(|p| Page {
+                url: cdn_url(&p.image),
+                size: p.width.zip(p.height),
             })
             .collect())
     }
 
-    async fn fetch_page(
-        &self,
-        _series_id: &str,
-        _chapter_id: &str,
-        page: &PageDescriptor,
-    ) -> Result<PageData> {
-        let referer = format!("{}/", self.base_url);
-        web::fetch_image(&self.client, &self.config.name, page, &referer).await
+    async fn image(&self, _chapter_id: &str, page: &Page) -> Result<Vec<u8>> {
+        download(&self.client, &page.url, &format!("{SITE}/")).await
     }
 }
 
-/// `createdAt` is epoch milliseconds, or an ISO date on older chapters.
-fn timestamp(value: &Value) -> Option<i64> {
-    match value {
-        Value::Number(n) => n.as_i64().map(|ms| ms / 1000),
-        Value::String(s) => chrono::DateTime::parse_from_rfc3339(s)
-            .ok()
-            .map(|d| d.timestamp()),
-        _ => None,
-    }
+/// `/api/explore/availableFilters`, without the ones only adult series use.
+const GENRES: &[Genre] = &[
+    ("Action", "39"),
+    ("Adventure", "37"),
+    ("Boys' Love", "180"),
+    ("Comedy", "6"),
+    ("Drama", "31"),
+    ("Fantasy", "36"),
+    ("Girls' Love", "4"),
+    ("Historical", "45"),
+    ("Horror", "44"),
+    ("Martial Arts", "29"),
+    ("Mystery", "32"),
+    ("Psychological", "18"),
+    ("Romance", "9"),
+    ("Sci-Fi", "1"),
+    ("Slice of Life", "7"),
+    ("Supernatural", "22"),
+    ("Thriller", "19"),
+    ("Tragedy", "5"),
+];
+
+#[derive(Debug, Deserialize)]
+struct SearchResponse {
+    found: u32,
+    hits: Vec<Hit>,
 }
 
 #[derive(Debug, Deserialize)]
-struct BrowseResponse {
-    items: Vec<MangaItem>,
+struct Hit {
+    document: Document,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct MangaItem {
+struct Document {
     id: String,
     title: String,
-    image: Option<String>,
     poster_medium: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
-struct SearchResponse {
-    hits: Vec<SearchHit>,
-}
-
-#[derive(Debug, Deserialize)]
-struct SearchHit {
-    document: MangaItem,
+#[serde(rename_all = "camelCase")]
+struct MangaResponse {
+    manga_page: Manga,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct MangaPageResponse {
-    manga_page: MangaPage,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct MangaPage {
-    id: String,
-    title: String,
-    poster: Option<Poster>,
-    #[serde(default)]
-    authors: Vec<Author>,
-    synopsis: Option<String>,
-    #[serde(default)]
-    genres: Vec<Named>,
-    status: Option<String>,
-    #[serde(rename = "type")]
-    kind: Option<String>,
-    #[serde(default)]
-    other_names: Vec<String>,
+struct Manga {
     #[serde(default)]
     scanlators: Vec<Scanlator>,
     anilist_id: Option<String>,
     mal_id: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Poster {
-    image: Option<String>,
-    large_image: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Author {
-    name: String,
-    #[serde(rename = "type")]
-    kind: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Named {
-    name: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -378,18 +301,17 @@ struct Scanlator {
 }
 
 #[derive(Debug, Deserialize)]
-struct AllChapters {
-    chapters: Vec<Chapter>,
+struct ChaptersResponse {
+    chapters: Vec<ChapterItem>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Chapter {
+struct ChapterItem {
     id: String,
     number: f32,
     title: String,
     scanlation_manga_id: Option<String>,
-    created_at: Option<Value>,
     page_count: Option<u32>,
 }
 
@@ -401,11 +323,11 @@ struct ReadResponse {
 
 #[derive(Debug, Deserialize)]
 struct ReadChapter {
-    pages: Vec<Page>,
+    pages: Vec<PageItem>,
 }
 
 #[derive(Debug, Deserialize)]
-struct Page {
+struct PageItem {
     image: String,
     width: Option<u32>,
     height: Option<u32>,
@@ -414,38 +336,46 @@ struct Page {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn source() -> AtsumaruSource {
-        AtsumaruSource::new(SourceConfig::web("at", "Atsumaru", SourceKind::Atsumaru)).unwrap()
-    }
+    use crate::model::Filters;
 
     #[test]
-    fn cdn_urls() {
-        let s = source();
+    fn image_urls() {
         assert_eq!(
-            s.cdn_url("posters/a.jpg"),
+            cdn_url(&jpeg_poster("posters/a-medium.avif")),
             "https://cdn.atsu.moe/static/posters/a.jpg"
         );
         assert_eq!(
-            s.cdn_url("/static/pages/x/y/0.webp"),
-            "https://cdn.atsu.moe/static/pages/x/y/0.webp"
+            cdn_url("/static/pages/x/0.webp"),
+            "https://cdn.atsu.moe/static/pages/x/0.webp"
         );
     }
 
     #[test]
-    fn avif_posters_become_jpeg() {
-        assert_eq!(
-            jpeg_poster("/static/posters/IEaH-medium.avif"),
-            "/static/posters/IEaH.jpg"
-        );
-    }
-
-    #[test]
-    fn parses_chapter_dates() {
-        assert_eq!(
-            timestamp(&Value::from(1_760_491_335_398_i64)),
-            Some(1_760_491_335)
-        );
-        assert!(timestamp(&Value::from("2025-01-02T03:04:05Z")).is_some());
+    fn sends_every_filter() {
+        let query = Query {
+            filters: Filters {
+                sort: Some(Sort::Rating),
+                status: Some(Status::Cancelled),
+                origin: Some(Origin::Manhwa),
+                genres: [("39", true), ("9", false)].into(),
+            },
+            ..Query::default()
+        };
+        let filter = filter_by(&query);
+        for part in [
+            "isAdult:=false",
+            "status:=[`Canceled`]",
+            "type:=[`Manhwa`,`Manwha`]",
+            "genreIds:=`39`",
+            "genreIds:!=`9`",
+            "mbRating:>0",
+        ] {
+            assert!(filter.contains(part), "{part} is missing from {filter}");
+        }
+        let adult = Query {
+            adult: true,
+            ..Query::default()
+        };
+        assert!(!filter_by(&adult).contains("isAdult"));
     }
 }
