@@ -459,18 +459,17 @@ impl State {
     }
 
     fn view_library<'a>(&'a self, data: &'a Data) -> Element<'a, Message> {
-        let sites = SourceKind::ALL
-            .into_iter()
-            .map(|kind| {
-                widgets::btn_icon(Icon::Search, kind.name(), Some(wrap(Msg::Browse(kind)))).into()
-            })
-            .collect();
-        let page = column![widgets::header("Manga Library", sites)].spacing(16);
+        let source = self
+            .browse
+            .as_ref()
+            .map_or(SourceKind::ALL[0], |b| b.source);
+        let find = widgets::btn_icon(Icon::Search, "Find manga", Some(wrap(Msg::Browse(source))));
+        let page = column![widgets::header("Manga Library", vec![find.into()])].spacing(16);
         widgets::page(match &self.library {
             None => page.push(widgets::empty("Loading…")),
             Some(Err(e)) => page.push(widgets::error_notice(&e.message)),
             Some(Ok(series)) if series.is_empty() => page.push(widgets::empty(
-                "Nothing here yet. Pick a site above and open a series to add it.",
+                "Nothing here yet. Find a series and open it to add it.",
             )),
             Some(Ok(series)) => {
                 let cards = series
