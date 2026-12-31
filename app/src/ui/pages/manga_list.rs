@@ -498,10 +498,7 @@ impl State {
             .push(Space::new().height(10))
             .push(body);
 
-        container(content)
-            .padding(24)
-            .height(Length::Fill)
-            .into()
+        container(content).padding(24).height(Length::Fill).into()
     }
 
     fn table<'a>(

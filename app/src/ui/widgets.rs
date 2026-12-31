@@ -300,10 +300,15 @@ fn labelled<'a>(
 
 /// The default bordered button (32px target on 4/8pt scale).
 pub fn btn<'a>(label: &str, on_press: Option<Message>) -> button::Button<'a, Message> {
-    button(labelled(None, label, theme::icon_size::MD, on_press.is_none()))
-        .padding([4, 12])
-        .style(theme::secondary)
-        .on_press_maybe(on_press)
+    button(labelled(
+        None,
+        label,
+        theme::icon_size::MD,
+        on_press.is_none(),
+    ))
+    .padding([4, 12])
+    .style(theme::secondary)
+    .on_press_maybe(on_press)
 }
 
 pub fn btn_icon<'a>(
@@ -323,24 +328,39 @@ pub fn btn_icon<'a>(
 }
 
 pub fn primary<'a>(label: &str, on_press: Option<Message>) -> button::Button<'a, Message> {
-    button(labelled(None, label, theme::icon_size::MD, on_press.is_none()))
-        .padding([4, 16])
-        .style(theme::primary)
-        .on_press_maybe(on_press)
+    button(labelled(
+        None,
+        label,
+        theme::icon_size::MD,
+        on_press.is_none(),
+    ))
+    .padding([4, 16])
+    .style(theme::primary)
+    .on_press_maybe(on_press)
 }
 
 pub fn ghost<'a>(label: &str, on_press: Option<Message>) -> button::Button<'a, Message> {
-    button(labelled(None, label, theme::icon_size::MD, on_press.is_none()))
-        .padding([4, 8])
-        .style(theme::ghost)
-        .on_press_maybe(on_press)
+    button(labelled(
+        None,
+        label,
+        theme::icon_size::MD,
+        on_press.is_none(),
+    ))
+    .padding([4, 8])
+    .style(theme::ghost)
+    .on_press_maybe(on_press)
 }
 
 pub fn danger<'a>(label: &str, on_press: Option<Message>) -> button::Button<'a, Message> {
-    button(labelled(None, label, theme::icon_size::MD, on_press.is_none()))
-        .padding([4, 12])
-        .style(theme::danger_button)
-        .on_press_maybe(on_press)
+    button(labelled(
+        None,
+        label,
+        theme::icon_size::MD,
+        on_press.is_none(),
+    ))
+    .padding([4, 12])
+    .style(theme::danger_button)
+    .on_press_maybe(on_press)
 }
 
 pub fn link<'a>(label: &str, on_press: Message) -> button::Button<'a, Message> {

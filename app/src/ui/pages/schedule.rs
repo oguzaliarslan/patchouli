@@ -494,13 +494,9 @@ fn month_view<'a>(
                             .size(11)
                             .wrapping(text::Wrapping::None)
                             .style(theme::muted),
-                        container(
-                            text(title.clone())
-                                .size(12)
-                                .wrapping(text::Wrapping::None)
-                        )
-                        .width(Length::Fill)
-                        .clip(true),
+                        container(text(title.clone()).size(12).wrapping(text::Wrapping::None))
+                            .width(Length::Fill)
+                            .clip(true),
                         text(slot.episode.to_string())
                             .size(11)
                             .wrapping(text::Wrapping::None)

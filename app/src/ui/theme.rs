@@ -8,20 +8,17 @@ use iced::widget::{
 use iced::{Background, Border, Color, Shadow, Theme, Vector, border};
 
 /// Strict 4/8pt spacing scale. Every gap, padding, and rhythm step in the UI
-/// draws from these seven values — no arbitrary pixel numbers.
-#[allow(dead_code)]
+/// draws from these six values — no arbitrary pixel numbers.
 pub mod space {
     pub const XS: f32 = 4.0;
     pub const SM: f32 = 8.0;
     pub const MD: f32 = 12.0;
     pub const LG: f32 = 16.0;
     pub const XL: f32 = 24.0;
-    pub const XXL: f32 = 32.0;
     pub const XXXL: f32 = 48.0;
 }
 
 /// 4-step 4pt border-radius scale plus full pill.
-#[allow(dead_code)]
 pub mod radius {
     pub const XS: f32 = 4.0;
     pub const SM: f32 = 8.0;
@@ -31,7 +28,6 @@ pub mod radius {
 }
 
 /// 6-step integer type scale (no fractional pixel sizes on Windows ClearType).
-#[allow(dead_code)]
 pub mod type_scale {
     pub const DISPLAY: f32 = 24.0;
     pub const TITLE: f32 = 18.0;
@@ -42,7 +38,6 @@ pub mod type_scale {
 }
 
 /// 3-step icon sizing scale aligned to the 4pt grid.
-#[allow(dead_code)]
 pub mod icon_size {
     pub const SM: f32 = 12.0;
     pub const MD: f32 = 16.0;
@@ -50,7 +45,6 @@ pub mod icon_size {
 }
 
 /// Design tokens for Washi (light) and Sumi (dark).
-#[allow(dead_code)]
 pub struct Tokens {
     pub bg: Color,
     pub surface: Color,
@@ -79,7 +73,6 @@ pub struct Tokens {
     pub warn: Color,
     pub warn_soft: Color,
     pub warn_border: Color,
-    pub gold: Color,
     pub shadow_sm: Color,
     pub shadow_card: Color,
     pub shadow: Color,
@@ -121,7 +114,6 @@ pub const LIGHT: Tokens = Tokens {
     warn: rgb(0xa15c07),
     warn_soft: rgba(0xa15c07, 0.10),
     warn_border: rgba(0xa15c07, 0.34),
-    gold: rgb(0xb45309),
     shadow_sm: rgba(0x14120e, 0.06),
     shadow_card: rgba(0x14120e, 0.05),
     shadow: rgba(0x0f0e0c, 0.18),
@@ -155,18 +147,13 @@ pub const DARK: Tokens = Tokens {
     warn: rgb(0xf59e0b),
     warn_soft: rgba(0xf59e0b, 0.14),
     warn_border: rgba(0xf59e0b, 0.38),
-    gold: rgb(0xfbbf24),
     shadow_sm: rgba(0x000000, 0.32),
     shadow_card: rgba(0x000000, 0.28),
     shadow: rgba(0x000000, 0.65),
 };
 
-#[allow(dead_code)]
 pub const RADIUS_SM: f32 = radius::SM;
-#[allow(dead_code)]
 pub const RADIUS: f32 = radius::MD;
-#[allow(dead_code)]
-pub const RADIUS_LG: f32 = radius::LG;
 
 /// The tokens for a theme.
 pub fn tokens(theme: &Theme) -> &'static Tokens {
@@ -441,21 +428,6 @@ pub fn badge_success(theme: &Theme) -> container::Style {
     }
 }
 
-#[allow(dead_code)]
-pub fn badge_warn(theme: &Theme) -> container::Style {
-    let t = tokens(theme);
-    container::Style {
-        background: Some(t.warn_soft.into()),
-        text_color: Some(t.warn),
-        border: Border {
-            color: t.warn_border,
-            width: 1.0,
-            radius: radius::XS.into(),
-        },
-        ..Default::default()
-    }
-}
-
 /// Pill count chip for sidebar navigation items.
 pub fn nav_count(active: bool) -> impl Fn(&Theme) -> container::Style {
     move |theme| {
@@ -664,10 +636,21 @@ pub fn mini_accent(theme: &Theme, status: button::Status) -> button::Style {
     let t = tokens(theme);
     let filled = matches!(status, button::Status::Hovered | button::Status::Pressed);
     button::Style {
-        background: Some(if filled { t.accent_strong } else { t.accent_soft }.into()),
+        background: Some(
+            if filled {
+                t.accent_strong
+            } else {
+                t.accent_soft
+            }
+            .into(),
+        ),
         text_color: if filled { t.accent_text } else { t.accent },
         border: Border {
-            color: if filled { t.accent_strong } else { t.accent_border },
+            color: if filled {
+                t.accent_strong
+            } else {
+                t.accent_border
+            },
             width: 1.0,
             radius: radius::XS.into(),
         },
@@ -777,9 +760,9 @@ pub fn nav_item(active: bool) -> impl Fn(&Theme, button::Status) -> button::Styl
         };
         button::Style {
             background,
-            text_color: if active {
-                t.text
-            } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+            text_color: if active
+                || matches!(status, button::Status::Hovered | button::Status::Pressed)
+            {
                 t.text
             } else {
                 t.text_soft
@@ -833,11 +816,7 @@ pub fn segment(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style
             },
             text_color: if active { t.text } else { t.muted },
             border: Border {
-                color: if active {
-                    t.border
-                } else {
-                    Color::TRANSPARENT
-                },
+                color: if active { t.border } else { Color::TRANSPARENT },
                 width: 1.0,
                 radius: radius::XS.into(),
             },
