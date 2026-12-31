@@ -26,6 +26,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo install cargo-packager --locked
+      # cargo-packager packages the exe but does not build it.
+      - run: cargo build -p patchouli --release
       - run: cargo packager -p patchouli --release --formats nsis
       - uses: actions/upload-artifact@v4
         with:

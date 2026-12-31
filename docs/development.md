@@ -14,7 +14,7 @@ cargo run -p patchouli
 
 That builds and opens the app window. To log in from a dev build, set the client IDs first (see [Setup](setup.md#logging-in)).
 
-`cargo packager -p patchouli --release --formats nsis` makes an installer in `target\release\bundle\`. For the MSI, the portable ZIP and signing, see [Releases](releases.md). `cargo test --workspace` runs the tests.
+`cargo build -p patchouli --release`, then `cargo packager -p patchouli --release --formats nsis`, makes an installer in `target\release\bundle\`. For the MSI, the portable ZIP and signing, see [Releases](releases.md). `cargo test --workspace` runs the tests.
 
 ## Working on the UI without touching your data
 
