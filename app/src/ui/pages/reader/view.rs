@@ -8,9 +8,9 @@ use iced::{Alignment, Border, Color, ContentFit, Element, Length, Size, Theme};
 
 use super::layout::{self, Dim};
 use super::{Msg, SCROLL_ID, Session, State, Status, wrap};
-use crate::manga::{FitMode, LibraryChapter, ReadingMode};
+use crate::manga::{FitMode, ReadingMode};
 use crate::ui::icons::{self, Icon};
-use crate::ui::{Message, theme, widgets};
+use crate::ui::{Message, format, theme, widgets};
 
 const MODES: [(ReadingMode, &str); 4] = [
     (ReadingMode::Single, "Single"),
@@ -25,26 +25,6 @@ const FITS: [(FitMode, &str); 4] = [
     (FitMode::Both, "Fit"),
     (FitMode::Original, "1:1"),
 ];
-
-/// "Chapter 12 · Title", or whichever part exists.
-pub fn chapter_label(c: &LibraryChapter) -> String {
-    let number = c.chapter_num.map(|n| {
-        if n.fract() == 0.0 {
-            format!("Chapter {}", n as i64)
-        } else {
-            format!("Chapter {n}")
-        }
-    });
-    let title = c.title.trim();
-    match number {
-        Some(number) if !title.is_empty() && !title.eq_ignore_ascii_case(&number) => {
-            format!("{number} · {title}")
-        }
-        Some(number) => number,
-        None if !title.is_empty() => title.to_owned(),
-        None => "Chapter".to_owned(),
-    }
-}
 
 pub fn view(state: &State) -> Element<'_, Message> {
     let Some(s) = &state.session else {
@@ -212,7 +192,7 @@ fn page(s: &Session, index: usize, width: f32, height: f32) -> Element<'_, Messa
 }
 
 fn top_bar<'a>(state: &'a State, s: &'a Session) -> Element<'a, Message> {
-    let chapter = s.chapter().map(chapter_label).unwrap_or_default();
+    let chapter = s.chapter().map(format::chapter_label).unwrap_or_default();
     let mut bar = row![
         widgets::icon_button(
             Icon::ChevronLeft,

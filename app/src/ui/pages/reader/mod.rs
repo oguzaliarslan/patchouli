@@ -388,7 +388,7 @@ impl State {
                                 .chapters
                                 .iter()
                                 .find(|c| c.id == chapter_id)
-                                .map(view::chapter_label)
+                                .map(crate::ui::format::chapter_label)
                                 .unwrap_or_default();
                             tasks.push(notify(format!(
                                 "{} · {label} marked read on your list",

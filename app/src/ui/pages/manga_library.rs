@@ -581,7 +581,7 @@ impl State {
         let mut actions = row![].spacing(8).align_y(Alignment::Center);
         if let Some(index) = resume {
             let label = if started {
-                format!("Continue · {}", chapter_label(&chapters[index], index))
+                format!("Continue · {}", format::chapter_label(&chapters[index]))
             } else {
                 "Start reading".into()
             };
@@ -668,7 +668,7 @@ impl State {
             if chapter.page_count > 0 {
                 detail.push(format::plural(chapter.page_count as usize, "page", "pages"));
             }
-            let title = text(chapter_label(chapter, index));
+            let title = text(format::chapter_label(chapter));
             let title = if chapter.completed {
                 title.style(theme::muted)
             } else {
@@ -892,55 +892,22 @@ fn series_card<'a>(data: &Data, detail: &'static str, series: Series) -> Element
         container(
             column![
                 widgets::poster(&data.posters, &series.cover_url, &series.title, CARD_WIDTH),
-                text(series.title.clone()).font(widgets::BOLD).size(14),
+                // Two lines.
+                container(text(series.title.clone()).font(widgets::BOLD).size(14))
+                    .height(37)
+                    .clip(true),
                 widgets::small(detail),
             ]
             .spacing(8),
         )
         .width(CARD_WIDTH)
-        .height(CARD_WIDTH * 1.5 + 58.0)
+        .height(CARD_WIDTH * 1.5 + 72.0)
         .clip(true),
     )
     .padding(0)
     .style(theme::bare)
     .on_press(wrap(Msg::OpenSeries(series)))
     .into()
-}
-
-/// `12`, or `12.5`.
-fn format_number(n: f32) -> String {
-    if n.fract() == 0.0 {
-        format!("{}", n as i64)
-    } else {
-        format!("{n}")
-    }
-}
-
-/// `Vol. 2 Ch. 12 · Title`, or the title, or `Chapter 3`.
-fn chapter_label(chapter: &LibraryChapter, index: usize) -> String {
-    let mut label = String::new();
-    if let Some(volume) = chapter.volume_num {
-        label.push_str(&format!("Vol. {volume}"));
-    }
-    if let Some(number) = chapter.chapter_num {
-        if !label.is_empty() {
-            label.push(' ');
-        }
-        label.push_str(&format!("Ch. {}", format_number(number)));
-    }
-    let title = chapter.title.trim();
-    if !title.is_empty() && title != label {
-        if label.is_empty() {
-            label = title.to_owned();
-        } else {
-            label.push_str(" · ");
-            label.push_str(title);
-        }
-    }
-    if label.is_empty() {
-        label = format!("Chapter {}", index + 1);
-    }
-    label
 }
 
 /// The chapter to continue from: the last one read if unfinished, else the one
@@ -997,18 +964,6 @@ mod tests {
         assert_eq!(resume_index(&finished_one), Some(2));
         let all_read = [chapter(1.0, true, 10), chapter(2.0, true, 30)];
         assert_eq!(resume_index(&all_read), Some(0));
-    }
-
-    #[test]
-    fn labels_chapters() {
-        let mut c = chapter(12.0, false, 0);
-        assert_eq!(chapter_label(&c, 0), "Ch. 12");
-        c.chapter_num = Some(12.5);
-        c.volume_num = Some(3);
-        c.title = "The Hunt".into();
-        assert_eq!(chapter_label(&c, 0), "Vol. 3 Ch. 12.5 · The Hunt");
-        let bare = LibraryChapter::default();
-        assert_eq!(chapter_label(&bare, 4), "Chapter 5");
     }
 
     #[test]

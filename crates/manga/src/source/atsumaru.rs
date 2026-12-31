@@ -94,11 +94,6 @@ fn cdn_url(path: &str) -> String {
     }
 }
 
-/// The search returns AVIF posters, which can't be decoded; the original is a JPEG.
-fn jpeg_poster(poster: &str) -> String {
-    poster.replace("-medium.avif", ".jpg")
-}
-
 #[async_trait]
 impl MangaSource for Atsumaru {
     fn filters(&self) -> FilterOptions {
@@ -131,7 +126,7 @@ impl MangaSource for Atsumaru {
             ("query_by_weights", "4,3,2,2,1".into()),
             ("num_typos", "4,3,2,1,0".into()),
             ("prefix", "true,true,true,true,false".into()),
-            ("include_fields", "id,title,posterMedium".into()),
+            ("include_fields", "id,title,poster".into()),
             ("filter_by", filter_by(query)),
             ("page", (query.page + 1).to_string()),
             ("per_page", PAGE_SIZE.to_string()),
@@ -159,11 +154,7 @@ impl MangaSource for Atsumaru {
                     source: SourceKind::Atsumaru,
                     id: h.document.id,
                     title: h.document.title,
-                    cover_url: h
-                        .document
-                        .poster_medium
-                        .map(|p| cdn_url(&jpeg_poster(&p)))
-                        .unwrap_or_default(),
+                    cover_url: h.document.poster.map(|p| cdn_url(&p)).unwrap_or_default(),
                 })
                 .collect(),
         })
@@ -276,7 +267,7 @@ struct Hit {
 struct Document {
     id: String,
     title: String,
-    poster_medium: Option<String>,
+    poster: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -341,7 +332,7 @@ mod tests {
     #[test]
     fn image_urls() {
         assert_eq!(
-            cdn_url(&jpeg_poster("posters/a-medium.avif")),
+            cdn_url("posters/a.jpg"),
             "https://cdn.atsu.moe/static/posters/a.jpg"
         );
         assert_eq!(

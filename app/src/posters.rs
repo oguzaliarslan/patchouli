@@ -46,6 +46,8 @@ fn cache_path(dir: &Path, url: &str) -> PathBuf {
 async fn download(url: &str, path: &Path) -> Result<Vec<u8>, String> {
     let response = patchouli_sync::http::client()
         .get(url)
+        // Some sites only serve images to their own pages.
+        .header(header::REFERER, url)
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)

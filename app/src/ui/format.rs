@@ -8,6 +8,7 @@ use patchouli_core::list::{ListEntry, ListStatus};
 use patchouli_core::service::ServiceId;
 use patchouli_settings::Settings;
 
+use crate::manga::LibraryChapter;
 use crate::sync::ListItem;
 
 pub const LIST_STATUSES: [ListStatus; 5] = [
@@ -125,6 +126,29 @@ pub fn is_nsfw(anime: Option<&Anime>) -> bool {
     let Some(anime) = anime else { return false };
     anime.age_rating == AgeRating::R18
         || (anime.age_rating == AgeRating::Unknown && anime.genres.iter().any(|g| g == "Hentai"))
+}
+
+/// `Vol. 2 Ch. 12 · Title`. Sites often repeat the number in the title.
+pub fn chapter_label(chapter: &LibraryChapter) -> String {
+    let mut title = chapter.title.trim();
+    let mut parts = Vec::new();
+    if let Some(volume) = chapter.volume_num {
+        parts.push(format!("Vol. {volume}"));
+    }
+    if let Some(number) = chapter.chapter_num {
+        parts.push(format!("Ch. {number}"));
+        if let Some(rest) = title.strip_prefix(&format!("Chapter {number}"))
+            && !rest.starts_with(|c: char| c == '.' || c.is_ascii_digit())
+        {
+            title = rest.trim_start_matches([':', '-', ' ']);
+        }
+    }
+    match (parts.is_empty(), title.is_empty()) {
+        (true, true) => "Chapter".into(),
+        (true, false) => title.into(),
+        (false, true) => parts.join(" "),
+        (false, false) => format!("{} · {title}", parts.join(" ")),
+    }
 }
 
 // --- Dates -----------------------------------------------------------------
@@ -643,5 +667,30 @@ mod tests {
         let entry = with_episode_watched(Some(&anime), None, 1, 12);
         assert_eq!(entry.status, ListStatus::Completed);
         assert!(!entry.date_completed.is_empty());
+    }
+
+    #[test]
+    fn labels_chapters() {
+        let label = |volume_num, chapter_num, title: &str| {
+            chapter_label(&LibraryChapter {
+                volume_num,
+                chapter_num,
+                title: title.into(),
+                ..LibraryChapter::default()
+            })
+        };
+        assert_eq!(label(None, Some(12.0), ""), "Ch. 12");
+        assert_eq!(
+            label(Some(3), Some(12.5), "The Hunt"),
+            "Vol. 3 Ch. 12.5 · The Hunt"
+        );
+        assert_eq!(label(None, Some(1.0), "Chapter 1"), "Ch. 1");
+        assert_eq!(
+            label(None, Some(0.0), "Chapter 0: Prologue"),
+            "Ch. 0 · Prologue"
+        );
+        assert_eq!(label(None, Some(1.0), "Chapter 10"), "Ch. 1 · Chapter 10");
+        assert_eq!(label(None, None, "Oneshot"), "Oneshot");
+        assert_eq!(label(None, None, ""), "Chapter");
     }
 }
