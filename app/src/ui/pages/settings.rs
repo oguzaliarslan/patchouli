@@ -9,7 +9,10 @@ use patchouli_core::feed::{
     Operator, Preset,
 };
 use patchouli_core::service::ServiceId;
-use patchouli_settings::{ColorScheme, Settings, TorrentNewAction};
+use patchouli_settings::{
+    ColorScheme, ListAction, ProxyType, Settings, TorrentApp, TorrentNewAction, TorrentSortBy,
+    UpdateTrigger,
+};
 use serde::{Deserialize, Serialize};
 
 use super::Changed;
@@ -30,32 +33,44 @@ use crate::ui::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Section {
-    General,
+    Application,
     Accounts,
     Library,
+    Recognition,
     Players,
+    Streaming,
     Torrents,
-    Data,
+    Advanced,
 }
 
-const SECTIONS: [(Section, &str); 6] = [
-    (Section::General, "General"),
+const SECTIONS: [(Section, &str); 8] = [
+    (Section::Application, "Application"),
     (Section::Accounts, "Accounts"),
     (Section::Library, "Library"),
+    (Section::Recognition, "Recognition"),
     (Section::Players, "Media players"),
+    (Section::Streaming, "Streaming"),
     (Section::Torrents, "Torrents"),
-    (Section::Data, "Backup & import"),
+    (Section::Advanced, "Advanced"),
 ];
 
 /// Text settings that are saved on Enter or with their Save button, so a
-/// half-typed URL isn't applied.
+/// half-typed proxy host or URL isn't applied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Text {
+    MpvIpc,
+    MpcPort,
+    VlcPort,
     VlcPassword,
+    ProxyHost,
+    ProxyPort,
+    ProxyUser,
+    ProxyPassword,
     TorrentSource,
     TorrentSearch,
     TorrentAppPath,
     TorrentFolder,
+    TorrentFileFolder,
     /// Keyed by stable filter ID (not `Vec` index).
     FilterName(u64),
     /// Keyed by stable `(filter_id, condition_id)` (not `Vec` indices).
@@ -70,11 +85,25 @@ struct FilterRowIds {
 impl Text {
     fn current(self, s: &Settings, filter_ids: &[FilterRowIds]) -> String {
         match self {
+            Text::MpvIpc => s.position_mpv_ipc.clone(),
+            Text::MpcPort => s.position_mpc_port.to_string(),
+            Text::VlcPort => s.position_vlc_port.to_string(),
             Text::VlcPassword => s.position_vlc_password.clone(),
+            Text::ProxyHost => s.proxy_host.clone(),
+            Text::ProxyPort => {
+                if s.proxy_port > 0 {
+                    s.proxy_port.to_string()
+                } else {
+                    String::new()
+                }
+            }
+            Text::ProxyUser => s.proxy_username.clone(),
+            Text::ProxyPassword => s.proxy_password.clone(),
             Text::TorrentSource => s.torrent_source.clone(),
             Text::TorrentSearch => s.torrent_search_url.clone(),
             Text::TorrentAppPath => s.torrent_app_path.clone(),
             Text::TorrentFolder => s.torrent_download_folder.clone(),
+            Text::TorrentFileFolder => s.torrent_file_folder.clone(),
             Text::FilterName(fid) => filter_ids
                 .iter()
                 .position(|r| r.id == fid)
@@ -96,12 +125,35 @@ impl Text {
     }
 
     fn apply_simple(self, s: &mut Settings, v: &str) {
+        let port = |v: &str| v.trim().parse::<u16>().ok().filter(|&p| p > 0);
         match self {
+            Text::MpvIpc => {
+                s.position_mpv_ipc = if v.trim().is_empty() {
+                    "mpvsocket".into()
+                } else {
+                    v.trim().into()
+                }
+            }
+            Text::MpcPort => {
+                if let Some(p) = port(v) {
+                    s.position_mpc_port = p;
+                }
+            }
+            Text::VlcPort => {
+                if let Some(p) = port(v) {
+                    s.position_vlc_port = p;
+                }
+            }
             Text::VlcPassword => s.position_vlc_password = v.into(),
+            Text::ProxyHost => s.proxy_host = v.trim().into(),
+            Text::ProxyPort => s.proxy_port = v.trim().parse().unwrap_or(-1),
+            Text::ProxyUser => s.proxy_username = v.into(),
+            Text::ProxyPassword => s.proxy_password = v.into(),
             Text::TorrentSource => s.torrent_source = v.trim().into(),
             Text::TorrentSearch => s.torrent_search_url = v.trim().into(),
             Text::TorrentAppPath => s.torrent_app_path = v.trim().into(),
             Text::TorrentFolder => s.torrent_download_folder = v.trim().into(),
+            Text::TorrentFileFolder => s.torrent_file_folder = v.trim().into(),
             Text::FilterName(_) | Text::ConditionValue(_, _) => {}
         }
     }
@@ -119,6 +171,7 @@ pub enum Pick {
     LibraryFolder,
     TorrentApp,
     TorrentFolder,
+    TorrentFileFolder,
     Taiga,
 }
 
@@ -227,7 +280,18 @@ pub struct State {
 }
 
 fn section(data: &Data) -> Section {
-    pref(data, "ui.settings.section").unwrap_or(Section::General)
+    pref(data, "ui.settings.section").unwrap_or(Section::Application)
+}
+
+fn list_action_label(action: ListAction) -> &'static str {
+    match action {
+        ListAction::None => "Do nothing",
+        ListAction::Edit => "Edit list entry",
+        ListAction::OpenFolder => "Open folder",
+        ListAction::PlayNext => "Play next episode",
+        ListAction::Info => "Show details",
+        ListAction::Page => "Open page in browser",
+    }
 }
 
 const ELEMENTS: [(FilterElement, &str); 20] = [
@@ -496,7 +560,7 @@ impl State {
 
     fn load_section(&mut self, section: Section, app: &AppHandle) -> Task<Message> {
         match section {
-            Section::General => Task::batch([
+            Section::Application => Task::batch([
                 blocking(
                     app,
                     |s| Ok(crate::hotkeys::hotkeys_get(s)),
@@ -522,7 +586,7 @@ impl State {
                     |r| wrap(Msg::Archive(r.unwrap_or(0))),
                 ),
             ]),
-            Section::Data => Task::batch([
+            Section::Advanced => Task::batch([
                 blocking(
                     app,
                     |s| Ok(crate::backup::backups_get(s)),
@@ -552,7 +616,7 @@ impl State {
                 let filter_ids = &self.filter_ids;
                 self.drafts
                     .retain(|key, draft| key.current(&data.settings, filter_ids) != *draft);
-                if section(data) == Section::General {
+                if section(data) == Section::Application {
                     return blocking(
                         app,
                         |s| Ok(crate::hotkeys::hotkeys_get(s)),
@@ -822,6 +886,9 @@ impl State {
                 Pick::TorrentApp => Task::done(set(move |s| s.torrent_app_path = path.clone())),
                 Pick::TorrentFolder => {
                     Task::done(set(move |s| s.torrent_download_folder = path.clone()))
+                }
+                Pick::TorrentFileFolder => {
+                    Task::done(set(move |s| s.torrent_file_folder = path.clone()))
                 }
                 Pick::Taiga => Task::done(Message::Page(super::Msg::Taiga(
                     super::taiga::Msg::Start(Some(path)),
@@ -1160,12 +1227,25 @@ impl State {
         .width(190);
         let s = &data.settings;
         let body: Element<'a, Message> = match current {
-            Section::General => self.general(s, data),
+            Section::Application => self.application(s, data),
             Section::Accounts => self.accounts(s, data),
             Section::Library => self.library(s),
+            Section::Recognition => self.recognition(s, data),
             Section::Players => self.players_view(s),
+            Section::Streaming => column![
+                widgets::h2("Streaming"),
+                toggle(
+                    "Detect anime playing in web browsers",
+                    Some("Reads the open tab's title in supported browsers."),
+                    s.streaming_detection_enabled,
+                    true,
+                    |s, v| s.streaming_detection_enabled = v
+                ),
+            ]
+            .spacing(16)
+            .into(),
             Section::Torrents => self.torrents_view(s, data),
-            Section::Data => self.data_view(),
+            Section::Advanced => self.advanced(s),
         };
         container(
             column![
@@ -1215,9 +1295,29 @@ impl State {
         line.into()
     }
 
-    fn general<'a>(&'a self, s: &'a Settings, data: &'a Data) -> Element<'a, Message> {
+    fn application<'a>(&'a self, s: &'a Settings, data: &'a Data) -> Element<'a, Message> {
+        let actions = [
+            ListAction::None,
+            ListAction::Edit,
+            ListAction::OpenFolder,
+            ListAction::PlayNext,
+            ListAction::Info,
+            ListAction::Page,
+        ];
+        let action_opts: Vec<Opt<ListAction>> = actions
+            .iter()
+            .map(|a| Opt(*a, list_action_label(*a).to_owned()))
+            .collect();
         column![
-            widgets::h2("General"),
+            widgets::h2("Application"),
+            toggle(
+                "Check for updates automatically",
+                Some("Checks for app releases and refreshes recognition data."),
+                s.app_check_for_updates,
+                true,
+                |s, v| s.app_check_for_updates = v
+            ),
+            self.updates(data),
             widgets::field(
                 "Theme",
                 pick(
@@ -1244,6 +1344,18 @@ impl State {
                 ),
                 Some("e.g. Shingeki no Kyojin / Attack on Titan / 進撃の巨人")
             ),
+            widgets::field(
+                "Double-click in the list",
+                pick(action_opts.clone(), s.list_double_click_action, |v| set(move |s| {
+                    s.list_double_click_action = v
+                })),
+                None
+            ),
+            widgets::field(
+                "Middle-click in the list",
+                pick(action_opts, s.list_middle_click_action, |v| set(move |s| s.list_middle_click_action = v)),
+                None
+            ),
             toggle("Hide adult content", None, s.app_hide_nsfw, true, |s, v| s.app_hide_nsfw = v),
             toggle(
                 "Close to tray",
@@ -1253,20 +1365,26 @@ impl State {
                 |s, v| s.app_close_to_tray = v
             ),
             toggle(
+                "Minimise to tray",
+                Some("Minimising hides the window; open it again from the notification area."),
+                s.app_minimize_to_tray,
+                true,
+                |s, v| s.app_minimize_to_tray = v
+            ),
+            toggle(
+                "Start in tray",
+                Some("Start without showing the window."),
+                s.app_start_in_tray,
+                true,
+                |s, v| s.app_start_in_tray = v
+            ),
+            toggle(
                 "Start with Windows",
                 Some("Start in the tray when you sign in to Windows."),
                 s.app_start_with_windows,
                 true,
                 |s, v| s.app_start_with_windows = v
             ),
-            toggle(
-                "Notifications",
-                Some("When an episode is recognised, and when a new one of an anime you're watching airs."),
-                s.app_notifications,
-                true,
-                |s, v| s.app_notifications = v
-            ),
-            self.updates(data),
             widgets::h3("Keyboard shortcuts"),
             widgets::small(
                 "These work anywhere in Windows. Click Record and press the keys; Backspace turns it off. In Patchouli, Ctrl+K jumps to any page or anime."
@@ -1590,16 +1708,179 @@ impl State {
         column![
             widgets::h2("Library"),
             widgets::muted(
-                "Folders where your anime are. They're scanned when Patchouli starts and whenever files in them change."
+                "Folders where your anime are. They're scanned when Patchouli starts and every 30 minutes to find the episodes you have."
             ),
             folders,
             row![widgets::btn("Add folder…", Some(wrap(Msg::Pick(Pick::LibraryFolder))))],
+            widgets::h3("Available episodes"),
+            toggle(
+                "Watch the folders for changes",
+                Some("Rescan a few seconds after files are added, renamed or removed."),
+                s.library_watch_folders,
+                true,
+                |s, v| s.library_watch_folders = v
+            ),
+            widgets::field(
+                "Ignore files smaller than",
+                number(self, "minFileSize", s.library_min_file_size_mb.to_string(), "MB (skips samples and previews)", |s, n| {
+                    if (0..=2048).contains(&n) {
+                        s.library_min_file_size_mb = n as u32;
+                        true
+                    } else {
+                        false
+                    }
+                }),
+                None
+            ),
+            toggle(
+                "Highlight anime whose next episode is on disk",
+                None,
+                s.list_highlight_new_episodes,
+                true,
+                |s, v| s.list_highlight_new_episodes = v
+            ),
+            toggle(
+                "Show them first in the list",
+                None,
+                s.list_new_episodes_first,
+                s.list_highlight_new_episodes,
+                |s, v| s.list_new_episodes_first = v
+            ),
         ]
         .spacing(16)
         .into()
     }
 
-    fn tester<'a>(&'a self) -> Element<'a, Message> {
+    fn recognition<'a>(&'a self, s: &'a Settings, data: &'a Data) -> Element<'a, Message> {
+        let mut page = column![
+            widgets::h2("Recognition"),
+            toggle(
+                "Detect media players",
+                None,
+                s.detection_enabled,
+                true,
+                |s, v| s.detection_enabled = v
+            ),
+            widgets::field(
+                "Update the list",
+                pick(
+                    opts(&[
+                        (UpdateTrigger::AfterDelay, "After watching for a while"),
+                        (UpdateTrigger::OnPlayerClose, "When the player is closed"),
+                    ]),
+                    s.update_trigger,
+                    |v| set(move |s| s.update_trigger = v)
+                ),
+                None
+            ),
+        ]
+        .spacing(16);
+        if s.update_trigger == UpdateTrigger::AfterDelay {
+            page = page.push(widgets::field(
+                "Wait",
+                number(
+                    self,
+                    "updateDelay",
+                    s.update_delay_secs.to_string(),
+                    "seconds",
+                    |s, n| {
+                        if (10..=3600).contains(&n) {
+                            s.update_delay_secs = n as u32;
+                            true
+                        } else {
+                            false
+                        }
+                    },
+                ),
+                Some("Between 10 seconds and 1 hour."),
+            ));
+        }
+        page = page
+            .push(toggle(
+                "Pause while the player isn't focused",
+                None,
+                s.update_pause_when_unfocused,
+                true,
+                |s, v| s.update_pause_when_unfocused = v,
+            ))
+            .push(widgets::h3("Position in the episode"))
+            .push(widgets::small(
+                "mpv, MPC-HC, MPC-BE and VLC can report how far into the episode you are. Their episodes count as watched at a point in playback, so skipping ahead or pausing doesn't confuse the timer. Other players use the timer above.",
+            ))
+            .push(toggle(
+                "Use the playback position when the player reports it",
+                None,
+                s.update_watched_at > 0,
+                true,
+                |s, v| s.update_watched_at = if v { 85 } else { 0 },
+            ));
+        if s.update_watched_at > 0 {
+            page = page
+                .push(widgets::field(
+                    "Watched at",
+                    number(self, "watchedAt", s.update_watched_at.to_string(), "%", |s, n| {
+                        if (50..=100).contains(&n) {
+                            s.update_watched_at = n as u32;
+                            true
+                        } else {
+                            false
+                        }
+                    }),
+                    Some("Between 50% and 100% of the episode."),
+                ))
+                .push(widgets::field(
+                    "mpv pipe",
+                    self.lazy(Text::MpvIpc, s, "mpvsocket", false),
+                    Some("Start mpv with --input-ipc-server=mpvsocket (or add it to mpv.conf without the dashes)."),
+                ))
+                .push(widgets::field(
+                    "MPC-HC / MPC-BE port",
+                    self.lazy(Text::MpcPort, s, "", false),
+                    Some("Turn on Options › Player › Web Interface › Listen on port."),
+                ))
+                .push(widgets::field(
+                    "VLC port",
+                    self.lazy(Text::VlcPort, s, "", false),
+                    Some("Turn on the Web interface under Preferences › All › Interface › Main interfaces, and set a password under Lua."),
+                ))
+                .push(widgets::field("VLC password", self.lazy(Text::VlcPassword, s, "", true), None));
+        }
+        page = page
+            .push(toggle(
+                "Only update for episodes in library folders",
+                None,
+                s.update_library_only,
+                true,
+                |s, v| s.update_library_only = v,
+            ))
+            .push(widgets::h3("Notifications"))
+            .push(toggle(
+                "When an episode is recognised",
+                Some("Shows the anime, episode and release group."),
+                s.notify_recognized,
+                true,
+                |s, v| s.notify_recognized = v,
+            ))
+            .push(toggle(
+                "When something playing isn't recognised",
+                None,
+                s.notify_not_recognized,
+                true,
+                |s, v| s.notify_not_recognized = v,
+            ))
+            .push(toggle(
+                "When a new episode airs",
+                Some("For anime you're watching. Airing times come from your service."),
+                s.notify_airing,
+                true,
+                |s, v| s.notify_airing = v,
+            ))
+            .push(widgets::h3("Test a file name"))
+            .push(self.tester(data));
+        page.into()
+    }
+
+    fn tester<'a>(&'a self, _data: &'a Data) -> Element<'a, Message> {
         let form = row![
             widgets::input(
                 "[Group] Title - 01 [1080p].mkv, or a full path",
@@ -1728,46 +2009,7 @@ impl State {
         }
         column![
             widgets::h2("Media players"),
-            toggle(
-                "Detect media players",
-                Some("Updates your list with the episodes you watch."),
-                s.detection_enabled,
-                true,
-                |s, v| s.detection_enabled = v
-            ),
-            toggle(
-                "Detect anime playing in web browsers",
-                Some("Reads the open tab's title in supported browsers."),
-                s.streaming_detection_enabled,
-                s.detection_enabled,
-                |s, v| s.streaming_detection_enabled = v
-            ),
-            widgets::field(
-                "Count as watched after",
-                number(
-                    self,
-                    "updateDelay",
-                    s.update_delay_secs.to_string(),
-                    "seconds",
-                    |s, n| {
-                        let ok = (10..=3600).contains(&n);
-                        if ok {
-                            s.update_delay_secs = n as u32;
-                        }
-                        ok
-                    },
-                ),
-                Some("Players that report their position are counted at 85% of the episode instead: VLC, mpv, MPC-HC and MPC-BE, once set up."),
-            ),
-            widgets::field(
-                "VLC password",
-                self.lazy(Text::VlcPassword, s, "", true),
-                Some("In VLC, turn on Web under Preferences › All › Interface › Main interfaces, and set the same password under Lua."),
-            ),
-            widgets::small(
-                "mpv: add input-ipc-server=mpvsocket to mpv.conf. MPC: turn on Options › Player › Web Interface › Listen on port 13579."
-            ),
-            widgets::h3("Players to detect"),
+            widgets::muted("Players to detect. Turn off ones you don't use for anime."),
             widgets::input(
                 &format!("Filter {} players", self.players.len()),
                 &self.player_filter
@@ -1775,8 +2017,6 @@ impl State {
             .on_input(|v| wrap(Msg::PlayerFilter(v)))
             .width(300),
             list,
-            widgets::h3("Test a file name"),
-            self.tester(),
         ]
         .spacing(16)
         .into()
@@ -1805,42 +2045,149 @@ impl State {
         ]
         .spacing(16);
         if s.torrent_auto_check {
-            page = page.push(widgets::field(
-                "When new items are selected",
-                pick(
-                    opts(&[
-                        (TorrentNewAction::Notify, "Notify me"),
-                        (TorrentNewAction::Download, "Download them"),
-                    ]),
-                    s.torrent_new_action,
-                    |v| set(move |s| s.torrent_new_action = v),
-                ),
-                None,
-            ));
+            page = page
+                .push(widgets::field(
+                    "Every",
+                    number(
+                        self,
+                        "torrentInterval",
+                        s.torrent_auto_check_interval.to_string(),
+                        "minutes",
+                        |s, n| {
+                            if n >= 10 {
+                                s.torrent_auto_check_interval = n as u32;
+                                true
+                            } else {
+                                false
+                            }
+                        },
+                    ),
+                    None,
+                ))
+                .push(widgets::field(
+                    "When new items are selected",
+                    pick(
+                        opts(&[
+                            (TorrentNewAction::Notify, "Notify me"),
+                            (TorrentNewAction::Download, "Download them"),
+                        ]),
+                        s.torrent_new_action,
+                        |v| set(move |s| s.torrent_new_action = v),
+                    ),
+                    None,
+                ));
         }
         page = page
             .push(widgets::h3("Downloads"))
+            .push(toggle(
+                "Open downloaded torrents",
+                None,
+                s.torrent_app_open,
+                true,
+                |s, v| s.torrent_app_open = v,
+            ))
             .push(widgets::field(
-                "Open torrents with",
+                "With",
+                pick(
+                    opts(&[
+                        (TorrentApp::Default, "The default program for torrents"),
+                        (TorrentApp::Custom, "This program"),
+                    ]),
+                    s.torrent_app,
+                    |v| set(move |s| s.torrent_app = v),
+                ),
+                None,
+            ));
+        if s.torrent_app == TorrentApp::Custom {
+            page = page.push(widgets::field(
+                "Program",
                 row![
-                    self.lazy(Text::TorrentAppPath, s, "The default program", false),
+                    self.lazy(Text::TorrentAppPath, s, "", false),
                     widgets::btn("Browse…", Some(wrap(Msg::Pick(Pick::TorrentApp))))
                 ]
                 .spacing(8),
                 Some("aria2, Deluge, PicoTorrent, qBittorrent, Transmission and µTorrent can be told where to save."),
-            ))
+            ));
+        }
+        page = page.push(toggle(
+            "Save into the anime's folder",
+            Some("Tells the client where to save, using the folder from the anime's settings."),
+            s.torrent_use_anime_folder,
+            true,
+            |s, v| s.torrent_use_anime_folder = v,
+        ));
+        if s.torrent_use_anime_folder {
+            page = page.push(toggle(
+                "Otherwise, save into a download folder",
+                None,
+                s.torrent_fallback_to_folder,
+                true,
+                |s, v| s.torrent_fallback_to_folder = v,
+            ));
+            if s.torrent_fallback_to_folder {
+                page = page
+                    .push(widgets::field(
+                        "Download folder",
+                        row![
+                            self.lazy(Text::TorrentFolder, s, "", false),
+                            widgets::btn("Browse…", Some(wrap(Msg::Pick(Pick::TorrentFolder))))
+                        ]
+                        .spacing(8),
+                        None,
+                    ))
+                    .push(toggle(
+                        "In a subfolder named after the anime",
+                        None,
+                        s.torrent_create_subfolder,
+                        true,
+                        |s, v| s.torrent_create_subfolder = v,
+                    ));
+            }
+        }
+        page = page
             .push(widgets::field(
-                "Save into",
+                "Save .torrent files in",
                 row![
-                    self.lazy(Text::TorrentFolder, s, "Wherever the program saves", false),
-                    widgets::btn("Browse…", Some(wrap(Msg::Pick(Pick::TorrentFolder))))
+                    self.lazy(Text::TorrentFileFolder, s, "", false),
+                    widgets::btn("Browse…", Some(wrap(Msg::Pick(Pick::TorrentFileFolder))))
                 ]
                 .spacing(8),
-                Some("Each anime gets a folder here, unless you set one in its settings."),
+                Some("Empty: the app's data folder."),
+            ))
+            .push(toggle(
+                "Use magnet links when available",
+                None,
+                s.torrent_use_magnet,
+                true,
+                |s, v| s.torrent_use_magnet = v,
+            ))
+            .push(widgets::field(
+                "Download order",
+                row![
+                    pick(
+                        opts(&[
+                            (TorrentSortBy::EpisodeNumber, "By episode number"),
+                            (TorrentSortBy::ReleaseDate, "By release date")
+                        ]),
+                        s.torrent_sort_by,
+                        |v| set(move |s| s.torrent_sort_by = v)
+                    ),
+                    pick(
+                        opts(&[(false, "Ascending"), (true, "Descending")]),
+                        s.torrent_sort_descending,
+                        |v| set(move |s| s.torrent_sort_descending = v)
+                    ),
+                ]
+                .spacing(8),
+                None,
             ))
             .push(widgets::h3("Filters"))
-            .push(widgets::small(
-                "Filters select and discard items; downloaded items are always discarded.",
+            .push(toggle(
+                "Use filters",
+                Some("Filters select and discard items; downloaded items are always discarded."),
+                s.torrent_filters_enabled,
+                true,
+                |s, v| s.torrent_filters_enabled = v,
             ));
         let count = s.torrent_filters.len();
         for (index, filter) in s.torrent_filters.iter().enumerate() {
@@ -1915,7 +2262,10 @@ impl State {
                     "Clear archive…",
                     (self.archive > 0).then(|| wrap(Msg::ClearArchive))
                 )],
-                Some(&format!("{} torrents are remembered.", self.archive)),
+                Some(&format!(
+                    "{} torrents are remembered, up to {}.",
+                    self.archive, s.torrent_archive_max_count
+                )),
             ));
         page.into()
     }
@@ -2080,7 +2430,7 @@ impl State {
         .into()
     }
 
-    fn data_view(&self) -> Element<'_, Message> {
+    fn advanced<'a>(&'a self, s: &'a Settings) -> Element<'a, Message> {
         let mut backups = column![].spacing(8);
         if self.backups.is_empty() {
             backups = backups.push(widgets::empty("No backups yet."));
@@ -2098,10 +2448,35 @@ impl State {
             );
         }
         let mut page = column![
-            widgets::h2("Backup & import"),
+            widgets::h2("Advanced"),
+            widgets::field(
+                "Detection interval",
+                number(self, "detectionInterval", (s.detection_interval_ms / 1000).to_string(), "seconds", |s, n| {
+                    if (1..=60).contains(&n) {
+                        s.detection_interval_ms = n as u32 * 1000;
+                        true
+                    } else {
+                        false
+                    }
+                }),
+                None
+            ),
             widgets::h3("Backups"),
             widgets::small(
-                "Copies of your list database, settings and torrent archive, made once a day. The last 7 are kept."
+                "Copies of your list database, settings and torrent archive. They hold unsent changes and history that your service doesn't have."
+            ),
+            toggle("Back up once a day", None, s.app_backup_enabled, true, |s, v| s.app_backup_enabled = v),
+            widgets::field(
+                "Keep",
+                number(self, "backupKeep", s.app_backup_keep.to_string(), "backups", |s, n| {
+                    if (1..=100).contains(&n) {
+                        s.app_backup_keep = n as u32;
+                        true
+                    } else {
+                        false
+                    }
+                }),
+                None
             ),
             backups,
             row![
@@ -2112,6 +2487,23 @@ impl State {
                 widgets::btn("Open folder", Some(wrap(Msg::OpenBackups))),
             ]
             .spacing(8),
+            widgets::h3("Proxy"),
+            widgets::small(
+                "Used for syncing, logins, torrents, posters and updates. Leave the host empty to use the Windows proxy settings."
+            ),
+            widgets::field(
+                "Type",
+                pick(
+                    opts(&[(ProxyType::Http, "HTTP"), (ProxyType::Socks5, "SOCKS5")]),
+                    s.proxy_type,
+                    |v| set(move |s| s.proxy_type = v)
+                ),
+                None
+            ),
+            widgets::field("Host", self.lazy(Text::ProxyHost, s, "", false), None),
+            widgets::field("Port", self.lazy(Text::ProxyPort, s, "Not set", false), None),
+            widgets::field("Username", self.lazy(Text::ProxyUser, s, "", false), None),
+            widgets::field("Password", self.lazy(Text::ProxyPassword, s, "", true), None),
             widgets::h3("Import from Taiga"),
             widgets::small(
                 "Replaces the local list, history and unsent changes with Taiga's, and copies its settings. Taiga's files aren't changed; logins aren't imported."

@@ -33,13 +33,19 @@ use windows::Win32::UI::Accessibility::{
     UIA_ValueIsReadOnlyPropertyId, UIA_ValuePatternId,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetWindowLongW, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindowVisible, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    EnumWindows, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongW,
+    GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_POPUP,
 };
 use windows::core::{BOOL, PCWSTR, PWSTR};
 
 use crate::matching::{apply_window_title_format, clean_path, infer_media_kind, is_player_window};
 use crate::{Detection, MediaInfo, MediaInfoKind, Player, Strategy};
+
+pub fn foreground_window() -> Option<isize> {
+    let hwnd = unsafe { GetForegroundWindow() };
+    (!hwnd.is_invalid()).then_some(hwnd.0 as isize)
+}
 
 pub fn detect(players: &[Player]) -> Vec<Detection> {
     let mut detections = Vec::new();
@@ -584,6 +590,7 @@ mod tests {
             assert!(!w.class_name.is_empty());
             assert!(!w.process_name.is_empty());
         }
+        let _ = foreground_window();
     }
 
     #[test]

@@ -13,10 +13,14 @@ use patchouli_anitomy::{Element, ElementKind};
 use patchouli_core::{Anime, ListEntry, MediaId};
 use patchouli_db::{anime, list};
 use patchouli_detect::{Player, PlayerType};
+use patchouli_recognition::scanner::is_inside_library_folders;
 use patchouli_settings::Settings;
 use patchouli_track::media::{pick, resolve};
 use patchouli_track::session::{Current, Library};
-use patchouli_track::{Effect, UpdateSession, UpdateState, entry_with_episode_watched, today};
+use patchouli_track::{
+    Effect, UpdateSession, UpdateSettings, UpdateState, UpdateTrigger, entry_with_episode_watched,
+    today,
+};
 use serde::Serialize;
 
 use crate::AppState;
@@ -48,11 +52,23 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+pub fn update_settings(settings: &Settings) -> UpdateSettings {
+    UpdateSettings {
+        delay_secs: settings.update_delay_secs,
+        trigger: match settings.update_trigger {
+            patchouli_settings::UpdateTrigger::AfterDelay => UpdateTrigger::AfterDelay,
+            patchouli_settings::UpdateTrigger::OnPlayerClose => UpdateTrigger::OnPlayerClose,
+        },
+        pause_when_unfocused: settings.update_pause_when_unfocused,
+        watched_at_percent: settings.update_watched_at.min(100),
+    }
+}
+
 impl Tracker {
     pub fn new(players: Vec<Player>, settings: &Settings) -> Self {
         Self {
             players,
-            session: Mutex::new(UpdateSession::new(settings.update_delay_secs)),
+            session: Mutex::new(UpdateSession::new(update_settings(settings))),
             now_playing: Mutex::new(None),
             window: Mutex::new(None),
         }
@@ -93,9 +109,6 @@ impl Library for DbLibrary<'_> {
     }
 }
 
-/// Between checks for playing episodes.
-const POLL_INTERVAL: Duration = Duration::from_secs(3);
-
 struct DetectionThread {
     stop: Arc<(Mutex<bool>, Condvar)>,
     handle: std::thread::JoinHandle<()>,
@@ -116,7 +129,7 @@ pub fn start(app: &AppHandle) {
                 if *lock(lock_flag) {
                     break;
                 }
-                {
+                let interval = {
                     let state = handle.state();
                     let settings = state.settings.get();
                     if settings.detection_enabled {
@@ -124,10 +137,11 @@ pub fn start(app: &AppHandle) {
                     } else {
                         set_now_playing(&handle, state, None);
                     }
-                }
+                    settings.detection_interval_ms.max(1000)
+                };
                 let guard = lock(lock_flag);
                 let (guard, _) = condvar
-                    .wait_timeout_while(guard, POLL_INTERVAL, |s| !*s)
+                    .wait_timeout_while(guard, Duration::from_millis(u64::from(interval)), |s| !*s)
                     .unwrap_or_else(|e| e.into_inner());
                 if *guard {
                     break;
@@ -150,7 +164,8 @@ pub fn start(app: &AppHandle) {
             let source = state
                 .tracker
                 .now_playing()
-                .and_then(|n| crate::playback::source_for(&n.player));
+                .and_then(|n| crate::playback::source_for(&n.player))
+                .filter(|_| settings.update_watched_at > 0);
             let progress = match source {
                 Some(source) => crate::playback::read(source, &settings).await,
                 None => None,
@@ -158,12 +173,14 @@ pub fn start(app: &AppHandle) {
             let app_clone = handle.clone();
             let _ = crate::host::spawn_blocking(move || {
                 let state = app_clone.state();
+                let window = *lock(&state.tracker.window);
+                let focused = window.is_some() && patchouli_detect::foreground_window() == window;
                 let effects = {
                     let mut session = lock(&state.tracker.session);
                     if !session.is_ticking() {
                         return;
                     }
-                    session.tick(progress, &DbLibrary(state))
+                    session.tick(focused, progress, &DbLibrary(state))
                 };
                 handle_effects(&app_clone, state, effects);
             })
@@ -203,6 +220,12 @@ fn poll(app: &AppHandle, state: &AppState, settings: &Settings) {
         .get(state)
         .ok()
         .and_then(|r| r.identify(&mut episode));
+    let outside_library = settings.update_library_only
+        && !folders.is_empty()
+        && resolved
+            .file
+            .as_deref()
+            .is_some_and(|f| !is_inside_library_folders(std::path::Path::new(f), folders));
     let now_playing = NowPlaying {
         player: detection.player.clone(),
         browser: detection.player_type == PlayerType::WebBrowser,
@@ -218,7 +241,14 @@ fn poll(app: &AppHandle, state: &AppState, settings: &Settings) {
     set_now_playing(
         app,
         state,
-        Some((now_playing, Current { episode, anime_id })),
+        Some((
+            now_playing,
+            Current {
+                episode,
+                anime_id,
+                outside_library,
+            },
+        )),
     );
 }
 
@@ -308,7 +338,12 @@ pub fn notification_text(
 fn notify_playing(_app: &AppHandle, state: &AppState, now: &NowPlaying) {
     let settings = state.settings.get();
     let anime = now.anime_id.and_then(|id| DbLibrary(state).anime(id));
-    if !settings.app_notifications || (now.anime_id.is_none() && now.title.is_empty()) {
+    let wanted = if now.anime_id.is_some() {
+        settings.notify_recognized
+    } else {
+        settings.notify_not_recognized && !now.title.is_empty()
+    };
+    if !wanted {
         return;
     }
     let title = anime.as_ref().map(|a| state.title(&a.titles));
@@ -379,7 +414,7 @@ fn notify_confirmation(_app: &AppHandle, state: &AppState, update: UpdateState) 
 pub fn settings_changed(app: &AppHandle, settings: &Settings) {
     let state = app.state();
     let effects =
-        lock(&state.tracker.session).set_delay(settings.update_delay_secs, &DbLibrary(state));
+        lock(&state.tracker.session).set_settings(update_settings(settings), &DbLibrary(state));
     handle_effects(app, state, effects);
 }
 

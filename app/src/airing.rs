@@ -126,7 +126,7 @@ async fn check(app: &AppHandle) -> Result<(), Box<dyn std::error::Error + Send +
     })
     .await??;
 
-    if settings.app_notifications && !titles.is_empty() {
+    if settings.notify_airing && !titles.is_empty() {
         let (heading, body) = notification_text(&titles);
         let _ = crate::host::spawn_blocking(move || crate::host::notify(&heading, &body)).await;
     }

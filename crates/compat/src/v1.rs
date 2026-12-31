@@ -149,6 +149,26 @@ fn read_settings(settings: &Element, slug: &str) -> Map<String, Value> {
         if update.has_attr("delay") {
             map.insert("track.update.delay".into(), json!(update.attr_int("delay")));
         }
+        if update.has_attr("checkplayer") {
+            map.insert(
+                "track.update.pauseWhenUnfocused".into(),
+                json!(update.attr_bool("checkplayer")),
+            );
+        }
+        if update.has_attr("outofroot") {
+            map.insert(
+                "track.update.libraryOnly".into(),
+                json!(update.attr_bool("outofroot")),
+            );
+        }
+        if update.has_attr("waitplayer") {
+            let trigger = if update.attr_bool("waitplayer") {
+                "onPlayerClose"
+            } else {
+                "afterDelay"
+            };
+            map.insert("track.update.trigger".into(), json!(trigger));
+        }
     }
     if let Some(folders) = settings.child("anime").and_then(|a| a.child("folders")) {
         let folders: Vec<&str> = folders
@@ -158,7 +178,43 @@ fn read_settings(settings: &Element, slug: &str) -> Map<String, Value> {
             .collect();
         map.insert("library.folders".into(), json!(folders));
     }
+    if let Some(folders) = settings.child("anime").and_then(|a| a.child("folders")) {
+        if let Some(watch) = folders.child("watch").filter(|w| w.has_attr("enabled")) {
+            map.insert(
+                "library.watchFolders".into(),
+                json!(watch.attr_bool("enabled")),
+            );
+        }
+        if let Some(scan) = folders.child("scan").filter(|s| s.has_attr("minfilesize")) {
+            // Bytes in v1; whole megabytes here.
+            let mb = (scan.attr_int("minfilesize").max(0) + 1024 * 1024 - 1) / (1024 * 1024);
+            map.insert("library.minFileSize".into(), json!(mb));
+        }
+    }
     let program = settings.child("program");
+    if let Some(action) = program
+        .and_then(|p| p.child("list"))
+        .and_then(|l| l.child("action"))
+    {
+        for (key, attr) in [
+            ("app.list.doubleClickAction", "doubleclick"),
+            ("app.list.middleClickAction", "middleclick"),
+        ] {
+            // Taiga v1's numbering, as `app.list.*ClickAction` values.
+            let value = match action.has_attr(attr).then(|| action.attr_int(attr)) {
+                Some(0) => Some("none"),
+                Some(1) => Some("edit"),
+                Some(2) => Some("openFolder"),
+                Some(3) => Some("playNext"),
+                Some(4) => Some("info"),
+                Some(5) => Some("page"),
+                _ => None,
+            };
+            if let Some(value) = value {
+                map.insert(key.into(), json!(value));
+            }
+        }
+    }
     let flag = |path: &[&str], attr: &str| {
         let mut node = program?;
         for name in path {
@@ -167,12 +223,29 @@ fn read_settings(settings: &Element, slug: &str) -> Map<String, Value> {
         node.has_attr(attr).then(|| node.attr_bool(attr))
     };
     for (key, path, attr) in [
-        ("app.startWithWindows", &["general"][..], "autostart"),
-        ("app.closeToTray", &["general"][..], "close"),
         (
-            "app.notifications",
+            "app.list.highlightNewEpisodes",
+            &["list", "filter", "episodes"][..],
+            "highlight",
+        ),
+        (
+            "app.list.newEpisodesFirst",
+            &["list", "filter", "episodes"][..],
+            "highlightedontop",
+        ),
+        ("app.startWithWindows", &["general"][..], "autostart"),
+        ("app.minimizeToTray", &["general"][..], "minimize"),
+        ("app.closeToTray", &["general"][..], "close"),
+        ("app.startInTray", &["startup"][..], "minimize"),
+        (
+            "track.notify.recognized",
             &["notifications", "balloon"][..],
             "recognized",
+        ),
+        (
+            "track.notify.notRecognized",
+            &["notifications", "balloon"][..],
+            "notrecognized",
         ),
     ] {
         if let Some(value) = flag(path, attr) {
@@ -187,6 +260,13 @@ fn read_settings(settings: &Element, slug: &str) -> Map<String, Value> {
                 .map(|p| p.attr("name"))
                 .collect();
             map.insert("track.detection.disabledPlayers".into(), json!(disabled));
+        }
+        if let Some(general) = recognition
+            .child("general")
+            .filter(|g| g.has_attr("detectioninterval"))
+        {
+            let seconds = general.attr_int("detectioninterval").max(1);
+            map.insert("track.detection.interval".into(), json!(seconds * 1000));
         }
         if let Some(streaming) = recognition
             .child("streaming")
@@ -209,6 +289,40 @@ fn read_settings(settings: &Element, slug: &str) -> Map<String, Value> {
                 _ => "romaji",
             };
             map.insert("app.titleLanguage".into(), json!(language));
+        }
+        if let Some(proxy) = program
+            .child("proxy")
+            .filter(|p| !p.attr("host").is_empty())
+        {
+            let raw = proxy.attr("host");
+            let url = if raw.contains("://") {
+                raw.to_owned()
+            } else {
+                format!("http://{raw}")
+            };
+            let (scheme, rest) = url.split_once("://").unwrap_or(("http", raw));
+            let authority = rest.split('/').next().unwrap_or_default();
+            let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+            let (host, port) = match host_port.rsplit_once(':') {
+                Some((host, port)) => (host, port.parse::<i64>().unwrap_or(-1)),
+                None => (host_port, -1),
+            };
+            let kind = if scheme.to_lowercase().contains("socks5") {
+                "socks5"
+            } else {
+                "http"
+            };
+            map.insert("network.proxy.type".into(), json!(kind));
+            map.insert("network.proxy.host".into(), json!(host));
+            map.insert("network.proxy.port".into(), json!(port));
+            map.insert(
+                "network.proxy.username".into(),
+                json!(proxy.attr("username")),
+            );
+            map.insert(
+                "network.proxy.password".into(),
+                json!(proxy.attr("password")),
+            );
         }
     }
     map
@@ -234,17 +348,32 @@ fn read_torrent_settings(torrent: &Element, map: &mut Map<String, Value>) {
         set("torrents.searchUrl", json!(address));
     }
     if let Some(options) = torrent.child("options") {
-        if options.has_attr("autocheck") {
-            set(
-                "torrents.autoCheck.enabled",
-                json!(options.attr_bool("autocheck")),
-            );
+        let flag = |name: &str| {
+            options
+                .has_attr(name)
+                .then(|| json!(options.attr_bool(name)))
+        };
+        let text = |name: &str| options.has_attr(name).then(|| json!(options.attr(name)));
+        for (key, value) in [
+            ("torrents.autoCheck.enabled", flag("autocheck")),
+            ("torrents.download.folder", text("downloadpath")),
+            ("torrents.download.fileFolder", text("filedownloadpath")),
+            ("torrents.download.useAnimeFolder", flag("autosetfolder")),
+            ("torrents.download.fallbackToFolder", flag("autousefolder")),
+            (
+                "torrents.download.createSubfolder",
+                flag("autocreatefolder"),
+            ),
+            ("torrents.download.useMagnet", flag("downloadusemagnet")),
+        ] {
+            if let Some(value) = value {
+                set(key, value);
+            }
         }
-        // Whether anime without a folder are saved into this one.
-        if options.attr_bool("autousefolder") {
+        if options.has_attr("checkinterval") {
             set(
-                "torrents.download.folder",
-                json!(options.attr("downloadpath")),
+                "torrents.autoCheck.interval",
+                json!(options.attr_int("checkinterval")),
             );
         }
         if options.has_attr("newaction") {
@@ -255,14 +384,50 @@ fn read_torrent_settings(torrent: &Element, map: &mut Map<String, Value>) {
             };
             set("torrents.autoCheck.action", json!(action));
         }
+        if options.has_attr("downloadsortby") {
+            let by = if options.attr("downloadsortby") == "release_date" {
+                "releaseDate"
+            } else {
+                "episodeNumber"
+            };
+            set("torrents.download.sortBy", json!(by));
+        }
+        if options.has_attr("downloadsortorder") {
+            set(
+                "torrents.download.descending",
+                json!(options.attr("downloadsortorder") == "descending"),
+            );
+        }
     }
     if let Some(app) = torrent.child("application") {
-        // 2 is a chosen program.
-        if app.attr_int("mode") == 2 {
+        if app.has_attr("mode") {
+            let mode = if app.attr_int("mode") == 2 {
+                "custom"
+            } else {
+                "default"
+            };
+            set("torrents.app.mode", json!(mode));
+        }
+        if app.has_attr("open") {
+            set("torrents.app.open", json!(app.attr_bool("open")));
+        }
+        if app.has_attr("path") {
             set("torrents.app.path", json!(app.attr("path")));
         }
     }
     if let Some(filter) = torrent.child("filter") {
+        if filter.has_attr("enabled") {
+            set(
+                "torrents.filter.enabled",
+                json!(filter.attr_bool("enabled")),
+            );
+        }
+        if filter.has_attr("archive_maxcount") {
+            set(
+                "torrents.filter.archiveMaxCount",
+                json!(filter.attr_int("archive_maxcount").max(0)),
+            );
+        }
         let filters: Vec<Filter> = filter
             .children_named("item")
             .filter_map(read_filter)
@@ -666,22 +831,38 @@ mod tests {
         let s = &data.settings;
         assert_eq!(s["sync.service"], "anilist");
         assert_eq!(s["track.update.delay"], 90);
+        assert_eq!(s["track.update.trigger"], "onPlayerClose");
+        assert_eq!(s["track.update.pauseWhenUnfocused"], true);
         assert_eq!(s["library.folders"], json!(["D:\\Anime", "E:\\More Anime"]));
         assert_eq!(
             s["track.detection.disabledPlayers"],
             json!(["VLC media player"])
         );
+        assert_eq!(s["track.detection.interval"], 5000);
         assert_eq!(s["track.detection.streaming.enabled"], true);
         assert_eq!(s["app.titleLanguage"], "english");
+        assert_eq!(s["network.proxy.type"], "socks5");
+        assert_eq!(s["network.proxy.host"], "proxy.local");
+        assert_eq!(s["network.proxy.port"], 1080);
         assert_eq!(s["torrents.source"], "https://nyaa.si/?page=rss");
+        assert_eq!(s["torrents.autoCheck.interval"], 30);
         assert_eq!(s["torrents.autoCheck.action"], "download");
-        assert_eq!(s["torrents.app.path"], "C:\\qbittorrent.exe");
+        assert_eq!(s["torrents.download.descending"], true);
+        assert_eq!(s["torrents.app.mode"], "custom");
+        assert_eq!(s["torrents.filter.archiveMaxCount"], 500);
         let filters = s["torrents.filters"].as_array().unwrap();
         assert_eq!(filters.len(), 1, "the broken filter is skipped");
         assert_eq!(filters[0]["animeIds"], json!([21]));
         assert_eq!(filters[0]["conditions"][0]["element"], "episode_group");
+        assert_eq!(s["library.watchFolders"], false);
+        assert_eq!(s["library.minFileSize"], 10);
         assert_eq!(s["app.startWithWindows"], true);
-        assert_eq!(s["app.notifications"], true);
+        assert_eq!(s["app.minimizeToTray"], false);
+        assert_eq!(s["app.list.highlightNewEpisodes"], false);
+        assert_eq!(s["app.list.newEpisodesFirst"], true);
+        assert_eq!(s["app.list.doubleClickAction"], "openFolder");
+        assert_eq!(s["app.list.middleClickAction"], "none");
+        assert_eq!(s["track.notify.notRecognized"], false);
         // Tokens are never imported.
         assert!(!serde_json::to_string(s).unwrap().contains("secret-token"));
         let _ = std::fs::remove_dir_all(&dir);

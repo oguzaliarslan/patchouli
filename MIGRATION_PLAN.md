@@ -4,7 +4,7 @@ Source analysed: <https://github.com/erengy/taiga> (cloned 2026-11-17).
 
 > Note: Patchouli originally prototyped its UI in Tauri + React, then moved to a native [Iced](https://iced.rs) desktop UI (`app/src/ui/`) packaged with `cargo-packager` and a custom Iced setup wrapper (`setup/`).
 
-> This is the record of the port, not a description of the app today. Removed since: Discord and webhook sharing, the custom proxy, and most of the settings listed below.
+> This is the record of the port, not a description of the app today. Removed since: Discord and webhook sharing.
 
 ---
 

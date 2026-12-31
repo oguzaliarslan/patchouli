@@ -138,7 +138,7 @@ fn init_state(
         if keys.contains("sync.service") {
             cache.invalidate();
         }
-        if keys.contains("track.update.delay") && handle.try_state().is_some() {
+        if keys.iter().any(|k| k.starts_with("track.update.")) && handle.try_state().is_some() {
             tracking::settings_changed(&handle, new);
         }
         if keys.contains("sync.mirror.enabled") {
@@ -146,19 +146,32 @@ fn init_state(
                 sync::restore_mirror(state);
             }
         }
+        if keys.iter().any(|k| k.starts_with("network.proxy.")) {
+            apply_proxy(new);
+            // The sessions hold clients made with the old proxy.
+            if let Some(state) = handle.try_state() {
+                sync::restore_session(state);
+            }
+        }
         // Hotkeys are applied by the UI thread, which owns them.
         if keys.contains("app.startWithWindows") {
             window::apply_autostart(new.app_start_with_windows);
         }
-        if keys.contains("library.folders") && handle.try_state().is_some() {
-            available::rewatch(&handle);
-            available::schedule(&handle);
+        if handle.try_state().is_some() {
+            if keys.contains("library.folders") || keys.contains("library.watchFolders") {
+                available::rewatch(&handle);
+            }
+            if keys.contains("library.folders") || keys.contains("library.minFileSize") {
+                available::schedule(&handle);
+            }
         }
-        if keys.contains("torrents.filters") && handle.try_state().is_some() {
+        if keys.iter().any(|k| k.starts_with("torrents.filter")) && handle.try_state().is_some() {
             torrents::refilter(&handle);
         }
         handle.emit(Event::SettingsChanged(keys.clone()));
     });
+
+    apply_proxy(&settings.get());
 
     let players = resources::players(&data_dir.path);
     let tracker = Tracker::new(players, &settings.get());
@@ -208,6 +221,29 @@ fn init_state(
         manga: manga::Reader::new()?,
         login: tokio::sync::Mutex::new(()),
     })
+}
+
+/// Uses the proxy from settings for every request; without one, the system
+/// proxy.
+fn apply_proxy(settings: &Settings) {
+    use patchouli_sync::http::{ProxyConfig, ProxyKind};
+    let host = settings.proxy_host.trim();
+    let proxy = (!host.is_empty()).then(|| ProxyConfig {
+        kind: match settings.proxy_type {
+            patchouli_settings::ProxyType::Http => ProxyKind::Http,
+            patchouli_settings::ProxyType::Socks5 => ProxyKind::Socks5,
+        },
+        host: host.to_owned(),
+        port: u16::try_from(settings.proxy_port).ok().filter(|&p| p > 0),
+        username: settings.proxy_username.clone(),
+        password: settings.proxy_password.clone(),
+    });
+    match proxy.as_ref().and_then(ProxyConfig::url) {
+        Some(url) => log::info!("Using proxy {url}"),
+        None if !host.is_empty() => log::warn!("Ignoring invalid proxy host \"{host}\""),
+        None => {}
+    }
+    patchouli_sync::http::set_proxy(proxy);
 }
 
 /// Restores the login, syncs once, and keeps sending queued changes.

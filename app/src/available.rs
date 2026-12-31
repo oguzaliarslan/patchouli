@@ -77,9 +77,6 @@ fn as_json(map: &EpisodeMap) -> HashMap<i32, Vec<i32>> {
         .collect()
 }
 
-/// Smaller files are samples and previews.
-const MIN_FILE_SIZE: u64 = 10 * 1024 * 1024;
-
 /// Scans now and publishes the result.
 pub async fn rescan(app: &AppHandle) -> CommandResult<Arc<LibraryScan>> {
     let state = app.state();
@@ -90,7 +87,8 @@ pub async fn rescan(app: &AppHandle) -> CommandResult<Arc<LibraryScan>> {
         let settings = state.settings.get();
         let recognizer = state.recognition.get(state)?;
         let folders = settings.library_folders;
-        let scan = scanner::scan_library(&folders, &recognizer, MIN_FILE_SIZE);
+        let min_size = u64::from(settings.library_min_file_size_mb) * 1024 * 1024;
+        let scan = scanner::scan_library(&folders, &recognizer, min_size);
         let map = episode_map(&scan, &recognizer);
         Ok((scan, map))
     })
@@ -143,7 +141,7 @@ pub fn rewatch(app: &AppHandle) {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     *slot = None;
-    if settings.library_folders.is_empty() {
+    if !settings.library_watch_folders || settings.library_folders.is_empty() {
         return;
     }
     let handle = app.clone();

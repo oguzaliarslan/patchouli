@@ -1,26 +1,52 @@
 //! When to update the list for the episode that's playing
 //! (Taiga `track/update_session.cpp`).
 //!
-//! The session counts one-second ticks while an episode is playing. Once the
-//! delay has passed it updates the list or asks the user, depending on
-//! [`decide_update`]. It doesn't save anything itself: it returns [`Effect`]s
-//! for the caller to carry out.
+//! The session counts one-second ticks while an episode is playing (pausing
+//! when the player isn't focused, if set). Once the delay has passed it
+//! updates the list, or waits for the player to close, or asks the user,
+//! depending on settings and on [`decide_update`]. It doesn't save anything
+//! itself: it returns [`Effect`]s for the caller to carry out.
 //!
 //! Players that report their position ([`Progress`]) are judged by that
 //! instead: the episode counts as watched once playback reaches
-//! [`WATCHED_AT_PERCENT`], however long that took.
+//! [`UpdateSettings::watched_at_percent`], however long that took.
 
 use patchouli_anitomy::ElementKind;
 use patchouli_core::{Anime, ListEntry};
 use patchouli_recognition::Episode;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::decision::{Action, Reason, decide_update, watched_episode_number};
 use crate::is_in_list;
 
-/// With a player that reports its position, how far into the episode it counts
-/// as watched.
-pub const WATCHED_AT_PERCENT: u32 = 85;
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UpdateTrigger {
+    #[default]
+    AfterDelay,
+    OnPlayerClose,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UpdateSettings {
+    pub delay_secs: u32,
+    pub trigger: UpdateTrigger,
+    pub pause_when_unfocused: bool,
+    /// With a player that reports its position, how far into the episode it
+    /// counts as watched. 0 always uses the delay.
+    pub watched_at_percent: u32,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self {
+            delay_secs: 120,
+            trigger: UpdateTrigger::AfterDelay,
+            pause_when_unfocused: false,
+            watched_at_percent: 85,
+        }
+    }
+}
 
 /// Playback position as reported by the player.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -50,6 +76,8 @@ pub enum Phase {
     Denied,
     /// The list will be updated after `remaining` seconds.
     Countdown,
+    /// The list will be updated when the player closes.
+    WaitingForClose,
     /// The list will be updated if the user agrees; see `reason`.
     Confirming,
     Committed,
@@ -66,12 +94,14 @@ pub struct UpdateState {
     pub anime_id: i32,
     pub episode: i32,
     pub previous_episode: i32,
-    /// The countdown is stopped because playback is paused.
+    /// The countdown is stopped because the player isn't focused, or
+    /// playback is paused.
     pub paused: bool,
     /// Judged by the player's position: `remaining_secs` is playback time
-    /// left until [`WATCHED_AT_PERCENT`].
+    /// left until `watched_at_percent`.
     pub by_position: bool,
     pub position_percent: u32,
+    pub watched_at_percent: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,11 +127,14 @@ pub trait Library {
 pub struct Current {
     pub episode: Episode,
     pub anime_id: Option<i32>,
+    /// The file is outside the library folders while "only update for
+    /// episodes in library folders" is on.
+    pub outside_library: bool,
 }
 
 #[derive(Debug, Default)]
 pub struct UpdateSession {
-    delay_secs: u32,
+    settings: UpdateSettings,
     current: Option<Current>,
     elapsed: u32,
     paused: bool,
@@ -128,9 +161,9 @@ fn same_media(previous: &Current, current: &Current) -> bool {
 }
 
 impl UpdateSession {
-    pub fn new(delay_secs: u32) -> Self {
+    pub fn new(settings: UpdateSettings) -> Self {
         Self {
-            delay_secs,
+            settings,
             ..Self::default()
         }
     }
@@ -148,9 +181,16 @@ impl UpdateSession {
         self.current.as_ref()
     }
 
-    /// A new delay applies to the current media; time already watched counts.
-    pub fn set_delay(&mut self, delay_secs: u32, library: &impl Library) -> Vec<Effect> {
-        self.delay_secs = delay_secs;
+    /// New settings apply to the current media; time already watched counts.
+    pub fn set_settings(
+        &mut self,
+        settings: UpdateSettings,
+        library: &impl Library,
+    ) -> Vec<Effect> {
+        self.settings = settings;
+        if !settings.pause_when_unfocused {
+            self.paused = false;
+        }
         self.evaluate(library)
     }
 
@@ -185,14 +225,23 @@ impl UpdateSession {
     /// Called every second while [`is_ticking`](Self::is_ticking), with the
     /// player's position if it reports one. Ticks are counted rather than
     /// timestamps compared, so a skipped tick is a pause.
-    pub fn tick(&mut self, progress: Option<Progress>, library: &impl Library) -> Vec<Effect> {
+    pub fn tick(
+        &mut self,
+        player_focused: bool,
+        progress: Option<Progress>,
+        library: &impl Library,
+    ) -> Vec<Effect> {
         if !self.ticking {
             return Vec::new();
         }
-        if let Some(p) = progress.filter(|p| p.duration_secs > 0.0) {
-            self.progress = Some(p);
+        if self.settings.watched_at_percent > 0 {
+            if let Some(p) = progress.filter(|p| p.duration_secs > 0.0) {
+                self.progress = Some(p);
+            }
         }
-        self.paused = progress.is_some_and(|p| !p.playing);
+        let stopped = progress.is_some_and(|p| !p.playing);
+        // Not in focus is the best guess for the player not playing.
+        self.paused = stopped || (self.settings.pause_when_unfocused && !player_focused);
         if !self.paused {
             self.elapsed += 1;
         }
@@ -202,12 +251,16 @@ impl UpdateSession {
     /// Seconds until the episode counts as watched: by position if the player
     /// reported one, else by time watched.
     fn remaining(&self) -> u32 {
-        match self.progress {
+        match self
+            .progress
+            .filter(|_| self.settings.watched_at_percent > 0)
+        {
             Some(p) => {
-                let target = p.duration_secs * f64::from(WATCHED_AT_PERCENT) / 100.0;
+                let target =
+                    p.duration_secs * f64::from(self.settings.watched_at_percent.min(100)) / 100.0;
                 (target - p.position_secs).max(0.0).ceil() as u32
             }
-            None => self.delay_secs.saturating_sub(self.elapsed),
+            None => self.settings.delay_secs.saturating_sub(self.elapsed),
         }
     }
 
@@ -220,7 +273,12 @@ impl UpdateSession {
             return Vec::new();
         };
         let entry = library.entry(anime.id);
-        let decision = decide_update(&current.episode, &anime, entry.as_ref());
+        let decision = decide_update(
+            &current.episode,
+            &anime,
+            entry.as_ref(),
+            current.outside_library,
+        );
         if decision.action == Action::Deny {
             return Vec::new();
         }
@@ -243,9 +301,21 @@ impl UpdateSession {
         if self.committed {
             return effects;
         }
-        // Keep asking, unless it was closed too soon.
-        if self.state.phase == Phase::Confirming && self.remaining() == 0 {
-            return effects;
+        match self.state.phase {
+            Phase::WaitingForClose => {
+                if let Some(anime) = self
+                    .current
+                    .as_ref()
+                    .and_then(|c| c.anime_id)
+                    .and_then(|id| library.anime(id))
+                {
+                    effects.extend(self.commit(&anime, library));
+                    return effects;
+                }
+            }
+            // Keep asking, unless it was closed too soon.
+            Phase::Confirming if self.remaining() == 0 => return effects,
+            _ => {}
         }
         effects.extend(self.reset());
         effects
@@ -264,7 +334,12 @@ impl UpdateSession {
             return self.set_state(UpdateState::default());
         };
         let entry = library.entry(anime.id);
-        let decision = decide_update(&current.episode, &anime, entry.as_ref());
+        let decision = decide_update(
+            &current.episode,
+            &anime,
+            entry.as_ref(),
+            current.outside_library,
+        );
         let mut state = UpdateState {
             reason: decision.reason,
             anime_id: anime.id,
@@ -276,9 +351,11 @@ impl UpdateSession {
             },
             ..UpdateState::default()
         };
-        if let Some(progress) = self.progress {
+        let by_position = self.progress.is_some() && self.settings.watched_at_percent > 0;
+        if by_position {
             state.by_position = true;
-            state.position_percent = progress.percent().floor() as u32;
+            state.position_percent = self.progress.map_or(0, |p| p.percent().floor() as u32);
+            state.watched_at_percent = self.settings.watched_at_percent;
         }
         match decision.action {
             Action::Allow => {
@@ -289,6 +366,8 @@ impl UpdateSession {
                     state.phase = Phase::Countdown;
                     state.remaining_secs = remaining;
                     state.paused = self.paused;
+                } else if self.settings.trigger == UpdateTrigger::OnPlayerClose {
+                    state.phase = Phase::WaitingForClose;
                 } else {
                     return self.commit(&anime, library);
                 }
@@ -408,7 +487,17 @@ mod tests {
         Some(Current {
             episode: Episode::parse(name),
             anime_id: Some(1),
+            outside_library: false,
         })
+    }
+
+    fn settings(delay: u32, trigger: UpdateTrigger, pause: bool) -> UpdateSettings {
+        UpdateSettings {
+            delay_secs: delay,
+            trigger,
+            pause_when_unfocused: pause,
+            watched_at_percent: 85,
+        }
     }
 
     fn at(position: f64, playing: bool) -> Option<Progress> {
@@ -423,19 +512,33 @@ mod tests {
     fn commits_at_the_set_position() {
         let lib = library(3);
         // The delay alone would commit after 2 ticks.
-        let mut s = UpdateSession::new(2);
+        let mut s = UpdateSession::new(settings(2, UpdateTrigger::AfterDelay, false));
         s.on_media_changed(current("Show - 04.mkv"), &lib);
-        assert!(commits(&s.tick(at(10.0, true), &lib)).is_empty());
-        assert!(commits(&s.tick(at(11.0, true), &lib)).is_empty());
-        assert!(commits(&s.tick(at(12.0, true), &lib)).is_empty());
+        assert!(commits(&s.tick(true, at(10.0, true), &lib)).is_empty());
+        assert!(commits(&s.tick(true, at(11.0, true), &lib)).is_empty());
+        assert!(commits(&s.tick(true, at(12.0, true), &lib)).is_empty());
         let state = s.state();
         assert!(state.by_position);
         assert_eq!((state.remaining_secs, state.position_percent), (73, 12));
         // Paused playback stops the clock too.
-        s.tick(at(12.0, false), &lib);
+        s.tick(true, at(12.0, false), &lib);
         assert!(s.state().paused);
         // Skipping to the end counts.
-        assert_eq!(commits(&s.tick(at(90.0, true), &lib)), [(1, 4)]);
+        assert_eq!(commits(&s.tick(true, at(90.0, true), &lib)), [(1, 4)]);
+    }
+
+    #[test]
+    fn falls_back_to_the_delay_without_a_position() {
+        let lib = library(3);
+        let mut s = UpdateSession::new(UpdateSettings {
+            watched_at_percent: 0,
+            ..settings(2, UpdateTrigger::AfterDelay, false)
+        });
+        s.on_media_changed(current("Show - 04.mkv"), &lib);
+        // Position is ignored when turned off.
+        assert!(commits(&s.tick(true, at(99.0, true), &lib)).is_empty());
+        assert!(!s.state().by_position);
+        assert_eq!(commits(&s.tick(true, at(99.0, true), &lib)), [(1, 4)]);
     }
 
     fn commits(effects: &[Effect]) -> Vec<(i32, i32)> {
@@ -451,27 +554,50 @@ mod tests {
     #[test]
     fn counts_down_then_commits_once() {
         let lib = library(3);
-        let mut s = UpdateSession::new(3);
+        let mut s = UpdateSession::new(settings(3, UpdateTrigger::AfterDelay, false));
         s.on_media_changed(current("Show - 04.mkv"), &lib);
         assert_eq!(s.state().phase, Phase::Countdown);
         assert_eq!(s.state().remaining_secs, 3);
-        assert!(commits(&s.tick(None, &lib)).is_empty());
-        assert!(commits(&s.tick(None, &lib)).is_empty());
-        assert_eq!(commits(&s.tick(None, &lib)), [(1, 4)]);
+        assert!(commits(&s.tick(true, None, &lib)).is_empty());
+        assert!(commits(&s.tick(true, None, &lib)).is_empty());
+        assert_eq!(commits(&s.tick(true, None, &lib)), [(1, 4)]);
         assert_eq!(s.state().phase, Phase::Committed);
         assert_eq!(s.state().previous_episode, 3);
         assert!(!s.is_ticking());
         // Further ticks and re-detections of the same episode do nothing.
-        assert!(s.tick(None, &lib).is_empty());
+        assert!(s.tick(true, None, &lib).is_empty());
         assert!(commits(&s.on_media_changed(current("Show - 04.mkv"), &lib)).is_empty());
+    }
+
+    #[test]
+    fn pauses_while_unfocused() {
+        let lib = library(3);
+        let mut s = UpdateSession::new(settings(2, UpdateTrigger::AfterDelay, true));
+        s.on_media_changed(current("Show - 04.mkv"), &lib);
+        s.tick(false, None, &lib);
+        assert!(s.state().paused);
+        assert_eq!(s.state().remaining_secs, 2);
+        s.tick(true, None, &lib);
+        assert!(!s.state().paused);
+        assert_eq!(commits(&s.tick(true, None, &lib)), [(1, 4)]);
+    }
+
+    #[test]
+    fn waits_for_the_player_to_close() {
+        let lib = library(3);
+        let mut s = UpdateSession::new(settings(1, UpdateTrigger::OnPlayerClose, false));
+        s.on_media_changed(current("Show - 04.mkv"), &lib);
+        assert!(commits(&s.tick(true, None, &lib)).is_empty());
+        assert_eq!(s.state().phase, Phase::WaitingForClose);
+        assert_eq!(commits(&s.on_media_changed(None, &lib)), [(1, 4)]);
     }
 
     #[test]
     fn closing_too_soon_forgets_the_episode() {
         let lib = library(3);
-        let mut s = UpdateSession::new(10);
+        let mut s = UpdateSession::new(settings(10, UpdateTrigger::AfterDelay, false));
         s.on_media_changed(current("Show - 04.mkv"), &lib);
-        s.tick(None, &lib);
+        s.tick(true, None, &lib);
         assert!(commits(&s.on_media_changed(None, &lib)).is_empty());
         assert_eq!(s.state().phase, Phase::Idle);
         assert!(s.current().is_none());
@@ -480,12 +606,12 @@ mod tests {
     #[test]
     fn skipping_ahead_asks_after_the_delay() {
         let lib = library(3);
-        let mut s = UpdateSession::new(2);
+        let mut s = UpdateSession::new(settings(2, UpdateTrigger::AfterDelay, false));
         s.on_media_changed(current("Show - 07.mkv"), &lib);
         assert_eq!(s.state().phase, Phase::Confirming);
         assert_eq!(s.state().reason, Reason::SkipsAhead);
-        s.tick(None, &lib);
-        let effects = s.tick(None, &lib);
+        s.tick(true, None, &lib);
+        let effects = s.tick(true, None, &lib);
         assert!(
             effects
                 .iter()
@@ -493,7 +619,7 @@ mod tests {
         );
         // Asked once only.
         assert!(
-            !s.tick(None, &lib)
+            !s.tick(true, None, &lib)
                 .iter()
                 .any(|e| matches!(e, Effect::ConfirmationRequested(_)))
         );
@@ -506,12 +632,12 @@ mod tests {
     #[test]
     fn declining_cancels() {
         let lib = library(3);
-        let mut s = UpdateSession::new(5);
+        let mut s = UpdateSession::new(settings(5, UpdateTrigger::AfterDelay, false));
         s.on_media_changed(current("Show - 04.mkv"), &lib);
         s.cancel(&lib);
         assert_eq!(s.state().phase, Phase::Cancelled);
         for _ in 0..10 {
-            assert!(commits(&s.tick(None, &lib)).is_empty());
+            assert!(commits(&s.tick(true, None, &lib)).is_empty());
         }
         // The next episode starts over.
         s.on_media_changed(current("Show - 05.mkv"), &lib);
@@ -521,15 +647,15 @@ mod tests {
     #[test]
     fn identifying_later_keeps_the_time_watched() {
         let lib = library(3);
-        let mut s = UpdateSession::new(3);
+        let mut s = UpdateSession::new(settings(3, UpdateTrigger::AfterDelay, false));
         let unknown = Some(Current {
             anime_id: None,
             ..current("Show - 04.mkv").unwrap()
         });
         s.on_media_changed(unknown, &lib);
         assert_eq!(s.state().phase, Phase::Idle);
-        s.tick(None, &lib);
-        s.tick(None, &lib);
+        s.tick(true, None, &lib);
+        s.tick(true, None, &lib);
         s.on_media_changed(current("Show - 04.mkv"), &lib);
         assert_eq!(s.state().remaining_secs, 1);
     }
@@ -537,9 +663,9 @@ mod tests {
     #[test]
     fn already_watched_is_denied() {
         let lib = library(4);
-        let mut s = UpdateSession::new(1);
+        let mut s = UpdateSession::new(settings(1, UpdateTrigger::AfterDelay, false));
         s.on_media_changed(current("Show - 04.mkv"), &lib);
         assert_eq!(s.state().phase, Phase::Denied);
-        assert!(commits(&s.tick(None, &lib)).is_empty());
+        assert!(commits(&s.tick(true, None, &lib)).is_empty());
     }
 }

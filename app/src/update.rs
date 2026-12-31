@@ -320,10 +320,10 @@ pub async fn update_install(app: AppHandle) -> CommandResult<()> {
     Ok(())
 }
 
-/// Checks once, a little after start.
+/// Checks once, a little after start, when enabled.
 pub fn start(app: &AppHandle) {
     let state = app.state();
-    if state.portable || GITHUB_REPO.is_none() {
+    if state.portable || !state.settings.get().app_check_for_updates || GITHUB_REPO.is_none() {
         return;
     }
     let app = app.clone();

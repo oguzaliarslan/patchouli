@@ -233,7 +233,9 @@ fn continue_card<'a>(item: &'a crate::sync::ListItem, data: &'a Data) -> Element
         meta = meta.push(widgets::badge("Rewatching"));
     }
     let mut foot = column![].spacing(theme::space::XS);
-    if let Some(next) = available.next {
+    if data.settings.list_highlight_new_episodes
+        && let Some(next) = available.next
+    {
         foot = foot.push(
             text(format!("Episode {next} is on disk"))
                 .size(theme::type_scale::CAPTION)
@@ -313,6 +315,7 @@ fn reason_text(reason: Reason) -> &'static str {
     match reason {
         Reason::None => "",
         Reason::InvalidEpisode => "The episode number doesn't fit this anime.",
+        Reason::OutsideLibrary => "The file isn't in your library folders.",
         Reason::AlreadyWatched => "You've already watched this episode.",
         Reason::SkipsAhead => "This episode skips ahead.",
     }
@@ -459,13 +462,17 @@ fn update_status<'a>(update: &UpdateState, busy: bool) -> Element<'a, Message> {
                     if update.paused { "Paused. " } else { "" },
                     update.position_percent,
                     update.episode,
-                    patchouli_track::WATCHED_AT_PERCENT,
+                    update.watched_at_percent,
                     remaining(update.remaining_secs)
                 )
             } else {
                 format!(
                     "{}Updating to episode {} in {}.",
-                    if update.paused { "Paused. " } else { "" },
+                    if update.paused {
+                        "Paused while the player isn't focused. "
+                    } else {
+                        ""
+                    },
                     update.episode,
                     remaining(update.remaining_secs)
                 )
@@ -478,6 +485,18 @@ fn update_status<'a>(update: &UpdateState, busy: bool) -> Element<'a, Message> {
             .align_y(Alignment::Center)
             .into()
         }
+        Phase::WaitingForClose => row![
+            text(format!(
+                "Episode {} will be recorded when you close the player.",
+                update.episode
+            ))
+            .size(theme::type_scale::CAPTION),
+            link("Update now", true),
+            link("Don't update", false),
+        ]
+        .spacing(theme::space::SM)
+        .align_y(Alignment::Center)
+        .into(),
         Phase::Confirming => widgets::notice(
             row![
                 text(format!(

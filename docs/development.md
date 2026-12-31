@@ -66,7 +66,7 @@ If the app crashes, the last Rust panic is in `logs\panic.log`. Have a look befo
 
 ## When recognition gets it wrong
 
-Try the same file name in Patchouli and in Taiga with the same list and library settings. In Settings › Media players, test the file name, then click **Copy recognition report**. Note which anime and episode each app picked. Check the copied report before you share it, since it contains your file paths.
+Try the same file name in Patchouli and in Taiga with the same list and library settings. In Settings › Recognition, test the file name, then click **Copy recognition report**. Note which anime and episode each app picked. Check the copied report before you share it, since it contains your file paths.
 
 ## Tests that don't run by default
 

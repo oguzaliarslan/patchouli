@@ -8,6 +8,7 @@ use serde::Serialize;
 use walkdir::WalkDir;
 
 use crate::episode::to_int;
+use crate::path::comparable;
 use crate::{Episode, Recognizer, parse_file};
 
 fn contains_episode(episode: &Episode, number: i32) -> bool {
@@ -51,6 +52,15 @@ pub fn find_folder(root: &Path, anime_id: i32, recognizer: &Recognizer) -> Optio
             let mut episode = Episode::parse(&name);
             (recognizer.identify(&mut episode) == Some(anime_id)).then(|| entry.into_path())
         })
+}
+
+/// `path` is inside one of the library folders.
+pub fn is_inside_library_folders(path: &Path, library_folders: &[String]) -> bool {
+    let path = comparable(path);
+    library_folders.iter().any(|folder| {
+        let root = format!("{}/", comparable(Path::new(folder)));
+        path.starts_with(&root)
+    })
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -139,6 +149,20 @@ mod tests {
 
     use super::*;
     use crate::Relations;
+
+    #[test]
+    fn library_paths() {
+        let folders = vec!["D:\\Anime".to_owned()];
+        assert!(is_inside_library_folders(
+            Path::new("d:/anime/Show/01.mkv"),
+            &folders
+        ));
+        assert!(!is_inside_library_folders(
+            Path::new("D:/Animes/01.mkv"),
+            &folders
+        ));
+        assert!(!is_inside_library_folders(Path::new("D:/Anime"), &folders));
+    }
 
     #[test]
     fn finds_episodes_and_folders_on_disk() {

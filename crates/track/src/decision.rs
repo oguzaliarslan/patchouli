@@ -25,6 +25,7 @@ pub enum Reason {
     #[default]
     None,
     InvalidEpisode,
+    OutsideLibrary,
     AlreadyWatched,
     SkipsAhead,
 }
@@ -49,8 +50,12 @@ pub fn decide_update(
     episode: &Episode,
     anime: &Anime,
     entry: Option<&ListEntry>,
+    outside_library: bool,
 ) -> UpdateDecision {
     let decision = |action, reason| UpdateDecision { action, reason };
+    if outside_library {
+        return decision(Action::Deny, Reason::OutsideLibrary);
+    }
     let Some(number) = watched_episode_number(episode, anime)
         .filter(|&n| anime.episode_count <= 0 || n <= anime.episode_count)
     else {
@@ -97,7 +102,7 @@ mod tests {
     }
 
     fn decide(name: &str, episodes: i32, e: Option<&ListEntry>) -> (Action, Reason) {
-        let d = decide_update(&episode(name), &anime(episodes), e);
+        let d = decide_update(&episode(name), &anime(episodes), e, false);
         (d.action, d.reason)
     }
 
@@ -178,5 +183,11 @@ mod tests {
             decide("Show - 500.mkv", 0, None),
             (Action::Confirm, Reason::SkipsAhead)
         );
+    }
+
+    #[test]
+    fn outside_library_is_denied() {
+        let d = decide_update(&episode("Show - 01.mkv"), &anime(12), None, true);
+        assert_eq!((d.action, d.reason), (Action::Deny, Reason::OutsideLibrary));
     }
 }

@@ -17,7 +17,9 @@ pub mod session;
 use patchouli_core::{Anime, FuzzyDate, ListEntry, ListStatus, MediaId};
 
 pub use decision::{Action, Reason, UpdateDecision, decide_update, watched_episode_number};
-pub use session::{Effect, Phase, Progress, UpdateSession, UpdateState, WATCHED_AT_PERCENT};
+pub use session::{
+    Effect, Phase, Progress, UpdateSession, UpdateSettings, UpdateState, UpdateTrigger,
+};
 
 /// Today in local time.
 pub fn today() -> FuzzyDate {

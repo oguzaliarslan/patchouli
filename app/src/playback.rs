@@ -52,32 +52,36 @@ fn http() -> &'static reqwest::Client {
     })
 }
 
-/// Asks the player at its default port, or mpv at the pipe `mpvsocket`.
 pub async fn read(source: Source, settings: &Settings) -> Option<Progress> {
     match source {
         Source::Mpc => {
-            let text = http()
-                .get("http://127.0.0.1:13579/variables.html")
-                .send()
-                .await
-                .ok()?
-                .text()
-                .await
-                .ok()?;
+            let url = format!(
+                "http://127.0.0.1:{}/variables.html",
+                settings.position_mpc_port
+            );
+            let text = http().get(url).send().await.ok()?.text().await.ok()?;
             parse_mpc(&text)
         }
         Source::Vlc => {
+            let url = format!(
+                "http://127.0.0.1:{}/requests/status.json",
+                settings.position_vlc_port
+            );
             let response = http()
-                .get("http://127.0.0.1:8080/requests/status.json")
+                .get(url)
                 .basic_auth("", Some(&settings.position_vlc_password))
                 .send()
                 .await
                 .ok()?;
             parse_vlc(&response.json().await.ok()?)
         }
-        Source::Mpv => tokio::time::timeout(TIMEOUT, read_mpv("mpvsocket"))
-            .await
-            .ok()?,
+        Source::Mpv => {
+            let name = settings.position_mpv_ipc.trim();
+            if name.is_empty() {
+                return None;
+            }
+            tokio::time::timeout(TIMEOUT, read_mpv(name)).await.ok()?
+        }
     }
 }
 

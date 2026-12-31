@@ -2,7 +2,7 @@
 //! Taiga shows in its statistics.
 //!
 //! The first request for a poster downloads it with the shared HTTP client
-//! into `<data>/images/`; later requests,
+//! (so the proxy setting applies) into `<data>/images/`; later requests,
 //! offline ones too, are served from disk.
 
 use std::io::Cursor;
@@ -163,7 +163,7 @@ pub struct LocalData {
 
 pub async fn local_data_get(state: &AppState) -> CommandResult<LocalData> {
     let posters_dir = images_dir(&state.data_dir);
-    let torrents_dir = crate::torrents::file_folder(&state.data_dir);
+    let torrents_dir = crate::torrents::file_folder(&state.data_dir, &state.settings.get());
     let (posters, torrents) = crate::host::spawn_blocking({
         let (p, t) = (posters_dir.clone(), torrents_dir.clone());
         move || {
